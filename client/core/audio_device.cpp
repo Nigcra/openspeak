@@ -134,5 +134,9 @@ void AudioDevices::useMicrophone(std::optional<std::size_t> index) {
 void AudioDevices::useSpeaker(std::optional<std::size_t> index) {
     impl_->use(impl_->speaker, ma_device_type_playback, index);
 }
+void AudioDevices::stop() {
+    impl_->microphone.close();
+    impl_->speaker.close();
+}
 
 }  // namespace openspeak

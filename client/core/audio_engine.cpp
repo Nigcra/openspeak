@@ -203,6 +203,7 @@ struct AudioEngine::Impl {
             processor.capture(std::span{frame}.subspan(i).first<VoiceProcessor::kBlock>());
         for (float& sample : frame)
             sample = std::clamp(sample, -1.0f, 1.0f);
+        microphoneDb = levelDb(frame);
 
         const bool silenced = muted || deafened;
         const bool open = gate.update(frame, config.frameMs, settings, pushToTalk) && !silenced;
@@ -269,6 +270,7 @@ struct AudioEngine::Impl {
     std::atomic<bool> deafened{false};
     std::atomic<bool> transmitting{false};
     std::atomic<float> microphoneGain{1};
+    std::atomic<float> microphoneDb{-120};
     std::atomic<float> outputVolume{1};
 
     std::vector<Stream> streams;
@@ -352,6 +354,7 @@ void AudioEngine::setUserVolume(std::uint32_t sessionId, float volume) {
 std::size_t AudioEngine::slots() const { return impl_->streams.size(); }
 std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
 bool AudioEngine::transmitting() const { return impl_->transmitting; }
+float AudioEngine::microphoneDb() const { return impl_->microphoneDb; }
 
 std::vector<AudioEngine::Speaker> AudioEngine::speakers() const {
     std::vector<Speaker> result;

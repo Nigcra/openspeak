@@ -1,0 +1,46 @@
+#include "app/icons.hpp"
+
+#include <QApplication>
+#include <QFile>
+#include <QHash>
+#include <QPainter>
+#include <QPalette>
+#include <QPixmap>
+#include <QSvgRenderer>
+
+namespace openspeak::app {
+namespace {
+
+bool darkBackground() { return QApplication::palette().color(QPalette::Base).lightness() < 128; }
+
+}  // namespace
+
+QIcon icon(const QString& name, const QColor& color) {
+    static QHash<QString, QIcon> cache;
+    const auto key = name + color.name(QColor::HexArgb);
+    if (const auto it = cache.constFind(key); it != cache.constEnd())
+        return *it;
+
+    QFile file{QStringLiteral(":/icons/%1.svg").arg(name)};
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    auto source = file.readAll();
+    source.replace("currentColor", color.name().toUtf8());
+    QSvgRenderer renderer{source};
+    QIcon result;
+    for (const int size : {16, 20, 24, 32, 40, 48}) {
+        QPixmap pixmap{size, size};
+        pixmap.fill(Qt::transparent);
+        QPainter painter{&pixmap};
+        renderer.render(&painter);
+        painter.end();
+        result.addPixmap(pixmap);
+    }
+    cache.insert(key, result);
+    return result;
+}
+
+QColor speakingColor() { return darkBackground() ? QColor{0x3d, 0xd6, 0x8c} : QColor{0x0b, 0x7a, 0x4b}; }
+QColor warningColor() { return darkBackground() ? QColor{0xff, 0x8f, 0x80} : QColor{0xb3, 0x26, 0x1e}; }
+
+}  // namespace openspeak::app

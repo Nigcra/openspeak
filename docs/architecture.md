@@ -5,7 +5,7 @@
 ```
  client (C++)                                  server (Rust, one process)
  ┌──────────────────────────┐                  ┌──────────────────────────────┐
- │ cli / later: Qt 6        │                  │ control plane (server crate) │
+ │ Qt 6 app / cli           │                  │ control plane (server crate) │
  │ Session ── signaling ────┼── WebSocket ─────┼─ session ── hub              │
  │    │                     │                  │               │ routes       │
  │ AudioEngine ── Opus/RTP ─┼── SRTP over UDP ─┼─ media plane (media crate)   │
@@ -76,10 +76,21 @@ good it sounds; that needs listening tests with real voices.
 about 49 dB and constant noise by 17 dB while changing the voice by less than 1 dB. It is
 built by an overlay port in `client/vcpkg-overlay`, as vcpkg does not have it.
 
+## Desktop client
+
+`client/app` contains windows and settings only; everything about voice stays in
+`openspeak_core`, which does not know Qt. `Connection` moves events from network threads to the
+window thread, reconnects after 1, 2, 5, 10 and then every 30 seconds, and restores channel,
+mute state and volumes. It gives up if the server refuses the client, for example because of
+a wrong password. `Audio` opens the microphone only while something needs it: a connection or
+the level meter in the settings.
+
+`tests/app_test.cpp` operates the real windows against a real server without showing them.
+
 ## Latency
 
 `scripts/e2e.ps1` measures from the microphone side of one engine to the speaker side of
-another, through a real server on the same machine, with 20 ms frames: **49 ms median**, or 39 ms
+another, through a real server on the same machine, with 20 ms frames: **50 ms median**, or 40 ms
 with voice processing turned off. That excludes sound card buffers and the network. The server takes well under 1 ms per packet.
 The target of 100 ms including sound cards and network has **not been measured yet**.
 

@@ -11,7 +11,10 @@
     {
       "name": "windows",
       "inherits": "base",
-      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows-static-md" },
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../.tools/qt/6.10.3/msvc2022_64"
+      },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {

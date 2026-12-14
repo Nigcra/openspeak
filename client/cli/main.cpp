@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
@@ -12,10 +11,10 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 #include "core/audio_device.hpp"
 #include "core/audio_engine.hpp"
+#include "core/key_watcher.hpp"
 #include "core/session.hpp"
 
 using namespace openspeak;
@@ -125,45 +124,6 @@ Options parse(int argc, char** argv) {
     return o;
 }
 
-/// Follows a key globally, so push-to-talk works while another window has focus.
-class PushToTalkKey {
-public:
-    PushToTalkKey([[maybe_unused]] const std::string& key, [[maybe_unused]] AudioEngine& engine) {
-#ifdef _WIN32
-        const int code = virtualKey(key);
-        thread_ = std::jthread{[code, &engine](const std::stop_token& stop) {
-            bool held = false;
-            while (!stop.stop_requested()) {
-                // Report changes only, so that /talk keeps working as well.
-                if (const bool down = GetAsyncKeyState(code) < 0; down != held)
-                    engine.setPushToTalk(held = down);
-                std::this_thread::sleep_for(std::chrono::milliseconds{5});
-            }
-        }};
-#else
-        say("Global push-to-talk keys are not supported here yet; use /talk.");
-#endif
-    }
-
-private:
-#ifdef _WIN32
-    static int virtualKey(std::string key) {
-        for (char& c : key)
-            if (c >= 'a' && c <= 'z')
-                c = static_cast<char>(c - 'a' + 'A');
-        if (key == "MOUSE4") return VK_XBUTTON1;
-        if (key == "MOUSE5") return VK_XBUTTON2;
-        if (key.size() == 1 && ((key[0] >= 'A' && key[0] <= 'Z') || (key[0] >= '0' && key[0] <= '9')))
-            return key[0];
-        if (key.size() > 1 && key[0] == 'F')
-            if (const int n = number<int>(key.substr(1)); n >= 1 && n <= 24)
-                return VK_F1 + n - 1;
-        throw std::invalid_argument("unknown key: " + key);
-    }
-    std::jthread thread_;
-#endif
-};
-
 class Printer : public SessionListener {
 public:
     void onWelcome(const ServerState& s) override {
@@ -178,8 +138,8 @@ public:
             (u.deafened ? ", deafened" : u.muted ? ", muted" : ""));
     }
     void onError(const std::string& m) override { say("! " + printable(m)); }
-    void onClosed(const std::string& reason) override {
-        say("Disconnected: " + printable(reason));
+    void onClosed(const Closed& closed) override {
+        say("Disconnected: " + printable(closed.message));
         // The main thread is blocked reading the console and cannot be woken portably.
         std::_Exit(1);
     }
@@ -289,9 +249,15 @@ int main(int argc, char** argv) {
             listDevices(devices);
             return 0;
         }
-        std::optional<PushToTalkKey> key;
-        if (options.gate.mode == TransmitMode::PushToTalk)
-            key.emplace(options.pttKey, engine);
+        std::optional<KeyWatcher> key;
+        if (options.gate.mode == TransmitMode::PushToTalk && KeyWatcher::supported()) {
+            const auto code = KeyWatcher::codeOf(options.pttKey);
+            if (!code)
+                throw std::invalid_argument("unknown key: " + options.pttKey);
+            key.emplace(*code, [&engine](bool down) { engine.setPushToTalk(down); });
+        } else if (options.gate.mode == TransmitMode::PushToTalk) {
+            say("Global push-to-talk keys are not supported here yet; use /talk.");
+        }
         openDevices(devices, options);
 
         Printer printer;

@@ -3,8 +3,8 @@
 An open-source, self-hosted voice chat platform: an alternative to TeamSpeak with
 its own voice server and native clients.
 
-> **Status: early development.** The voice path works end to end with a command line
-> client. There is no graphical client, no user accounts and no permission system yet.
+> **Status: early development.** Voice works end to end, with a desktop client for Windows.
+> There are no user accounts and no permission system yet.
 
 ## What works today
 
@@ -14,6 +14,8 @@ its own voice server and native clients.
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
 - Echo cancellation, noise suppression and automatic volume
+- Desktop client (Qt 6, English and German): channels, who is speaking, volume per person,
+  settings, automatic reconnecting. A command line client exists as well.
 - Prometheus metrics
 
 See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.
@@ -27,15 +29,15 @@ cd server
 cargo build --release
 ```
 
-**Client on Windows** (Visual Studio 2022 Build Tools with C++, CMake, Ninja, Git). The
-first run builds all dependencies and takes a while:
+**Client on Windows** (Visual Studio 2022 Build Tools with C++, CMake, Ninja, Git, Python).
+The first run downloads Qt, builds all other dependencies and takes a while:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
 ```
 
 **Client on Linux**: the presets exist, but this has not been tested yet. Clone vcpkg to
-`.tools/vcpkg`, bootstrap it, then run `cmake --preset linux` and
+`.tools/vcpkg`, bootstrap it, install Qt 6.8 or newer, then run `cmake --preset linux` and
 `cmake --build --preset linux` in `client/`.
 
 ## Try it
@@ -44,18 +46,23 @@ On one machine:
 
 ```sh
 server/target/release/openspeak-server
-client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Alice
+client/build/Release/openspeak
+```
+
+Connect to `127.0.0.1` and turn off "Encrypted connection", as this server runs without TLS.
+For a second person, start the program again or use the command line client:
+
+```sh
 client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Bob
 ```
 
 Two clients on one machine share a microphone and hear each other, so use headphones for
-this test. `/mute` one of them if it gets confusing.
+this test. Mute one of them if it gets confusing.
 
 For other machines, listen on all interfaces and set a password:
 
 ```sh
 openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem --tls-key key.pem
-openspeak-cli wss://voice.example.org:9870/ws --name Alice --password <secret>
 ```
 
 - Open TCP 9870 (signaling) and UDP 9871 (voice) in the firewall.
@@ -63,12 +70,12 @@ openspeak-cli wss://voice.example.org:9870/ws --name Alice --password <secret>
 - **Use TLS outside of a trusted network.** Voice is always encrypted, but the keys are
   authenticated through the signaling connection. Without TLS, someone in between can read
   the password and intercept voice. For a self-signed certificate, give clients the
-  certificate with `--ca`.
+  certificate: "Choose certificate…" in the desktop client, `--ca` on the command line.
 - The server can hear everything it forwards; there is no end-to-end encryption.
 - `/metrics` and `/healthz` are reachable without a password. Block them in a reverse proxy
   if that bothers you.
 
-`--help` lists all server options, `/help` the client's commands.
+`openspeak-server --help` lists all server options, `/help` the command line client's commands.
 
 ## Test
 
@@ -77,9 +84,14 @@ cd server && cargo test                 # includes real WebRTC sessions
 ```
 
 ```powershell
-scripts\build-client.ps1                # also runs the client's unit tests
+scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
 scripts\e2e.ps1                         # C++ clients against the server, with and without TLS
 ```
+
+## Translate
+
+After changing texts in `client/app`, run `cmake --build --preset windows --target
+update_translations` in `client/` and translate the new entries in `client/app/i18n`.
 
 ## Documentation
 

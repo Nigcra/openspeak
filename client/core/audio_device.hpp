@@ -31,6 +31,8 @@ public:
     /// Throws std::runtime_error, leaving the direction without a device.
     void useMicrophone(std::optional<std::size_t> index);
     void useSpeaker(std::optional<std::size_t> index);
+    /// Closes both devices, so that the system no longer shows the microphone as in use.
+    void stop();
 
 private:
     struct Impl;

@@ -4,6 +4,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -52,11 +53,13 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                       });
         ws->onError([weak](const std::string& error) {
             if (const auto self = weak.lock())
-                self->finish(error);
+                self->finish(error.find("TLS") != std::string::npos ? CloseReason::Untrusted
+                                                                    : CloseReason::Unreachable,
+                             error);
         });
         ws->onClosed([weak] {
             if (const auto self = weak.lock())
-                self->finish("the server closed the connection");
+                self->finish(CloseReason::ServerClosed, "the server closed the connection");
         });
         ws->open(config.url);
     }
@@ -85,23 +88,29 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             call(*listener);
     }
 
-    void finish(const std::string& reason) {
+    void finish(CloseReason reason, const std::string& message) {
         engine.setSink(nullptr);
         const std::lock_guard lock{listenerMutex};
         if (listener && !std::exchange(finished, true))
-            listener->onClosed(lastError.empty() ? reason : lastError);
+            listener->onClosed(refusal ? *refusal : Closed{reason, {}, message});
     }
 
     void send(const char* type, json data) {
-        if (ws->isOpen())
-            ws->send(json{{"v", kProtocolVersion}, {"type", type}, {"data", std::move(data)}}.dump());
+        const auto text = json{{"v", kProtocolVersion}, {"type", type}, {"data", std::move(data)}}.dump();
+        try {
+            if (ws->isOpen())
+                ws->send(text);
+        } catch (const std::runtime_error&) {
+            // Closed in the meantime, which is reported separately.
+        }
     }
 
     void onText(const std::string& text) {
         try {
             const auto message = json::parse(text);
             if (message.at("v") != kProtocolVersion) {
-                finish("the server speaks a different protocol version");
+                finish(CloseReason::ProtocolMismatch,
+                       "the server speaks a different protocol version");
                 return;
             }
             handle(message.at("type"), message.at("data"));
@@ -162,7 +171,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 notify([&](auto& l) { l.onError(text); });
             else {  // The server closes the connection next; report this as the reason.
                 const std::lock_guard lock{listenerMutex};
-                lastError = text;
+                refusal = Closed{CloseReason::Refused, data.at("code"), text};
             }
         }
         // Unknown types are additions of a newer server and safe to ignore.
@@ -193,7 +202,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (s == rtc::PeerConnection::State::Connected)
                 self->onMediaConnected();
             else if (s == rtc::PeerConnection::State::Failed)
-                self->finish("the voice connection failed; is the server's UDP port reachable?");
+                self->finish(CloseReason::VoiceFailed,
+                             "the voice connection failed; is the server's UDP port reachable?");
         });
         pc->onGatheringStateChange([weak](rtc::PeerConnection::GatheringState s) {
             const auto self = weak.lock();
@@ -241,7 +251,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     std::recursive_mutex listenerMutex;  // Listeners may call back into the session.
     SessionListener* listener;
     bool finished = false;
-    std::string lastError;
+    std::optional<Closed> refusal;
 
     mutable std::mutex stateMutex;
     ServerState state;

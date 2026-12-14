@@ -6,8 +6,9 @@ The order puts technical risk first. Each step should leave something usable.
 2. **Audio quality** (mostly done): echo cancellation, noise suppression, automatic volume,
    time stretching, tests with simulated networks. Still open: listening tests with real
    voices and rooms, and latency measured including sound cards.
-3. **Desktop client**: Qt 6 on top of `openspeak_core`, settings, reconnecting, global
-   push-to-talk on Linux, continuous integration for Windows and Linux.
+3. **Desktop client** (done for Windows): Qt 6 on top of `openspeak_core`, settings,
+   reconnecting, German translation. Still open: Linux build with global push-to-talk,
+   continuous integration, installer.
 4. **Identity and permissions**: PostgreSQL, accounts, groups, permissions with deterministic
    inheritance where deny wins, audit log, bans, persistent and temporary channels.
 5. **Administration**: REST API, web interface (React), dashboards, Docker image.

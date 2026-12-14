@@ -1,0 +1,52 @@
+find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools Network Svg Test Widgets)
+set(CMAKE_AUTOMOC ON)
+
+add_library(openspeak_ui STATIC
+    app/audio.cpp app/audio.hpp
+    app/connect_page.cpp app/connect_page.hpp
+    app/connection.cpp app/connection.hpp
+    app/icons.cpp app/icons.hpp
+    app/main_window.cpp app/main_window.hpp
+    app/server_page.cpp app/server_page.hpp
+    app/settings.cpp app/settings.hpp
+    app/settings_dialog.cpp app/settings_dialog.hpp)
+target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets)
+# Qt would otherwise turn ordinary words like "slots" into macros.
+target_compile_definitions(openspeak_ui PUBLIC QT_NO_KEYWORDS)
+
+qt_add_executable(openspeak WIN32 app/main.cpp)
+if(WIN32)
+    target_sources(openspeak PRIVATE app/openspeak.rc)
+endif()
+target_link_libraries(openspeak PRIVATE openspeak_ui)
+
+qt_add_executable(openspeak-app-tests tests/app_test.cpp)
+target_link_libraries(openspeak-app-tests PRIVATE openspeak_ui Qt6::Test)
+target_compile_definitions(openspeak-app-tests PRIVATE
+    OPENSPEAK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME app COMMAND openspeak-app-tests)
+set_tests_properties(app PROPERTIES SKIP_RETURN_CODE 77)
+
+# Embedded into the executables: resources of static libraries need extra care.
+file(GLOB icons RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS app/icons/*.svg)
+foreach(program openspeak openspeak-app-tests)
+    qt_add_resources(${program} icons PREFIX / BASE app FILES ${icons})
+endforeach()
+# One call for both: two would update the same file at the same time.
+qt_add_translations(TARGETS openspeak openspeak-app-tests
+    TS_FILES app/i18n/openspeak_de.ts
+    SOURCE_TARGETS openspeak_ui
+    RESOURCE_PREFIX /i18n
+    LUPDATE_OPTIONS -no-obsolete -locations none)
+
+if(WIN32)
+    # Puts the Qt libraries next to the programs, so that they start by double click.
+    foreach(program openspeak openspeak-app-tests)
+        add_custom_command(TARGET ${program} POST_BUILD
+            COMMAND $<TARGET_FILE:Qt6::windeployqt> --no-compiler-runtime --no-opengl-sw
+                --no-system-d3d-compiler --verbose 0 $<TARGET_FILE:${program}>
+            COMMENT "Copying Qt libraries for ${program}")
+    endforeach()
+    # Both write to the same folder and must not do so at the same time.
+    add_dependencies(openspeak-app-tests openspeak)
+endif()

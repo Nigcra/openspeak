@@ -1,0 +1,97 @@
+#pragma once
+
+#include <QDialog>
+#include <QPushButton>
+#include <QTimer>
+
+#include <optional>
+
+#include "app/audio.hpp"
+#include "app/settings.hpp"
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QSlider;
+
+namespace openspeak::app {
+
+/// Shows the microphone level and from where on it counts as speaking.
+class LevelMeter : public QWidget {
+    Q_OBJECT
+
+public:
+    static constexpr int kMinDb = -70;
+    static constexpr int kMaxDb = -10;
+
+    explicit LevelMeter(QWidget* parent = nullptr);
+    void setLevel(float db);
+    void setThreshold(std::optional<int> db);
+    QSize sizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    float level_ = kMinDb;
+    std::optional<int> threshold_;
+};
+
+/// A button that takes the next key or mouse button as push-to-talk key.
+class KeyButton : public QPushButton {
+    Q_OBJECT
+
+public:
+    KeyButton(int code, const QString& name, QWidget* parent = nullptr);
+    int code() const { return code_; }
+    QString name() const { return name_; }
+
+Q_SIGNALS:
+    void keyChosen();
+
+protected:
+    bool event(QEvent* event) override;
+
+private:
+    void choose(int code, const QString& name);
+    void stop();
+
+    int code_;
+    QString name_;
+    bool listening_ = false;
+};
+
+/// Changes take effect at once, so that they can be judged by ear.
+class SettingsDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    SettingsDialog(const Settings& settings, Audio& audio, QWidget* parent = nullptr);
+
+Q_SIGNALS:
+    void changed(const openspeak::app::Settings& settings);
+
+private:
+    void collect();
+    void updateMode();
+
+    Settings settings_;
+    Audio& audio_;
+    Audio::Use audioUse_;  // For the level meter, even without a connection.
+    QComboBox* microphone_;
+    QComboBox* speaker_;
+    QSlider* microphoneVolume_;
+    QSlider* speakerVolume_;
+    QComboBox* mode_;
+    QLabel* thresholdLabel_;
+    QSlider* threshold_;
+    LevelMeter* meter_;
+    QLabel* keyLabel_;
+    KeyButton* key_;
+    QCheckBox* echo_;
+    QCheckBox* noise_;
+    QCheckBox* gain_;
+    QTimer meterTimer_;
+};
+
+}  // namespace openspeak::app

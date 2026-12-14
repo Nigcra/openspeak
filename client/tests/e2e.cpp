@@ -71,8 +71,8 @@ private:
 
     void onVoiceConnected() override { connected_ = true; }
     void onError(const std::string& m) override { std::printf("server error: %s\n", m.c_str()); }
-    void onClosed(const std::string& r) override {
-        std::printf("closed: %s\n", r.c_str());
+    void onClosed(const Closed& c) override {
+        std::printf("closed: %s\n", c.message.c_str());
         closed_ = true;
     }
 

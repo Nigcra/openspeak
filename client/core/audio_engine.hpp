@@ -65,6 +65,8 @@ public:
     std::size_t slots() const;
     std::uint32_t ssrc() const;
     bool transmitting() const;
+    /// Level of the microphone after processing, which is what the voice gate looks at.
+    float microphoneDb() const;
     /// People heard within the last moments.
     std::vector<Speaker> speakers() const;
 

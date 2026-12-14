@@ -17,6 +17,7 @@ add_library(openspeak_core STATIC
     core/audio_device.cpp
     core/audio_engine.cpp
     core/jitter_buffer.cpp
+    core/key_watcher.cpp
     core/rtp.cpp
     core/session.cpp
     core/time_stretch.cpp
@@ -52,7 +53,15 @@ add_test(NAME unit COMMAND openspeak-tests)
 add_executable(openspeak-e2e tests/e2e.cpp)
 target_link_libraries(openspeak-e2e PRIVATE openspeak_core)
 
-foreach(target openspeak_core openspeak-cli openspeak-tests openspeak-e2e)
+set(targets openspeak_core openspeak-cli openspeak-tests openspeak-e2e)
+
+option(OPENSPEAK_APP "Build the graphical client (needs Qt 6.8 or newer)" ON)
+if(OPENSPEAK_APP)
+    include(app/app.cmake)
+    list(APPEND targets openspeak_ui openspeak openspeak-app-tests)
+endif()
+
+foreach(target IN LISTS targets)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
         target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)

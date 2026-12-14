@@ -1,0 +1,245 @@
+#include "app/settings_dialog.hpp"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QSlider>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+#include "app/icons.hpp"
+#include "core/key_watcher.hpp"
+
+namespace openspeak::app {
+
+LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent} {
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setAccessibleName(tr("Microphone level"));
+}
+
+void LevelMeter::setLevel(float db) {
+    // Rises at once and falls slowly, which is easier to read.
+    level_ = std::max(std::clamp(db, float{kMinDb}, float{kMaxDb}), level_ - 2);
+    update();
+}
+
+void LevelMeter::setThreshold(std::optional<int> db) {
+    threshold_ = db;
+    update();
+}
+
+QSize LevelMeter::sizeHint() const { return {240, 12}; }
+
+void LevelMeter::paintEvent(QPaintEvent*) {
+    QPainter painter{this};
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    const QRectF track = QRectF{rect()}.adjusted(0, 2, 0, -2);
+    const auto position = [&](double db) { return track.width() * (db - kMinDb) / (kMaxDb - kMinDb); };
+    painter.setBrush(palette().color(QPalette::Mid));
+    painter.drawRoundedRect(track, 4, 4);
+    const bool speaking = !threshold_ || level_ >= static_cast<float>(*threshold_);
+    painter.setBrush(speaking ? speakingColor() : palette().color(QPalette::PlaceholderText));
+    auto filled = track;
+    filled.setWidth(position(level_));
+    painter.drawRoundedRect(filled, 4, 4);
+    if (threshold_) {
+        painter.setBrush(palette().color(QPalette::WindowText));
+        painter.drawRect(QRectF{position(*threshold_) - 1, 0, 2, static_cast<double>(height())});
+    }
+}
+
+KeyButton::KeyButton(int code, const QString& name, QWidget* parent)
+    : QPushButton{parent}, code_{code}, name_{name} {
+    setText(name_.isEmpty() ? tr("Choose…") : name_);
+    setAutoDefault(false);
+    connect(this, &QPushButton::clicked, this, [this] {
+        listening_ = true;
+        setText(tr("Press a key or mouse button…"));
+        grabKeyboard();
+        grabMouse();
+    });
+}
+
+bool KeyButton::event(QEvent* event) {
+    if (!listening_)
+        return QPushButton::event(event);
+    switch (event->type()) {
+    case QEvent::ShortcutOverride:  // Otherwise escape closes the dialog and F-keys get lost.
+        event->accept();
+        return true;
+    case QEvent::KeyPress: {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if (key->isAutoRepeat())
+            return true;
+        if (key->key() == Qt::Key_Escape)
+            stop();
+        else if (key->nativeVirtualKey() != 0)
+            choose(static_cast<int>(key->nativeVirtualKey()),
+                   QKeySequence{key->key()}.toString(QKeySequence::NativeText));
+        return true;
+    }
+    case QEvent::KeyRelease:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+        return true;
+    case QEvent::MouseButtonPress: {
+        const auto button = static_cast<QMouseEvent*>(event)->button();
+        if (button == Qt::BackButton)
+            choose(KeyWatcher::codeOf("mouse4").value_or(0), tr("Mouse button 4"));
+        else if (button == Qt::ForwardButton)
+            choose(KeyWatcher::codeOf("mouse5").value_or(0), tr("Mouse button 5"));
+        else
+            stop();  // The main buttons are needed for everything else.
+        return true;
+    }
+    case QEvent::FocusOut:
+    case QEvent::Hide:
+        stop();
+        break;
+    default:
+        break;
+    }
+    return QPushButton::event(event);
+}
+
+void KeyButton::choose(int code, const QString& name) {
+    if (code != 0) {
+        code_ = code;
+        name_ = name.isEmpty() ? tr("Key %1").arg(code) : name;
+    }
+    stop();
+    Q_EMIT keyChosen();
+}
+
+void KeyButton::stop() {
+    listening_ = false;
+    releaseKeyboard();
+    releaseMouse();
+    setDown(false);
+    setText(name_.isEmpty() ? tr("Choose…") : name_);
+}
+
+SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* parent)
+    : QDialog{parent}, settings_{settings}, audio_{audio}, audioUse_{audio} {
+    setWindowTitle(tr("Settings"));
+
+    const auto deviceBox = [this](const QStringList& devices, const QString& selected) {
+        auto* box = new QComboBox;
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(28);
+        box->addItem(tr("System default"), QString{});
+        for (const auto& device : devices)
+            box->addItem(device, device);
+        if (!selected.isEmpty() && !devices.contains(selected))
+            box->addItem(tr("%1 (not connected)").arg(selected), selected);
+        box->setCurrentIndex(std::max(0, box->findData(selected)));
+        connect(box, &QComboBox::activated, this, &SettingsDialog::collect);
+        return box;
+    };
+    const auto slider = [this](int low, int high, int value) {
+        auto* s = new QSlider{Qt::Horizontal};
+        s->setRange(low, high);
+        s->setPageStep(5);
+        s->setValue(value);
+        connect(s, &QSlider::valueChanged, this, &SettingsDialog::collect);
+        return s;
+    };
+    const auto check = [this](const QString& text, bool value) {
+        auto* c = new QCheckBox{text};
+        c->setChecked(value);
+        connect(c, &QCheckBox::toggled, this, &SettingsDialog::collect);
+        return c;
+    };
+
+    microphone_ = deviceBox(audio_.microphones(), settings.microphone);
+    speaker_ = deviceBox(audio_.speakers(), settings.speaker);
+    microphoneVolume_ = slider(0, 200, settings.microphonePercent);
+    speakerVolume_ = slider(0, 200, settings.speakerPercent);
+    auto* devices = new QGroupBox{tr("Devices")};
+    auto* deviceForm = new QFormLayout{devices};
+    deviceForm->addRow(tr("Microphone"), microphone_);
+    deviceForm->addRow(tr("Volume"), microphoneVolume_);
+    deviceForm->addRow(tr("Speaker"), speaker_);
+    deviceForm->addRow(tr("Volume"), speakerVolume_);
+
+    mode_ = new QComboBox;
+    mode_->addItem(tr("When I speak"), static_cast<int>(TransmitMode::VoiceActivation));
+    mode_->addItem(tr("While I hold a key"), static_cast<int>(TransmitMode::PushToTalk));
+    mode_->addItem(tr("Always"), static_cast<int>(TransmitMode::Continuous));
+    if (!KeyWatcher::supported())
+        mode_->removeItem(1);
+    mode_->setCurrentIndex(std::max(0, mode_->findData(static_cast<int>(settings.gate.mode))));
+    connect(mode_, &QComboBox::activated, this, &SettingsDialog::collect);
+    meter_ = new LevelMeter;
+    threshold_ = slider(LevelMeter::kMinDb, LevelMeter::kMaxDb, static_cast<int>(settings.gate.thresholdDb));
+    thresholdLabel_ = new QLabel{tr("Sensitivity")};
+    threshold_->setToolTip(tr("Set the marker so that your voice is above it and noise below."));
+    threshold_->setAccessibleName(thresholdLabel_->text());
+    keyLabel_ = new QLabel{tr("Key")};
+    key_ = new KeyButton{settings.pushToTalkCode, settings.pushToTalkName};
+    connect(key_, &KeyButton::keyChosen, this, &SettingsDialog::collect);
+    auto* transmit = new QGroupBox{tr("Transmit my voice")};
+    auto* transmitForm = new QFormLayout{transmit};
+    transmitForm->addRow(mode_);
+    transmitForm->addRow(tr("Level"), meter_);
+    transmitForm->addRow(thresholdLabel_, threshold_);
+    transmitForm->addRow(keyLabel_, key_);
+
+    echo_ = check(tr("Remove echo from my speakers"), settings.processing.echoCancellation);
+    noise_ = check(tr("Suppress background noise"), settings.processing.noiseSuppression);
+    noise_->setToolTip(tr("Turn this off if another program already does it, such as NVIDIA Broadcast."));
+    gain_ = check(tr("Adjust my volume automatically"), settings.processing.automaticGain);
+    auto* processing = new QGroupBox{tr("Voice quality")};
+    auto* processingLayout = new QVBoxLayout{processing};
+    for (auto* box : {echo_, noise_, gain_})
+        processingLayout->addWidget(box);
+
+    auto* buttons = new QDialogButtonBox{QDialogButtonBox::Close};
+    buttons->button(QDialogButtonBox::Close)->setText(tr("Close"));
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    auto* layout = new QVBoxLayout{this};
+    for (auto* group : {devices, transmit, processing})
+        layout->addWidget(group);
+    layout->addWidget(buttons);
+
+    connect(&meterTimer_, &QTimer::timeout, this,
+            [this] { meter_->setLevel(audio_.engine().microphoneDb()); });
+    meterTimer_.start(40);
+    updateMode();
+}
+
+void SettingsDialog::collect() {
+    settings_.microphone = microphone_->currentData().toString();
+    settings_.speaker = speaker_->currentData().toString();
+    settings_.microphonePercent = microphoneVolume_->value();
+    settings_.speakerPercent = speakerVolume_->value();
+    settings_.gate.mode = static_cast<TransmitMode>(mode_->currentData().toInt());
+    settings_.gate.thresholdDb = static_cast<float>(threshold_->value());
+    settings_.pushToTalkCode = key_->code();
+    settings_.pushToTalkName = key_->name();
+    settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
+    updateMode();
+    Q_EMIT changed(settings_);
+}
+
+void SettingsDialog::updateMode() {
+    const bool activation = settings_.gate.mode == TransmitMode::VoiceActivation;
+    const bool pushToTalk = settings_.gate.mode == TransmitMode::PushToTalk;
+    thresholdLabel_->setVisible(activation);
+    threshold_->setVisible(activation);
+    keyLabel_->setVisible(pushToTalk);
+    key_->setVisible(pushToTalk);
+    meter_->setThreshold(activation ? std::optional{threshold_->value()} : std::nullopt);
+}
+
+}  // namespace openspeak::app
