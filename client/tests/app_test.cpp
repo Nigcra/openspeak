@@ -1,16 +1,20 @@
 // Drives the real windows against a real server, without showing them or using the
 // sound card. Needs server/target/release/openspeak-server, or its path in
-// OPENSPEAK_SERVER; skipped otherwise. With OPENSPEAK_SCREENSHOTS=<folder> it also
+// OPENSPEAK_SERVER; skipped otherwise. The test of accounts also needs a PostgreSQL in
+// OPENSPEAK_TEST_DATABASE_URL, see scripts/postgres.ps1, and its psql. With OPENSPEAK_SCREENSHOTS=<folder> it also
 // saves pictures of what it sees, in OPENSPEAK_LANGUAGE (en, de) and OPENSPEAK_COLORS
 // (light, dark).
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -20,12 +24,15 @@
 #include <QStyleHints>
 #include <QTcpServer>
 #include <QTest>
+#include <QTimer>
 #include <QTranslator>
 #include <QTreeWidget>
+#include <QUuid>
 
 #include <cstdio>
 
 #include "app/main_window.hpp"
+#include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
 
 using namespace openspeak;
@@ -60,7 +67,9 @@ struct Window : MainWindow {
             qFatal("no widget named %s", name);
         return found;
     }
-    void login(int port, const QString& nickname, const QString& password = QStringLiteral("pw")) {
+    void login(int port, const QString& nickname, const QString& password = QStringLiteral("pw"),
+               bool account = false) {
+        get<QCheckBox>("account")->setChecked(account);
         get<QLineEdit>("host")->setText(QStringLiteral("127.0.0.1:%1").arg(port));
         get<QCheckBox>("encrypted")->setChecked(false);
         get<QLineEdit>("nickname")->setText(nickname);
@@ -68,6 +77,41 @@ struct Window : MainWindow {
         get<QPushButton>("connect")->click();
     }
     QString error() { return get<QLabel>("error")->text(); }
+    QTreeWidgetItem* item(const QString& text) {
+        const auto found = get<QTreeWidget>("tree")->findItems(text, Qt::MatchExactly | Qt::MatchRecursive);
+        return found.isEmpty() ? nullptr : found.first();
+    }
+    /// What the context menu of an entry offers.
+    QStringList menu(const QString& text) {
+        QMenu menu;
+        findChild<ServerPage*>()->fillMenu(menu, item(text));
+        QStringList entries;
+        for (const auto* action : menu.actions())
+            if (action->isEnabled() && !action->text().isEmpty())
+                entries << action->text();
+        return entries;
+    }
+    /// Chooses an entry of the context menu and fills in the window it opens.
+    template <typename Fill>
+    void choose(const QString& text, const QString& entry, const char* shot, Fill fill) {
+        QMenu menu;
+        findChild<ServerPage*>()->fillMenu(menu, item(text));
+        QTimer::singleShot(0, this, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog)
+                qFatal("no window opened");
+            fill(*dialog);
+            QTest::qWait(50);
+            picture(*dialog, QLatin1StringView{shot});
+            for (auto* button : dialog->findChild<QDialogButtonBox*>()->buttons())
+                if (dialog->findChild<QDialogButtonBox*>()->buttonRole(button) == QDialogButtonBox::AcceptRole)
+                    button->click();
+        });
+        for (auto* action : menu.actions())
+            if (action->text() == entry)
+                return action->trigger();
+        qFatal("no menu entry %s", qPrintable(entry));
+    }
     /// "Lobby: a, b | Talk: c"
     QString tree() {
         QStringList channels;
@@ -91,7 +135,11 @@ private:
     QProcess server_;
     int port_ = 0;
 
-    void startServer() {
+    void startServer(const QString& database = {}) {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        if (!database.isEmpty())
+            environment.insert(QStringLiteral("OPENSPEAK_DATABASE_URL"), database);
+        server_.setProcessEnvironment(environment);
         server_.setProcessChannelMode(QProcess::MergedChannels);
         server_.start(serverProgram(),
                       {"--listen", QStringLiteral("127.0.0.1:%1").arg(port_), "--media-port", "0",
@@ -210,6 +258,97 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(w.connection().voiceReady(), 30000);
         QTRY_VERIFY(w.tree().contains(QStringLiteral("Talk: Anna")));
         QTRY_VERIFY(w.connection().self()->muted);
+    }
+
+    void accountsHaveRights() {
+        const auto url = qEnvironmentVariable("OPENSPEAK_TEST_DATABASE_URL");
+        const auto psql = QStandardPaths::findExecutable(
+            QStringLiteral("psql"),
+            {QStringLiteral(OPENSPEAK_SOURCE_DIR "/../.tools/postgres/pgsql/bin")});
+        if (url.isEmpty() || psql.isEmpty())
+            QSKIP("no database");
+        const auto name = QStringLiteral("openspeak_test_") + QUuid::createUuid().toString(QUuid::Id128);
+        const auto database = url.left(url.lastIndexOf(u'/') + 1) + name;
+        QCOMPARE(QProcess::execute(psql, {url, "-qc", "CREATE DATABASE " + name}), 0);
+        const auto account = [&](const QStringList& arguments) {
+            QProcess process;
+            process.start(serverProgram(), QStringList{"--database-url", database, "--channel", "Lobby",
+                                                       "--channel", "Talk", "account", "add"} + arguments);
+            process.write("correct horse\n");
+            process.closeWriteChannel();
+            return process.waitForFinished() && process.exitCode() == 0;
+        };
+        QVERIFY(account({"Chef", "--group", "Admin"}));
+        QVERIFY(account({"Anna"}));
+        stopServer();
+        startServer(database);
+
+        Window chef, anna, guest;
+        guest.login(port_, QStringLiteral("anna"));
+        QTRY_COMPARE_WITH_TIMEOUT(guest.connection().state(), Connection::State::Offline, 10000);
+        QVERIFY(guest.error().contains(u"account") || guest.error().contains(u"Konto"));
+        picture(guest, QStringLiteral("7-account-required"));
+        guest.login(port_, QStringLiteral("Gast"));
+        const auto password = QStringLiteral("correct horse");
+        chef.login(port_, QStringLiteral("chef"), password, true);
+        anna.login(port_, QStringLiteral("Anna"), password, true);
+        for (auto* w : {&chef, &anna, &guest})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        const auto who = [](Window& w, const char* nickname) {
+            for (const auto& [id, user] : w.connection().server().users)
+                if (user.nickname == nickname)
+                    return user;
+            return User{};
+        };
+        QCOMPARE(chef.connection().self()->nickname, "Chef");
+        QVERIFY(who(chef, "Anna").accountId && !who(chef, "Gast").accountId);
+
+        // Everybody is offered what they may do, and nothing else.
+        QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
+        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 0);
+        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 2);
+        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 3);
+        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 3);
+        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 2);
+
+        const auto create = QCoreApplication::translate("openspeak::app::ServerPage", "Create channel…");
+        guest.choose(QStringLiteral("Lobby"), create, "8-create-channel", [](QDialog& dialog) {
+            dialog.findChild<QLineEdit*>()->setText(QStringLiteral("Ecke & Co"));
+        });
+        QTRY_VERIFY(anna.tree().contains(QStringLiteral("Ecke & Co: Gast")));
+        chef.connection().createChannel(QStringLiteral("Spiele"), false);
+        QTRY_VERIFY(anna.tree().contains(QStringLiteral("Spiele: ")));
+        chef.connection().move(who(chef, "Gast"), 2);
+        QTRY_VERIFY(guest.connection().self()->channelId == 2);
+        QTRY_VERIFY(!anna.tree().contains(QStringLiteral("Ecke & Co")));
+
+        // A channel only some may enter, and one where only some may speak.
+        const auto sql = QStringLiteral(
+            "UPDATE channel SET inherit = false WHERE name = 'Spiele';"
+            "INSERT INTO permission_rule (channel_id, permission, allow) VALUES (1, 'speak', false);"
+            "NOTIFY openspeak_changed");
+        QCOMPARE(QProcess::execute(psql, {database, "-qc", sql}), 0);
+        QTRY_VERIFY(!anna.connection().can(permission::kSpeak, 1));
+        QVERIFY(!anna.get<QLabel>("status")->text().isEmpty());
+        QCOMPARE(anna.menu(QStringLiteral("Spiele")).size(), 1);
+        QTest::qWait(100);
+        picture(anna, QStringLiteral("9-permissions"));
+
+        const auto ban = QCoreApplication::translate("openspeak::app::ServerPage", "Ban…");
+        chef.choose(QStringLiteral("Gast"), ban, "10-ban", [](QDialog& dialog) {
+            dialog.findChild<QLineEdit*>()->setText(QStringLiteral("too loud"));
+            dialog.findChild<QComboBox*>()->setCurrentIndex(1);
+        });
+        // Being thrown out is final, unlike a lost connection.
+        QTRY_COMPARE(guest.connection().state(), Connection::State::Offline);
+        QVERIFY(guest.error().contains(QStringLiteral("too loud")));
+        anna.connection().kick(who(anna, "Chef"), {});
+        QTest::qWait(200);
+        QCOMPARE(chef.connection().state(), Connection::State::Online);
+
+        stopServer();
+        QCOMPARE(QProcess::execute(psql, {url, "-qc", "DROP DATABASE " + name + " WITH (FORCE)"}), 0);
+        startServer();
     }
 
     void settingsWindow() {

@@ -1,0 +1,74 @@
+//! Password hashing with Argon2id.
+
+use std::sync::LazyLock;
+
+use argon2::Argon2;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
+use openspeak_protocol::ErrorCode;
+use tokio::sync::Semaphore;
+
+use crate::refusal::{Refusal, refuse};
+
+const MIN_CHARS: usize = 8;
+const MAX_BYTES: usize = 1024;
+
+/// Hashing is slow and needs 19 MiB on purpose. Without a limit, a flood of logins
+/// would take memory and processor time away from voice.
+static PERMITS: Semaphore = Semaphore::const_new(2);
+
+/// Compared against if an account does not exist, so that the answer takes as long.
+static DUMMY: LazyLock<String> = LazyLock::new(|| hash_now("no such account").unwrap_or_default());
+
+pub async fn hash(password: &str) -> Result<String, Refusal> {
+    if password.chars().count() < MIN_CHARS || password.len() > MAX_BYTES {
+        return Err(refuse(ErrorCode::InvalidRequest, "passwords need at least 8 characters"));
+    }
+    let password = password.to_owned();
+    run(move || hash_now(&password))
+        .await
+        .flatten()
+        .ok_or_else(|| refuse(ErrorCode::Unavailable, "cannot hash the password"))
+}
+
+/// `hash` is `None` if there is no such account.
+pub async fn verify(password: &str, hash: Option<String>) -> bool {
+    if password.len() > MAX_BYTES {
+        return false;
+    }
+    let password = password.to_owned();
+    run(move || {
+        let known = hash.is_some();
+        let hash = hash.unwrap_or_else(|| DUMMY.clone());
+        let correct = PasswordHash::new(&hash).is_ok_and(|hash| {
+            Argon2::default().verify_password(password.as_bytes(), &hash).is_ok()
+        });
+        correct && known
+    })
+    .await
+    .unwrap_or(false)
+}
+
+async fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let _permit = PERMITS.acquire().await.ok()?;
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
+fn hash_now(password: &str) -> Option<String> {
+    Argon2::default().hash_password(password.as_bytes()).ok().map(|hash| hash.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_right_password_matches() {
+        let stored = hash("correct horse").await.unwrap();
+        assert!(stored.starts_with("$argon2id$"), "{stored}");
+        assert_ne!(stored, hash("correct horse").await.unwrap(), "must be salted");
+        assert!(verify("correct horse", Some(stored.clone())).await);
+        assert!(!verify("wrong horse", Some(stored)).await);
+        assert!(!verify("no such account", None).await);
+        assert!(hash("short").await.is_err());
+    }
+}

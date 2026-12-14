@@ -1,0 +1,56 @@
+# HTTP API, version 1
+
+For administration, on the same port as the voice server's signaling and below `/api/v1`. It
+needs a database. What an account may do is described in [permissions.md](permissions.md).
+
+Requests and answers are JSON. Log in to get a token, and send it with every other request:
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"name": "Alice", "password": "..."}' \
+    https://voice.example.org:9870/api/v1/login
+curl -H 'Authorization: Bearer <token>' https://voice.example.org:9870/api/v1/me
+```
+
+Tokens are valid for 12 hours, until the password changes or the server restarts.
+
+| Request | Body | Permission |
+|---|---|---|
+| `POST /login` | `name`, `password` | |
+| `DELETE /login` | | |
+| `GET /me` | | |
+| `PUT /me/password` | `old_password`, `password` | |
+| `GET /accounts` | | `manage_accounts` or `manage_permissions` |
+| `POST /accounts` | `name`, `password`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
+| `PATCH /accounts/{id}` | `password` or `disabled` | `manage_accounts` |
+| `DELETE /accounts/{id}` | | `manage_accounts` |
+| `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
+| `GET /groups` | | `manage_accounts` or `manage_permissions` |
+| `POST /groups` | `name` | `manage_permissions` |
+| `PATCH /groups/{id}` | `name` | `manage_permissions` |
+| `DELETE /groups/{id}` | | `manage_permissions` |
+| `GET /channels` | | |
+| `POST /channels` | `name` | `manage_channels` |
+| `PATCH /channels/{id}` | `name` | `manage_channels` in the channel |
+| `PATCH /channels/{id}` | `inherit` | `manage_permissions` |
+| `DELETE /channels/{id}` | | `manage_channels` in the channel |
+| `GET /rules` | | `manage_permissions` |
+| `PUT /rules` | `subject`, `channel_id`, `permission`, `allow` | `manage_permissions` |
+| `GET /bans` | | `ban` |
+| `POST /bans` | `account_id`, `reason`, `minutes` (the last two optional) | `ban` |
+| `DELETE /bans/{id}` | | `ban` |
+| `GET /audit?before={id}&limit={n}` | | `view_audit_log` |
+
+- `PATCH` changes one field per request.
+- A rule's `subject` is `{"kind": "everyone"}`, `{"kind": "group", "id": 1}` or
+  `{"kind": "account", "id": 1}`. `channel_id` is null for server-wide rules. `allow` is true,
+  false, or null to remove the rule. All fields have to be present.
+- Temporary channels exist only in the voice server and are not listed.
+- The audit log comes newest first, at most 200 entries at a time. Pass the last `id` as
+  `before` to get older ones. Times are seconds since 1970.
+
+Creating something answers 201 and `{"id": 1}`, other changes 204. Errors look like this, with
+the codes of [protocol.md](protocol.md):
+
+```json
+{"error": {"code": "permission_denied", "message": "you are not allowed to do this"}}
+```

@@ -30,7 +30,10 @@ public:
     explicit Connection(Audio& audio, QObject* parent = nullptr);
     ~Connection() override;
 
-    void open(const ServerAddress& server, const QString& nickname, const QString& password);
+    /// With `account`, the password belongs to the account called `nickname`, otherwise
+    /// to the server.
+    void open(const ServerAddress& server, const QString& nickname, const QString& password,
+              bool account);
     void close();
 
     State state() const { return state_; }
@@ -43,6 +46,17 @@ public:
     bool deafened() const { return deafened_; }
     void setMuted(bool muted);
     void setDeafened(bool deafened);
+
+    /// Whether the server would let us do this, in a channel or in general.
+    bool can(const char* permission) const { return server_.permissions.can(permission); }
+    bool can(const char* permission, std::uint32_t channel) const {
+        return server_.permissions.can(permission, channel);
+    }
+    void createChannel(const QString& name, bool temporary);
+    void deleteChannel(std::uint32_t channelId);
+    void move(const User& user, std::uint32_t channelId);
+    void kick(const User& user, const QString& reason);
+    void ban(const User& user, const QString& reason, std::optional<std::uint32_t> minutes);
 
     /// In percent, remembered by nickname while the program runs.
     int volumeOf(const User& user) const;
@@ -69,6 +83,8 @@ private:
     void onWelcome(const ServerState& server);
     void onClosed(const Closed& closed);
     QString explain(const Closed& closed) const;
+    /// Text for an error code of the server; `message` if there is none.
+    QString describe(const std::string& code, const std::string& message) const;
 
     Audio& audio_;
     Session::Config config_;

@@ -1,57 +1,99 @@
 //! Control plane: accepts WebSocket connections and drives the media plane.
 
-pub mod hub;
+pub mod access;
+mod api;
+mod hub;
+pub mod password;
+mod refusal;
+mod server;
 mod session;
+pub mod store;
+mod text;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 use axum::Router;
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, FromRequestParts, State, WebSocketUpgrade};
+use axum::http::request::Parts;
 use axum::response::Response;
 use axum::routing::get;
 use openspeak_media::{MediaEvent, MediaHandle};
 use tokio::net::UdpSocket;
 
-use crate::hub::{Hub, HubConfig};
+pub use crate::server::Config;
+use crate::server::Server;
 
 /// Large enough for any SDP offer, small enough to be harmless.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
-/// Starts the media plane on `socket` and returns the HTTP application.
-pub fn app(config: HubConfig, socket: UdpSocket, advertised: SocketAddr) -> Router {
+/// Starts the media plane on `socket` and returns the HTTP application. It has to be
+/// served with [`ConnectInfo`], as bans and login limits need the client's address.
+pub async fn app(
+    config: Config,
+    socket: UdpSocket,
+    advertised: SocketAddr,
+) -> anyhow::Result<Router> {
     let (media, mut events) = MediaHandle::start(socket, advertised);
-    let hub = Arc::new(Hub::new(config, media));
+    let server = Server::start(config, media).await?;
 
-    let on_event = hub.clone();
+    let on_event = server.clone();
     tokio::spawn(async move {
         while let Some(MediaEvent::Lost(session)) = events.recv().await {
-            on_event.remove(session);
+            on_event.hub.remove(session);
         }
     });
 
-    Router::new()
+    Ok(Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/metrics", get(metrics))
         .route("/ws", get(upgrade))
-        .with_state(hub)
+        .nest("/api/v1", api::routes())
+        .with_state(server))
 }
 
-async fn upgrade(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> Response {
+async fn upgrade(
+    ws: WebSocketUpgrade,
+    ClientIp(ip): ClientIp,
+    State(server): State<Arc<Server>>,
+) -> Response {
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| session::run(socket, hub))
+        .on_upgrade(move |socket| session::run(socket, server, ip))
 }
 
-async fn metrics(State(hub): State<Arc<Hub>>) -> String {
-    let s = hub.media().stats();
+/// Where a request comes from, seen through the trusted proxy if there is one.
+struct ClientIp(IpAddr);
+
+impl FromRequestParts<Arc<Server>> for ClientIp {
+    type Rejection = axum::extract::rejection::ExtensionRejection;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        server: &Arc<Server>,
+    ) -> Result<Self, Self::Rejection> {
+        let ConnectInfo(peer) =
+            ConnectInfo::<SocketAddr>::from_request_parts(parts, server).await?;
+        let peer = peer.ip().to_canonical();
+        // The proxy appends the address it sees; everything before may be made up.
+        let forwarded = || {
+            let header = parts.headers.get_all("x-forwarded-for").iter().next_back()?;
+            header.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
+        };
+        let trusted = server.trusted_proxy == Some(peer);
+        Ok(Self(if trusted { forwarded().unwrap_or(peer) } else { peer }))
+    }
+}
+
+async fn metrics(State(server): State<Arc<Server>>) -> String {
+    let s = server.hub.media().stats();
     let mut out = String::new();
     let mut add = |name: &str, kind: &str, value: String| {
         out.push_str(&format!("# TYPE openspeak_{name} {kind}\nopenspeak_{name} {value}\n"));
     };
     let seconds = |micros: u64| (micros as f64 / 1e6).to_string();
-    add("users", "gauge", hub.user_count().to_string());
+    add("users", "gauge", server.hub.user_count().to_string());
     add("voice_packets_received_total", "counter", s.packets_in.load(Relaxed).to_string());
     add("voice_packets_sent_total", "counter", s.packets_out.load(Relaxed).to_string());
     add("voice_packets_rejected_total", "counter", s.packets_rejected.load(Relaxed).to_string());

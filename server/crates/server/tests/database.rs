@@ -1,0 +1,435 @@
+//! Accounts, permissions, moderation and the HTTP API against a real PostgreSQL.
+//!
+//! Needs the URL of a server in `OPENSPEAK_TEST_DATABASE_URL`, with the right to create
+//! databases; `scripts/test-server.ps1` provides one. Every test uses a database of its own.
+
+mod common;
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use common::{Client, LOBBY, Signaling, TALK, say, start_server_with};
+use openspeak_protocol::{ClientMessage, ErrorCode, Permission, ServerMessage};
+use openspeak_server::password;
+use openspeak_server::store::{Actor, Change, Store};
+use serde_json::{Value, json};
+use sqlx::{Connection, PgConnection};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+const PASSWORD: &str = "correct horse";
+
+struct Database {
+    server: String,
+    name: String,
+}
+
+impl Database {
+    async fn create() -> Option<Self> {
+        let Ok(server) = std::env::var("OPENSPEAK_TEST_DATABASE_URL") else {
+            eprintln!("skipped: OPENSPEAK_TEST_DATABASE_URL is not set");
+            return None;
+        };
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!("openspeak_test_{:016x}", u64::from_ne_bytes(random));
+        let this = Self { server, name };
+        this.run(format!("CREATE DATABASE {}", this.name)).await;
+        Some(this)
+    }
+
+    async fn run(&self, sql: String) {
+        let mut db = PgConnection::connect(&self.server).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut db).await.unwrap();
+    }
+
+    async fn open(&self) -> Store {
+        let (base, _) = self.server.rsplit_once('/').unwrap();
+        let channels = ["Lobby".to_owned(), "Talk".to_owned()];
+        Store::open(&format!("{base}/{}", self.name), &channels).await.unwrap()
+    }
+
+    async fn drop(self) {
+        self.run(format!("DROP DATABASE {} WITH (FORCE)", self.name)).await;
+    }
+}
+
+/// Creates an account the way the command line does.
+async fn account(store: &Store, name: &str, group: Option<&str>) -> u32 {
+    let access = store.load().await.unwrap();
+    let groups = access.groups.iter().filter(|(_, g)| Some(g.as_str()) == group);
+    let change = Change::CreateAccount {
+        name: name.into(),
+        password_hash: password::hash(PASSWORD).await.unwrap(),
+        groups: groups.map(|(id, _)| *id).collect(),
+    };
+    store.change(Actor::Console, &change).await.unwrap().0.unwrap()
+}
+
+async fn enter(server: SocketAddr, name: &str) -> Client {
+    let mut ws = Signaling::open(server).await;
+    let welcome = ws.account_login(name, PASSWORD).await;
+    Client::start(ws, welcome).await
+}
+
+/// Just enough of HTTP to use the API.
+struct Api {
+    server: SocketAddr,
+    token: String,
+}
+
+impl Api {
+    async fn login(server: SocketAddr, name: &str) -> Self {
+        let mut api = Self { server, token: String::new() };
+        let body = json!({ "name": name, "password": PASSWORD });
+        let (status, answer) = api.call("POST", "/login", body).await;
+        assert_eq!(status, 200, "{answer}");
+        api.token = answer["token"].as_str().unwrap().to_owned();
+        api
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let body = if body.is_null() { String::new() } else { body.to_string() };
+        let request = format!(
+            "{method} /api/v1{path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             Authorization: Bearer {}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            self.token,
+            body.len()
+        );
+        let mut tcp = TcpStream::connect(self.server).await.unwrap();
+        tcp.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        tcp.read_to_string(&mut answer).await.unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (status, answer) = self.call("GET", path, Value::Null).await;
+        assert_eq!(status, 200, "{path}: {answer}");
+        answer
+    }
+
+    async fn ok(&self, method: &str, path: &str, body: Value) -> Value {
+        let (status, answer) = self.call(method, path, body).await;
+        assert!((200..300).contains(&status), "{method} {path}: {status} {answer}");
+        answer
+    }
+
+    /// Returns the error code of a request that must fail.
+    async fn err(&self, method: &str, path: &str, body: Value) -> String {
+        let (status, answer) = self.call(method, path, body).await;
+        assert!(status >= 400, "{method} {path} must not work: {status} {answer}");
+        answer["error"]["code"].as_str().unwrap_or_default().to_owned()
+    }
+
+    async fn rule(&self, subject: Value, channel: Option<u32>, permission: &str, allow: Value) {
+        let body = json!({
+            "subject": subject, "channel_id": channel, "permission": permission, "allow": allow,
+        });
+        self.ok("PUT", "/rules", body).await;
+    }
+}
+
+fn error_code(message: ServerMessage) -> ErrorCode {
+    match message {
+        ServerMessage::Error { code, .. } => code,
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn names_of_accounts_are_protected() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    let id = account(&store, "Jörg", None).await;
+    let server = start_server_with(Some("guests"), Some(store)).await;
+
+    let mut guest = Signaling::open(server).await;
+    let refused = error_code(guest.login("JÖRG", Some("guests")).await);
+    assert_eq!(refused, ErrorCode::AccountRequired);
+    // Without the server password, strangers do not learn which accounts exist.
+    let mut stranger = Signaling::open(server).await;
+    let refused = error_code(stranger.login("Jörg", None).await);
+    assert_eq!(refused, ErrorCode::AuthenticationFailed);
+    for (name, password) in [("Jörg", "wrong password"), ("Nobody", PASSWORD)] {
+        let mut ws = Signaling::open(server).await;
+        let refused = error_code(ws.account_login(name, password).await);
+        assert_eq!(refused, ErrorCode::AuthenticationFailed);
+    }
+
+    let mut ws = Signaling::open(server).await;
+    let ServerMessage::Welcome { users, .. } = ws.account_login("jörg", PASSWORD).await else {
+        panic!("not let in");
+    };
+    assert_eq!((users[0].nickname.as_str(), users[0].account_id), ("Jörg", Some(id)));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn moderators_throw_out_guests_but_not_admins() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let member = account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let mut admin = enter(server, "Admin").await;
+    let mut moderator = enter(server, "Mod").await;
+    let mut guest = Client::connect(server, "guest").await;
+
+    let kick = |id| ClientMessage::Kick { session_id: id, reason: "too\nloud".into() };
+    guest.ws.send(&kick(moderator.id)).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::PermissionDenied);
+    moderator.ws.send(&kick(admin.id)).await;
+    assert_eq!(moderator.ws.error().await, ErrorCode::PermissionDenied);
+
+    moderator.ws.send(&kick(guest.id)).await;
+    let kicked = |m| match m {
+        ServerMessage::Error { code, message } => Some((code, message)),
+        _ => None,
+    };
+    assert_eq!(guest.ws.recv_until(kicked).await, (ErrorCode::Kicked, "tooloud".into()));
+    assert_eq!(guest.ws.recv().await, None, "the connection must be closed");
+
+    // A banned guest stays out, others at the same address do not.
+    let mut guest = Client::connect(server, "guest").await;
+    let ban = |id| ClientMessage::Ban { session_id: id, reason: String::new(), minutes: Some(5) };
+    moderator.ws.send(&ban(guest.id)).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::Banned);
+    let mut again = Signaling::open(server).await;
+    assert_eq!(error_code(again.login("other", None).await), ErrorCode::Banned);
+    let mut member_client = enter(server, "Member").await;
+
+    // Lifting the ban by the HTTP API works at once.
+    let api = Api::login(server, "Mod").await;
+    let bans = api.get("/bans").await;
+    assert_eq!(bans[0]["name"], "guest");
+    api.ok("DELETE", &format!("/bans/{}", bans[0]["id"]), Value::Null).await;
+    Client::connect(server, "guest").await;
+
+    // Banning an account ends its connection and its access to the HTTP API.
+    let member_api = Api::login(server, "Member").await;
+    admin.ws.send(&ban(member_client.id)).await;
+    assert_eq!(member_client.ws.error().await, ErrorCode::Banned);
+    assert_eq!(member_api.err("GET", "/me", Value::Null).await, "banned");
+    let mut again = Signaling::open(server).await;
+    assert_eq!(error_code(again.account_login("Member", PASSWORD).await), ErrorCode::Banned);
+
+    let log = api.get("/audit").await;
+    let find = |action: &str| log.as_array().unwrap().iter().find(|e| e["action"] == action);
+    let banned = find("ban").unwrap();
+    assert_eq!((&banned["actor"], &banned["target"]), (&json!("Admin"), &json!("Member")));
+    assert_eq!(banned["details"]["account_id"], member);
+    assert_eq!(find("kick").unwrap()["details"]["reason"], "tooloud");
+    assert_eq!(find("unban").unwrap()["actor"], "Mod");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn changed_permissions_take_effect_at_once() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let id = account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut member = enter(server, "Member").await;
+    let mut guest = Client::connect(server, "guest").await;
+
+    let talk = format!("/channels/{TALK}");
+    api.ok("PATCH", &talk, json!({ "inherit": false })).await;
+    member.ws.send(&ClientMessage::Join { channel_id: TALK }).await;
+    assert_eq!(member.ws.error().await, ErrorCode::PermissionDenied);
+
+    let me = json!({ "kind": "account", "id": id });
+    api.rule(me.clone(), Some(TALK), "join", json!(true)).await;
+    let allowed = |m| match m {
+        ServerMessage::Permissions { channels, .. } if !channels.is_empty() => {
+            Some(channels[0].permissions.clone())
+        }
+        _ => None,
+    };
+    assert_eq!(member.ws.recv_until(allowed).await, [Permission::Join]);
+    member.join(TALK).await;
+    guest.ws.send(&ClientMessage::Join { channel_id: TALK }).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::PermissionDenied);
+
+    // Taking the permission away also takes the member out.
+    api.rule(me.clone(), Some(TALK), "join", Value::Null).await;
+    let moved = |m| match m {
+        ServerMessage::UserMoved { session_id, channel_id } => Some((session_id, channel_id)),
+        _ => None,
+    };
+    assert_eq!(member.ws.recv_until(moved).await, (member.id, LOBBY));
+
+    // Forbidding to speak silences the member in the middle of a conversation.
+    assert_eq!(say(&mut member, b"one", [&mut guest]).await[0].len(), 1);
+    api.rule(me.clone(), None, "speak", json!(false)).await;
+    member.run_for(Duration::from_millis(50)).await;
+    assert_eq!(say(&mut member, b"two", [&mut guest]).await, [vec![]]);
+    api.rule(me, None, "speak", Value::Null).await;
+    member.run_for(Duration::from_millis(50)).await;
+    assert_eq!(say(&mut member, b"three", [&mut guest]).await[0].len(), 1);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn nobody_can_raise_their_own_rights() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    let admin_id = account(&store, "Admin", Some("Admin")).await;
+    let helper_id = account(&store, "Helper", None).await;
+    account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let admin = Api::login(server, "Admin").await;
+    let helper = json!({ "kind": "account", "id": helper_id });
+    admin.rule(helper, None, "manage_accounts", json!(true)).await;
+    let helper = Api::login(server, "Helper").await;
+    let member = Api::login(server, "Member").await;
+    let anonymous = Api { server, token: String::new() };
+
+    // Whoever has no rights gets nothing.
+    for path in ["/accounts", "/groups", "/rules", "/bans", "/audit"] {
+        assert_eq!(member.err("GET", path, Value::Null).await, "permission_denied", "{path}");
+        assert_eq!(anonymous.err("GET", path, Value::Null).await, "not_authenticated", "{path}");
+    }
+
+    // Managing accounts is not a way to become an administrator.
+    let groups = helper.get("/groups").await;
+    let admins = groups.as_array().unwrap().iter().find(|g| g["name"] == "Admin").unwrap();
+    let admins = &admins["id"];
+    let join_admins = format!("/accounts/{helper_id}/groups/{admins}");
+    let admin_account = format!("/accounts/{admin_id}");
+    let new = json!({ "name": "Friend", "password": PASSWORD, "groups": [admins] });
+    let rule = json!({
+        "subject": { "kind": "everyone" }, "channel_id": null,
+        "permission": "manage_permissions", "allow": true,
+    });
+    for (method, path, body) in [
+        ("PUT", join_admins.as_str(), Value::Null),
+        ("PATCH", &admin_account, json!({ "password": "taken over" })),
+        ("PATCH", &admin_account, json!({ "disabled": true })),
+        ("DELETE", &admin_account, Value::Null),
+        ("POST", "/accounts", new),
+        ("PUT", "/rules", rule),
+    ] {
+        assert_eq!(helper.err(method, path, body).await, "permission_denied", "{method} {path}");
+    }
+    let friend = json!({ "name": "Friend", "password": PASSWORD });
+    let friend = helper.ok("POST", "/accounts", friend.clone()).await["id"].clone();
+    let again = json!({ "name": "FRIEND", "password": PASSWORD });
+    assert_eq!(helper.err("POST", "/accounts", again).await, "name_taken");
+    helper.ok("PATCH", &format!("/accounts/{friend}"), json!({ "password": "new password" })).await;
+
+    // The last administrator cannot lock everybody out.
+    let leave = format!("/accounts/{admin_id}/groups/{admins}");
+    assert_eq!(admin.err("DELETE", &leave, Value::Null).await, "invalid_request");
+    assert_eq!(admin.err("DELETE", &admin_account, Value::Null).await, "invalid_request");
+
+    // Incomplete requests are refused, not guessed.
+    let everyone = json!({ "kind": "everyone" });
+    for body in [
+        json!({ "subject": everyone, "channel_id": null, "permission": "join" }),
+        json!({ "subject": everyone, "permission": "join", "allow": false }),
+        json!({ "subject": everyone, "channel_id": 1, "permission": "kick", "allow": true }),
+        json!({ "subject": everyone, "channel_id": null, "permission": "fly", "allow": true }),
+    ] {
+        assert_eq!(admin.err("PUT", "/rules", body).await, "invalid_request");
+    }
+
+    // A new password ends existing logins, and needs the old one.
+    let wrong = json!({ "old_password": "wrong", "password": "another password" });
+    assert_eq!(member.err("PUT", "/me/password", wrong).await, "authentication_failed");
+    let right = json!({ "old_password": PASSWORD, "password": "another password" });
+    member.ok("PUT", "/me/password", right).await;
+    assert_eq!(member.err("GET", "/me", Value::Null).await, "not_authenticated");
+
+    let log = admin.get("/audit?limit=200").await.to_string();
+    for action in ["create_account", "set_password", "set_rule"] {
+        assert!(log.contains(action), "{action} is missing: {log}");
+    }
+    assert!(!log.contains("argon2") && !log.contains("another password"), "{log}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn channels_survive_a_restart() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let mut moderator = enter(server, "Mod").await;
+    let mut guest = Client::connect(server, "guest").await;
+
+    let create = ClientMessage::CreateChannel { name: "Games".into(), temporary: false };
+    moderator.ws.send(&create).await;
+    let created = |m| match m {
+        ServerMessage::ChannelCreated { channel } => Some(channel),
+        _ => None,
+    };
+    let games = guest.ws.recv_until(created).await;
+    assert_eq!((games.name.as_str(), games.temporary), ("Games", false));
+    let api = Api::login(server, "Mod").await;
+    api.ok("PATCH", &format!("/channels/{}", games.id), json!({ "name": "Play" })).await;
+    let changed = |m| match m {
+        ServerMessage::ChannelChanged { channel } => Some(channel.name),
+        _ => None,
+    };
+    assert_eq!(guest.ws.recv_until(changed).await, "Play");
+
+    // Users are moved before their channel disappears.
+    guest.join(TALK).await;
+    moderator.ws.send(&ClientMessage::DeleteChannel { channel_id: TALK }).await;
+    let mut seen = vec![];
+    while !matches!(seen.last(), Some(ServerMessage::ChannelRemoved { channel_id: TALK })) {
+        seen.push(guest.ws.recv().await.unwrap());
+    }
+    let moved = ServerMessage::UserMoved { session_id: guest.id, channel_id: LOBBY };
+    assert!(seen.contains(&moved), "{seen:?}");
+    moderator.ws.send(&ClientMessage::DeleteChannel { channel_id: LOBBY }).await;
+    assert_eq!(moderator.ws.error().await, ErrorCode::InvalidRequest);
+
+    // A second server on the same database stands for a restarted one.
+    let restarted = start_server_with(None, Some(db.open().await)).await;
+    let mut ws = Signaling::open(restarted).await;
+    let ServerMessage::Welcome { channels, .. } = ws.login("a", None).await else {
+        panic!("not let in");
+    };
+    let names: Vec<_> = channels.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Lobby", "Play"]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn changes_by_the_command_line_reach_a_running_server() {
+    let Some(db) = Database::create().await else { return };
+    let server = start_server_with(None, Some(db.open().await)).await;
+    let mut guest = Signaling::open(server).await;
+    guest.login("guest", None).await;
+
+    let other_process = db.open().await;
+    let change = Change::CreateChannel { name: "News".into() };
+    other_process.change(Actor::Console, &change).await.unwrap();
+    let created = |m| match m {
+        ServerMessage::ChannelCreated { channel } => Some(channel.name),
+        _ => None,
+    };
+    assert_eq!(guest.recv_until(created).await, "News");
+
+    // A password reset there also ends logins here.
+    let account_id = account(&other_process, "Member", None).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let api = Api::login(server, "Member").await;
+    let password_hash = password::hash("new password").await.unwrap();
+    let change = Change::SetPassword { account_id, password_hash };
+    other_process.change(Actor::Console, &change).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while api.call("GET", "/me", Value::Null).await.0 == 200 {
+        assert!(std::time::Instant::now() < deadline, "the old login still works");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    db.drop().await;
+}

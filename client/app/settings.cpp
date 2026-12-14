@@ -54,6 +54,7 @@ Settings Settings::load() {
     s.server.encrypted = flag("server/encrypted", true);
     s.server.caFile = text("server/caFile");
     s.nickname = text("nickname");
+    s.account = flag("account", false);
     s.microphone = text("audio/microphone");
     s.speaker = text("audio/speaker");
     s.microphonePercent = number("audio/microphonePercent", 100, 0, 200);
@@ -78,6 +79,7 @@ void Settings::save() const {
     set("server/encrypted", server.encrypted);
     set("server/caFile", server.caFile);
     set("nickname", nickname);
+    set("account", account);
     set("audio/microphone", microphone);
     set("audio/speaker", speaker);
     set("audio/microphonePercent", microphonePercent);

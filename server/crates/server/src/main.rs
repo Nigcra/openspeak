@@ -1,10 +1,12 @@
+use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::{Context, ensure};
 use axum_server::tls_rustls::RustlsConfig;
-use clap::Parser;
-use openspeak_server::{app, detect_ip, hub::HubConfig};
+use clap::{Parser, Subcommand};
+use openspeak_server::store::{Actor, Change, Store};
+use openspeak_server::{Config, app, detect_ip, password};
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -13,6 +15,12 @@ use tracing_subscriber::EnvFilter;
 #[derive(Parser)]
 #[command(version)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+    /// PostgreSQL 15 or newer, as postgres://user:password@host/database. Enables
+    /// accounts, permissions, bans and permanent channels
+    #[arg(long, env = "OPENSPEAK_DATABASE_URL", hide_env_values = true, global = true)]
+    database_url: Option<String>,
     /// TCP address for signaling (WebSocket, /healthz, /metrics)
     #[arg(long, env = "OPENSPEAK_LISTEN", default_value = "127.0.0.1:9870")]
     listen: SocketAddr,
@@ -30,14 +38,82 @@ struct Args {
     tls_key: Option<PathBuf>,
     #[arg(long, env = "OPENSPEAK_NAME", default_value = "OpenSpeak")]
     name: String,
-    /// Channel to create; repeat for more. Users arrive in the first one
+    /// Channel to create; repeat for more. Users arrive in the first one. With a
+    /// database, this only counts at the first start
     #[arg(long = "channel", default_values = ["Lobby", "Talk", "AFK"])]
     channels: Vec<String>,
-    /// Password required to connect
+    /// Password required to connect without an account
     #[arg(long, env = "OPENSPEAK_PASSWORD", hide_env_values = true)]
     password: Option<String>,
     #[arg(long, env = "OPENSPEAK_MAX_USERS", default_value_t = 64)]
     max_users: usize,
+    /// IP address of a reverse proxy in front of this server. Its X-Forwarded-For header
+    /// then tells where users come from; without this, banning one guest bans them all
+    #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY")]
+    trusted_proxy: Option<IpAddr>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Manage accounts directly in the database, for example to create the first one.
+    /// A running server takes over the changes
+    #[command(subcommand)]
+    Account(AccountCommand),
+}
+
+#[derive(Subcommand)]
+enum AccountCommand {
+    /// Create an account; asks for its password
+    Add {
+        name: String,
+        /// Group to join, such as Admin; repeat for more
+        #[arg(long = "group")]
+        groups: Vec<String>,
+    },
+    /// Set a new password
+    Password { name: String },
+}
+
+async fn manage_accounts(store: &Store, command: AccountCommand) -> anyhow::Result<()> {
+    let access = store.load().await?;
+    match command {
+        AccountCommand::Add { name, groups } => {
+            let groups = groups
+                .iter()
+                .map(|wanted| {
+                    let found = access.groups.iter().find(|(_, g)| g.eq_ignore_ascii_case(wanted));
+                    found.map(|(id, _)| *id).with_context(|| format!("there is no group {wanted}"))
+                })
+                .collect::<anyhow::Result<_>>()?;
+            let password_hash = password::hash(&ask_password()?).await?;
+            let change = Change::CreateAccount { name: name.clone(), password_hash, groups };
+            store.change(Actor::Console, &change).await?;
+            println!("Created the account {name}.");
+        }
+        AccountCommand::Password { name } => {
+            let account_id = access
+                .account_named(&name)
+                .with_context(|| format!("there is no account {name}"))?;
+            let password_hash = password::hash(&ask_password()?).await?;
+            store
+                .change(Actor::Console, &Change::SetPassword { account_id, password_hash })
+                .await?;
+            println!("Changed the password of {name}.");
+        }
+    }
+    Ok(())
+}
+
+/// Without a terminal, the password is one line of standard input.
+fn ask_password() -> anyhow::Result<String> {
+    if std::io::stdin().is_terminal() {
+        let password = rpassword::prompt_password("Password: ")?;
+        ensure!(password == rpassword::prompt_password("Again: ")?, "the passwords are different");
+        return Ok(password);
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 #[tokio::main]
@@ -45,11 +121,19 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,str0m=warn,is=warn,dimpl=warn")),
+                .unwrap_or_else(|_| EnvFilter::new("info,str0m=warn,is=warn,dimpl=warn,sqlx=warn")),
         )
         .init();
     let args = Args::parse();
     ensure!(args.password.as_deref() != Some(""), "the password must not be empty");
+    let store = match &args.database_url {
+        Some(url) => Some(Store::open(url, &args.channels).await?),
+        None => None,
+    };
+    if let Some(Command::Account(command)) = args.command {
+        let store = store.context("accounts need --database-url or OPENSPEAK_DATABASE_URL")?;
+        return manage_accounts(&store, command).await;
+    }
 
     let ip = args.listen.ip();
     let socket = UdpSocket::bind((ip, args.media_port))
@@ -62,11 +146,13 @@ async fn main() -> anyhow::Result<()> {
     };
     let advertised = SocketAddr::new(advertised_ip, socket.local_addr()?.port());
 
-    let config = HubConfig {
-        server_name: args.name,
+    let config = Config {
+        name: args.name,
         channels: args.channels,
         password: args.password,
         max_users: args.max_users,
+        store,
+        trusted_proxy: args.trusted_proxy,
     };
     if !ip.is_loopback() {
         if args.tls_cert.is_none() {
@@ -76,7 +162,8 @@ async fn main() -> anyhow::Result<()> {
             warn!("no password set: anyone who can reach this server can join");
         }
     }
-    let app = app(config, socket, advertised).into_make_service();
+    let app =
+        app(config, socket, advertised).await?.into_make_service_with_connect_info::<SocketAddr>();
     let handle = axum_server::Handle::new();
     tokio::spawn({
         let handle = handle.clone();

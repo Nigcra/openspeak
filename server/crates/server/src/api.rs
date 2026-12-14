@@ -1,0 +1,422 @@
+//! The HTTP API for administration, documented in `docs/api.md`.
+
+use std::sync::Arc;
+
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, State};
+use axum::http::request::Parts;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post, put};
+use axum::{Json, Router};
+use openspeak_protocol::{AccountId, ChannelId, ErrorCode, Permission};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::ClientIp;
+use crate::access::{Access, Account, GroupId, StoredChannel, Subject};
+use crate::password;
+use crate::refusal::{DENIED, NOT_FOUND, Refusal};
+use crate::server::Server;
+use crate::store::{Actor, AuditEntry, Change};
+use crate::text::clean_reason;
+
+const MAX_AUDIT_ENTRIES: u32 = 200;
+
+type Shared = State<Arc<Server>>;
+type Result<T, E = Refusal> = std::result::Result<T, E>;
+type Created = (StatusCode, Json<Value>);
+
+pub fn routes() -> Router<Arc<Server>> {
+    Router::new()
+        .route("/login", post(login).delete(logout))
+        .route("/me", get(me))
+        .route("/me/password", put(change_own_password))
+        .route("/accounts", get(accounts).post(create_account))
+        .route("/accounts/{id}", patch(edit_account).delete(delete_account))
+        .route("/accounts/{id}/groups/{group}", put(add_to_group).delete(remove_from_group))
+        .route("/groups", get(groups).post(create_group))
+        .route("/groups/{id}", patch(rename_group).delete(delete_group))
+        .route("/channels", get(channels).post(create_channel))
+        .route("/channels/{id}", patch(edit_channel).delete(delete_channel))
+        .route("/rules", get(rules).put(set_rule))
+        .route("/bans", get(bans).post(ban))
+        .route("/bans/{id}", delete(unban))
+        .route("/audit", get(audit))
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        let status = match self.code {
+            ErrorCode::AuthenticationFailed | ErrorCode::NotAuthenticated => {
+                StatusCode::UNAUTHORIZED
+            }
+            ErrorCode::PermissionDenied | ErrorCode::Banned => StatusCode::FORBIDDEN,
+            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ErrorCode::NameTaken => StatusCode::CONFLICT,
+            ErrorCode::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::BAD_REQUEST,
+        };
+        let body = json!({ "error": { "code": self.code, "message": self.message } });
+        (status, Json(body)).into_response()
+    }
+}
+
+// axum's extractors, wrapped so that their errors look like all others.
+
+#[derive(FromRequest)]
+#[from_request(via(axum::Json), rejection(Refusal))]
+struct Body<T>(T);
+
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Path), rejection(Refusal))]
+struct Path<T>(T);
+
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Query), rejection(Refusal))]
+struct Query<T>(T);
+
+macro_rules! invalid_request {
+    ($($rejection:ty),*) => {$(
+        impl From<$rejection> for Refusal {
+            fn from(e: $rejection) -> Self {
+                Self { code: ErrorCode::InvalidRequest, message: e.body_text().into() }
+            }
+        }
+    )*};
+}
+invalid_request!(JsonRejection, PathRejection, QueryRejection);
+
+/// The account that sent the request, taken from its token.
+struct User(AccountId);
+
+impl FromRequestParts<Arc<Server>> for User {
+    type Rejection = Refusal;
+
+    async fn from_request_parts(parts: &mut Parts, server: &Arc<Server>) -> Result<Self> {
+        server.token_account(token(parts).unwrap_or_default()).map(Self)
+    }
+}
+
+fn token(parts: &Parts) -> Option<&str> {
+    parts.headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+}
+
+impl User {
+    /// Reads from the current state if the account has one of the permissions.
+    fn read<T>(
+        &self,
+        server: &Server,
+        permissions: &[Permission],
+        read: impl FnOnce(&Access) -> T,
+    ) -> Result<T> {
+        server.hub.with_access(|access| {
+            if permissions.iter().any(|p| access.can(Some(self.0), *p, None)) {
+                Ok(read(access))
+            } else {
+                Err(DENIED)
+            }
+        })
+    }
+
+    async fn change(&self, server: &Server, change: Change) -> Result<StatusCode> {
+        server.change(Actor::Account(self.0), change).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
+
+    async fn create(&self, server: &Server, change: Change) -> Result<Created> {
+        let id = server.change(Actor::Account(self.0), change).await?;
+        Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+    }
+}
+
+#[derive(Deserialize)]
+struct Login {
+    name: String,
+    password: String,
+}
+
+async fn login(
+    State(server): Shared,
+    ClientIp(ip): ClientIp,
+    Body(body): Body<Login>,
+) -> Result<Json<Value>> {
+    let account = server.check_account(&body.name, &body.password, ip).await?;
+    server.check_welcome(account)?;
+    Ok(Json(json!({ "token": server.issue_token(account)? })))
+}
+
+async fn logout(State(server): Shared, _: User, parts: Parts) -> StatusCode {
+    if let Some(token) = token(&parts) {
+        server.revoke_token(token);
+    }
+    StatusCode::NO_CONTENT
+}
+
+async fn me(State(server): Shared, User(id): User) -> Json<Value> {
+    Json(server.hub.with_access(|access| {
+        json!({
+            "id": id,
+            "name": access.accounts.get(&id).map(|a| &a.name),
+            "permissions": access.permissions(Some(id), None),
+            "channels": access.exceptions(Some(id)),
+        })
+    }))
+}
+
+#[derive(Deserialize)]
+struct NewPassword {
+    old_password: String,
+    password: String,
+}
+
+/// Ends all logins of the account, including this one.
+async fn change_own_password(
+    State(server): Shared,
+    user: User,
+    ClientIp(ip): ClientIp,
+    Body(body): Body<NewPassword>,
+) -> Result<StatusCode> {
+    let name = account_name(&server, user.0)?;
+    // A stolen token must not be enough to take over the account.
+    server.check_account(&name, &body.old_password, ip).await?;
+    let password_hash = password::hash(&body.password).await?;
+    user.change(&server, Change::SetPassword { account_id: user.0, password_hash }).await
+}
+
+fn account_name(server: &Server, id: AccountId) -> Result<String> {
+    server.hub.with_access(|a| a.accounts.get(&id).map(|a| a.name.clone())).ok_or(NOT_FOUND)
+}
+
+#[derive(Serialize)]
+struct AccountInfo {
+    id: AccountId,
+    name: String,
+    disabled: bool,
+    groups: Vec<GroupId>,
+}
+
+async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountInfo>>> {
+    let needed = [Permission::ManageAccounts, Permission::ManagePermissions];
+    let info = |(id, a): (&AccountId, &Account)| AccountInfo {
+        id: *id,
+        name: a.name.clone(),
+        disabled: a.disabled,
+        groups: a.groups.iter().copied().collect(),
+    };
+    user.read(&server, &needed, |access| Json(access.accounts.iter().map(info).collect()))
+}
+
+#[derive(Deserialize)]
+struct NewAccount {
+    name: String,
+    password: String,
+    #[serde(default)]
+    groups: Vec<GroupId>,
+}
+
+async fn create_account(
+    State(server): Shared,
+    user: User,
+    Body(body): Body<NewAccount>,
+) -> Result<Created> {
+    // Checked again later; this keeps others from causing the work of hashing.
+    user.read(&server, &[Permission::ManageAccounts], |_| ())?;
+    let password_hash = password::hash(&body.password).await?;
+    let change = Change::CreateAccount { name: body.name, password_hash, groups: body.groups };
+    user.create(&server, change).await
+}
+
+/// Exactly one of them. Two would be two changes, of which only one might work.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EditAccount {
+    Password(String),
+    Disabled(bool),
+}
+
+async fn edit_account(
+    State(server): Shared,
+    user: User,
+    Path(account_id): Path<AccountId>,
+    Body(body): Body<EditAccount>,
+) -> Result<StatusCode> {
+    user.read(&server, &[Permission::ManageAccounts], |_| ())?;
+    let change = match body {
+        EditAccount::Password(password) => {
+            let password_hash = password::hash(&password).await?;
+            Change::SetPassword { account_id, password_hash }
+        }
+        EditAccount::Disabled(disabled) => Change::SetDisabled { account_id, disabled },
+    };
+    user.change(&server, change).await
+}
+
+async fn delete_account(
+    State(server): Shared,
+    user: User,
+    Path(account_id): Path<AccountId>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::DeleteAccount { account_id }).await
+}
+
+async fn add_to_group(
+    State(server): Shared,
+    user: User,
+    Path((account_id, group_id)): Path<(AccountId, GroupId)>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::SetMembership { account_id, group_id, member: true }).await
+}
+
+async fn remove_from_group(
+    State(server): Shared,
+    user: User,
+    Path((account_id, group_id)): Path<(AccountId, GroupId)>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::SetMembership { account_id, group_id, member: false }).await
+}
+
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+
+async fn groups(State(server): Shared, user: User) -> Result<Json<Value>> {
+    let needed = [Permission::ManageAccounts, Permission::ManagePermissions];
+    let info = |(id, name): (&GroupId, &String)| json!({ "id": id, "name": name });
+    user.read(&server, &needed, |access| Json(access.groups.iter().map(info).collect()))
+}
+
+async fn create_group(
+    State(server): Shared,
+    user: User,
+    Body(Name { name }): Body<Name>,
+) -> Result<Created> {
+    user.create(&server, Change::CreateGroup { name }).await
+}
+
+async fn rename_group(
+    State(server): Shared,
+    user: User,
+    Path(group_id): Path<GroupId>,
+    Body(Name { name }): Body<Name>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::RenameGroup { group_id, name }).await
+}
+
+async fn delete_group(
+    State(server): Shared,
+    user: User,
+    Path(group_id): Path<GroupId>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::DeleteGroup { group_id }).await
+}
+
+/// Everyone connected sees the channels, so every account may list them.
+async fn channels(State(server): Shared, _: User) -> Json<Value> {
+    let info = |(id, c): (&ChannelId, &StoredChannel)| json!({ "id": id, "name": c.name, "inherit": c.inherit });
+    Json(server.hub.with_access(|access| access.channels.iter().map(info).collect()))
+}
+
+async fn create_channel(
+    State(server): Shared,
+    user: User,
+    Body(Name { name }): Body<Name>,
+) -> Result<Created> {
+    user.create(&server, Change::CreateChannel { name }).await
+}
+
+/// Exactly one of them, as for accounts.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EditChannel {
+    Name(String),
+    Inherit(bool),
+}
+
+async fn edit_channel(
+    State(server): Shared,
+    user: User,
+    Path(channel_id): Path<ChannelId>,
+    Body(body): Body<EditChannel>,
+) -> Result<StatusCode> {
+    let change = match body {
+        EditChannel::Name(name) => Change::RenameChannel { channel_id, name },
+        EditChannel::Inherit(inherit) => Change::SetInherit { channel_id, inherit },
+    };
+    user.change(&server, change).await
+}
+
+async fn delete_channel(
+    State(server): Shared,
+    user: User,
+    Path(channel_id): Path<ChannelId>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::DeleteChannel { channel_id }).await
+}
+
+async fn rules(State(server): Shared, user: User) -> Result<Json<Value>> {
+    user.read(&server, &[Permission::ManagePermissions], |access| Json(json!(access.rules)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetRule {
+    subject: Subject,
+    /// Server-wide if null. Has to be present like `allow`: forgetting either would
+    /// change something else than intended.
+    #[serde(deserialize_with = "Option::deserialize")]
+    channel_id: Option<ChannelId>,
+    permission: Permission,
+    /// Null removes the rule.
+    #[serde(deserialize_with = "Option::deserialize")]
+    allow: Option<bool>,
+}
+
+async fn set_rule(
+    State(server): Shared,
+    user: User,
+    Body(SetRule { subject, channel_id, permission, allow }): Body<SetRule>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::SetRule { subject, channel_id, permission, allow }).await
+}
+
+async fn bans(State(server): Shared, user: User) -> Result<Json<Value>> {
+    user.read(&server, &[Permission::Ban], |access| Json(json!(access.bans)))
+}
+
+#[derive(Deserialize)]
+struct NewBan {
+    account_id: AccountId,
+    #[serde(default)]
+    reason: String,
+    minutes: Option<u32>,
+}
+
+/// For accounts that are not connected. Guests can only be banned while they are.
+async fn ban(State(server): Shared, user: User, Body(body): Body<NewBan>) -> Result<Created> {
+    let name = account_name(&server, body.account_id)?;
+    let reason = clean_reason(&body.reason);
+    user.create(&server, Change::ban(name, Some(body.account_id), None, reason, body.minutes)).await
+}
+
+async fn unban(State(server): Shared, user: User, Path(ban_id): Path<u32>) -> Result<StatusCode> {
+    user.change(&server, Change::Unban { ban_id }).await
+}
+
+#[derive(Deserialize)]
+struct AuditQuery {
+    before: Option<i64>,
+    limit: Option<u32>,
+}
+
+async fn audit(
+    State(server): Shared,
+    user: User,
+    Query(AuditQuery { before, limit }): Query<AuditQuery>,
+) -> Result<Json<Vec<AuditEntry>>> {
+    user.read(&server, &[Permission::ViewAuditLog], |_| ())?;
+    let limit = limit.unwrap_or(50).clamp(1, MAX_AUDIT_ENTRIES);
+    Ok(Json(server.store()?.audit_log(before, limit).await?))
+}

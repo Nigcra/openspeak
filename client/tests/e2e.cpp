@@ -70,7 +70,7 @@ private:
     }
 
     void onVoiceConnected() override { connected_ = true; }
-    void onError(const std::string& m) override { std::printf("server error: %s\n", m.c_str()); }
+    void onError(const std::string&, const std::string& m) override { std::printf("server error: %s\n", m.c_str()); }
     void onClosed(const Closed& c) override {
         std::printf("closed: %s\n", c.message.c_str());
         closed_ = true;
@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
         std::puts("usage: openspeak-e2e <url> [password] [ca.pem]");
         return 2;
     }
-    Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", std::nullopt};
+    Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", false, std::nullopt};
     if (argc > 3)
         config.caFile = argv[3];
     Client a{config};

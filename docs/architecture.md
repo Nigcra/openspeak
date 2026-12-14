@@ -25,6 +25,24 @@ take extra hops.
 passed to the media plane under one lock, so everyone sees the same order of events. Clients
 that stop reading are disconnected instead of slowing down the rest.
 
+**Database.** PostgreSQL is optional. `store` is the only module that writes to it, and every
+change goes through one function: it takes a lock, checks whether the change is allowed, makes it,
+writes the audit log and commits. The result is loaded into memory as a whole (`access`), where
+all questions about permissions are answered. This works because such data is small and changes
+are rare, and it has two advantages: voice never waits for the database, and while the database is
+down, conversations and guest logins go on. Only account logins and changes fail then.
+
+Other processes, such as `openspeak-server account`, announce their changes with `NOTIFY`, and
+the running server loads them. Two servers must not share a database: each would have its own
+users and temporary channels.
+
+Passwords are hashed with Argon2id, at most two at a time so that logins cannot take the
+processor away from voice. After 10 failed logins within a minute an address has to wait.
+
+The specification planned a separate login over HTTPS. The voice client logs in over its
+WebSocket instead, which uses the same TLS connection and saves a step; the HTTP API has its own
+login.
+
 ## Media plane
 
 One task owns a single UDP socket and all WebRTC sessions (using

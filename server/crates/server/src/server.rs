@@ -1,0 +1,336 @@
+//! Ties together who is connected ([`Hub`]) and what is stored ([`Store`]). Everything
+//! users and administrators can do goes through here, whichever API they use.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use openspeak_media::MediaHandle;
+use openspeak_protocol::{AccountId, ChannelId, ErrorCode, ServerMessage, SessionId};
+use subtle::ConstantTimeEq;
+use tokio::sync::mpsc;
+use tracing::{error, info, warn};
+
+use crate::access::{Access, ip_key};
+use crate::hub::{Hub, banned};
+use crate::password;
+use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
+use crate::store::{Actor, Change, Store};
+use crate::text::clean_reason;
+
+/// Failed logins per address within the window.
+const MAX_FAILURES: u32 = 10;
+const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const TOKEN_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
+
+pub struct Config {
+    pub name: String,
+    /// Password for guests.
+    pub password: Option<String>,
+    pub max_users: usize,
+    /// Channels to use without a database. Must not be empty then.
+    pub channels: Vec<String>,
+    pub store: Option<Store>,
+    /// A reverse proxy whose `X-Forwarded-For` is believed.
+    pub trusted_proxy: Option<IpAddr>,
+}
+
+pub struct Server {
+    pub hub: Hub,
+    pub trusted_proxy: Option<IpAddr>,
+    password: Option<String>,
+    store: Option<Store>,
+    /// Held while the hub takes over a new state, so that an older one cannot win.
+    updating: tokio::sync::Mutex<()>,
+    failures: Mutex<HashMap<String, (Instant, u32)>>,
+    /// Logins to the HTTP API. Gone after a restart.
+    tokens: Mutex<HashMap<String, Token>>,
+}
+
+#[derive(Clone, Copy)]
+struct Token {
+    issued: Instant,
+    account: AccountId,
+    password_version: i32,
+}
+
+impl Server {
+    pub async fn start(config: Config, media: MediaHandle) -> anyhow::Result<Arc<Self>> {
+        // Listening starts before loading, or a change in between would go unnoticed.
+        let (access, changes) = match &config.store {
+            Some(store) => {
+                let changes = store.listen().await?;
+                (store.load().await?, Some(changes))
+            }
+            None => (Access::open(&config.channels), None),
+        };
+        anyhow::ensure!(!access.channels.is_empty(), "at least one channel is needed");
+        let server = Arc::new(Self {
+            hub: Hub::new(config.name, config.max_users, access, media),
+            trusted_proxy: config.trusted_proxy,
+            password: config.password,
+            store: config.store,
+            updating: tokio::sync::Mutex::default(),
+            failures: Mutex::default(),
+            tokens: Mutex::default(),
+        });
+        if let Some(mut changes) = changes {
+            let server = Arc::downgrade(&server);
+            tokio::spawn(async move {
+                loop {
+                    // Also continues after a lost connection (`None`), when changes may
+                    // have been missed.
+                    if let Err(e) = changes.try_recv().await {
+                        warn!("waiting for the database: {e}");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        continue;
+                    }
+                    let Some(server) = server.upgrade() else { return };
+                    server.reload().await;
+                }
+            });
+        }
+        Ok(server)
+    }
+
+    pub fn store(&self) -> Result<&Store, Refusal> {
+        self.store.as_ref().ok_or(NO_DATABASE)
+    }
+
+    async fn reload(&self) {
+        let Some(store) = &self.store else { return };
+        let _updating = self.updating.lock().await;
+        match store.load().await {
+            Ok(access) => self.hub.set_access(access),
+            Err(e) => error!("cannot read the database: {e}"),
+        }
+    }
+
+    /// Carries out a change if `actor` is allowed to, and applies it at once.
+    pub async fn change(&self, actor: Actor, change: Change) -> Result<Option<u32>, Refusal> {
+        let store = self.store()?;
+        let _updating = self.updating.lock().await;
+        let (id, access) = store.change(actor, &change).await?;
+        self.hub.set_access(access);
+        Ok(id)
+    }
+
+    /// Admits somebody to the voice server, with an account or as a guest.
+    pub async fn login(
+        &self,
+        nickname: &str,
+        password: Option<&str>,
+        account_password: Option<&str>,
+        ip: IpAddr,
+        outbox: mpsc::Sender<ServerMessage>,
+    ) -> Result<SessionId, Refusal> {
+        let account = match account_password {
+            Some(password) => Some(self.check_account(nickname, password, ip).await?),
+            None => {
+                self.check_guest(nickname, password, ip)?;
+                None
+            }
+        };
+        self.hub.login(nickname, account, ip, outbox)
+    }
+
+    fn check_guest(
+        &self,
+        nickname: &str,
+        password: Option<&str>,
+        ip: IpAddr,
+    ) -> Result<(), Refusal> {
+        self.check_attempts(ip)?;
+        if let Some(expected) = &self.password {
+            let given = password.unwrap_or_default();
+            if !bool::from(expected.as_bytes().ct_eq(given.as_bytes())) {
+                // Trying without one is how people find out that they need a password.
+                if !given.is_empty() {
+                    self.count_failure(ip);
+                }
+                return Err(refuse(ErrorCode::AuthenticationFailed, "wrong server password"));
+            }
+        }
+        if self.hub.with_access(|a| a.account_named(nickname.trim())).is_some() {
+            return Err(refuse(
+                ErrorCode::AccountRequired,
+                "this name belongs to an account, log in with its password",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn check_account(
+        &self,
+        name: &str,
+        password: &str,
+        ip: IpAddr,
+    ) -> Result<AccountId, Refusal> {
+        let store = self.store()?;
+        self.check_attempts(ip)?;
+        // Counted in advance, as many attempts could be made while the first is checked.
+        self.count_failure(ip);
+        let account = self.hub.with_access(|a| a.account_named(name.trim()));
+        let hash = match account {
+            Some(id) => store.password_hash(id).await?,
+            None => None,
+        };
+        let correct = password::verify(password, hash).await;
+        match account {
+            Some(id) if correct => {
+                self.forgive(ip);
+                Ok(id)
+            }
+            _ => Err(refuse(ErrorCode::AuthenticationFailed, "wrong account name or password")),
+        }
+    }
+
+    pub async fn kick(&self, by: SessionId, id: SessionId, reason: &str) -> Result<(), Refusal> {
+        let actor = self.actor(by)?;
+        let person = self.hub.person(id)?;
+        let reason = clean_reason(reason);
+        let change = Change::Kick {
+            name: person.nickname,
+            account_id: person.account_id,
+            reason: reason.clone(),
+        };
+        self.moderate(actor, change).await?;
+        info!(session = id, by, "kicked");
+        self.hub.eject(id, Refusal { code: ErrorCode::Kicked, message: reason.into() });
+        Ok(())
+    }
+
+    pub async fn ban(
+        &self,
+        by: SessionId,
+        id: SessionId,
+        reason: &str,
+        minutes: Option<u32>,
+    ) -> Result<(), Refusal> {
+        let actor = self.actor(by)?;
+        let person = self.hub.person(id)?;
+        let reason = clean_reason(reason);
+        let ip = Some(person.ip);
+        let change = Change::ban(person.nickname, person.account_id, ip, reason, minutes);
+        // The hub removes everybody the ban applies to.
+        self.moderate(actor, change).await?;
+        info!(session = id, by, "banned");
+        Ok(())
+    }
+
+    pub async fn create_channel(
+        &self,
+        by: SessionId,
+        name: &str,
+        temporary: bool,
+    ) -> Result<(), Refusal> {
+        if temporary {
+            return self.hub.create_temporary_channel(by, name);
+        }
+        let change = Change::CreateChannel { name: name.trim().to_owned() };
+        self.moderate(self.actor(by)?, change).await
+    }
+
+    pub async fn delete_channel(
+        &self,
+        by: SessionId,
+        channel_id: ChannelId,
+    ) -> Result<(), Refusal> {
+        if self.hub.delete_temporary_channel(by, channel_id)? {
+            return Ok(());
+        }
+        self.moderate(self.actor(by)?, Change::DeleteChannel { channel_id }).await
+    }
+
+    /// Without a database nobody has these permissions, which is the better explanation.
+    async fn moderate(&self, actor: Actor, change: Change) -> Result<(), Refusal> {
+        if self.store.is_none() {
+            return Err(DENIED);
+        }
+        self.change(actor, change).await.map(drop)
+    }
+
+    fn actor(&self, session: SessionId) -> Result<Actor, Refusal> {
+        Ok(self.hub.person(session)?.account_id.map_or(Actor::Guest, Actor::Account))
+    }
+
+    /// Returns a secret that identifies the account in the HTTP API.
+    pub fn issue_token(&self, account: AccountId) -> Result<String, Refusal> {
+        let mut bytes = [0; 32];
+        getrandom::fill(&mut bytes).map_err(|e| {
+            error!("no random numbers: {e}");
+            refuse(ErrorCode::Unavailable, "cannot log in right now")
+        })?;
+        let password_version = self
+            .hub
+            .with_access(|a| a.accounts.get(&account).map(|a| a.password_version))
+            .ok_or(NOT_FOUND)?;
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let mut tokens = self.tokens();
+        tokens.retain(|_, t| t.issued.elapsed() < TOKEN_LIFETIME);
+        let issued = Instant::now();
+        tokens.insert(token.clone(), Token { issued, account, password_version });
+        Ok(token)
+    }
+
+    pub fn revoke_token(&self, token: &str) {
+        self.tokens().remove(token);
+    }
+
+    /// The account a token belongs to, if it may still be used.
+    pub fn token_account(&self, token: &str) -> Result<AccountId, Refusal> {
+        const LOG_IN: Refusal = refuse(ErrorCode::NotAuthenticated, "log in first");
+        let token = self.tokens().get(token).copied().ok_or(LOG_IN)?;
+        self.check_welcome(token.account)?;
+        let current = self.hub.with_access(|access| {
+            let account = access.accounts.get(&token.account);
+            account.is_some_and(|a| a.password_version == token.password_version)
+        });
+        if !current || token.issued.elapsed() >= TOKEN_LIFETIME {
+            return Err(LOG_IN);
+        }
+        Ok(token.account)
+    }
+
+    /// Refuses accounts that are disabled, deleted or banned.
+    pub fn check_welcome(&self, account: AccountId) -> Result<(), Refusal> {
+        self.hub.with_access(|access| {
+            if access.accounts.get(&account).is_none_or(|a| a.disabled) {
+                return Err(refuse(ErrorCode::Banned, "this account is disabled"));
+            }
+            access.ban(Some(account), None).map_or(Ok(()), |ban| Err(banned(ban)))
+        })
+    }
+
+    fn check_attempts(&self, ip: IpAddr) -> Result<(), Refusal> {
+        match self.failures().get(&ip_key(ip)) {
+            Some((since, count)) if *count >= MAX_FAILURES && since.elapsed() < FAILURE_WINDOW => {
+                Err(refuse(ErrorCode::TooManyAttempts, "too many failed logins, wait a minute"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn count_failure(&self, ip: IpAddr) {
+        let mut failures = self.failures();
+        failures.retain(|_, (since, _)| since.elapsed() < FAILURE_WINDOW);
+        failures.entry(ip_key(ip)).or_insert((Instant::now(), 0)).1 += 1;
+    }
+
+    /// Takes back one failure, but not those before: whoever knows one password could
+    /// otherwise try others without limit.
+    fn forgive(&self, ip: IpAddr) {
+        if let Some((_, count)) = self.failures().get_mut(&ip_key(ip)) {
+            *count = count.saturating_sub(1);
+        }
+    }
+
+    fn failures(&self) -> MutexGuard<'_, HashMap<String, (Instant, u32)>> {
+        self.failures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tokens(&self) -> MutexGuard<'_, HashMap<String, Token>> {
+        self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

@@ -1,5 +1,6 @@
 //! One client connection, from the WebSocket handshake to the goodbye.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,9 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use tracing::{info, warn};
 
-use crate::hub::{Hub, OUTBOX_CAPACITY};
+use crate::hub::OUTBOX_CAPACITY;
+use crate::refusal::{Refusal, refuse};
+use crate::server::Server;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -21,12 +24,12 @@ const PING_INTERVAL: Duration = Duration::from_secs(15);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(40);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub async fn run(socket: WebSocket, hub: Arc<Hub>) {
+pub async fn run(socket: WebSocket, server: Arc<Server>, ip: IpAddr) {
     let (sink, mut stream) = socket.split();
     let (outbox, outgoing) = mpsc::channel(OUTBOX_CAPACITY);
     let mut writer = tokio::spawn(write(sink, outgoing));
 
-    match timeout(HELLO_TIMEOUT, login(&mut stream, &hub, &outbox)).await {
+    match timeout(HELLO_TIMEOUT, login(&mut stream, &server, ip, &outbox)).await {
         Ok(Some(id)) => {
             info!(session = id, "connected");
             // From here on only the hub keeps the connection open: when it drops
@@ -34,10 +37,10 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>) {
             let replies = outbox.downgrade();
             drop(outbox);
             tokio::select! {
-                () = read(&mut stream, &hub, id, &replies) => {}
+                () = read(&mut stream, &server, id, &replies) => {}
                 _ = &mut writer => {}
             }
-            hub.remove(id);
+            server.hub.remove(id);
             info!(session = id, "disconnected");
         }
         // Let the writer deliver the reason for the refusal.
@@ -50,14 +53,17 @@ pub async fn run(socket: WebSocket, hub: Arc<Hub>) {
 
 async fn login(
     stream: &mut SplitStream<WebSocket>,
-    hub: &Hub,
+    server: &Server,
+    ip: IpAddr,
     outbox: &mpsc::Sender<ServerMessage>,
 ) -> Option<SessionId> {
     let error = match decode(&next_text(stream).await?) {
-        Ok(ClientMessage::Hello { nickname, password }) => {
-            match hub.login(&nickname, password.as_deref(), outbox.clone()) {
+        Ok(ClientMessage::Hello { nickname, password, account_password }) => {
+            let (password, account_password) = (password.as_deref(), account_password.as_deref());
+            let outbox = outbox.clone();
+            match server.login(&nickname, password, account_password, ip, outbox).await {
                 Ok(id) => return Some(id),
-                Err(refusal) => error(refusal.code, refusal.message),
+                Err(refusal) => refused(refusal),
             }
         }
         Ok(_) => error(ErrorCode::NotAuthenticated, "the first message must be hello"),
@@ -69,24 +75,15 @@ async fn login(
 
 async fn read(
     stream: &mut SplitStream<WebSocket>,
-    hub: &Arc<Hub>,
+    server: &Server,
     id: SessionId,
     replies: &mpsc::WeakSender<ServerMessage>,
 ) {
     while let Some(text) = next_text(stream).await {
-        let reply = match decode(&text) {
-            Ok(ClientMessage::Hello { .. }) => {
-                Some(error(ErrorCode::BadMessage, "already logged in"))
-            }
-            Ok(ClientMessage::Join { channel_id }) => {
-                hub.join(id, channel_id).err().map(|r| error(r.code, r.message))
-            }
-            Ok(ClientMessage::SetState { muted, deafened }) => {
-                hub.set_state(id, muted, deafened);
-                None
-            }
+        let result = match decode(&text) {
+            // Offers are answered; everything else has visible effects or an error.
             Ok(ClientMessage::MediaOffer { sdp }) => {
-                Some(match hub.media().connect(id, sdp).await {
+                Err(match server.hub.media().connect(id, sdp).await {
                     Ok(sdp) => ServerMessage::MediaAnswer { sdp },
                     Err(e) => {
                         warn!(session = id, "media setup failed: {e}");
@@ -94,13 +91,38 @@ async fn read(
                     }
                 })
             }
-            Err(e) => Some(decode_error(&e)),
+            Ok(message) => handle(message, server, id).await.map_err(refused),
+            Err(e) => Err(decode_error(&e)),
         };
-        if let Some(reply) = reply {
+        if let Err(reply) = result {
             let Some(outbox) = replies.upgrade() else { return };
             if outbox.try_send(reply).is_err() {
                 return;
             }
+        }
+    }
+}
+
+async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Result<(), Refusal> {
+    match message {
+        ClientMessage::Hello { .. } | ClientMessage::MediaOffer { .. } => {
+            Err(refuse(ErrorCode::BadMessage, "already logged in"))
+        }
+        ClientMessage::Join { channel_id } => server.hub.join(id, channel_id),
+        ClientMessage::SetState { muted, deafened } => {
+            server.hub.set_state(id, muted, deafened);
+            Ok(())
+        }
+        ClientMessage::CreateChannel { name, temporary } => {
+            server.create_channel(id, &name, temporary).await
+        }
+        ClientMessage::DeleteChannel { channel_id } => server.delete_channel(id, channel_id).await,
+        ClientMessage::MoveUser { session_id, channel_id } => {
+            server.hub.move_user(id, session_id, channel_id)
+        }
+        ClientMessage::Kick { session_id, reason } => server.kick(id, session_id, &reason).await,
+        ClientMessage::Ban { session_id, reason, minutes } => {
+            server.ban(id, session_id, &reason, minutes).await
         }
     }
 }
@@ -134,6 +156,10 @@ async fn write(
         }
     }
     let _ = timeout(SEND_TIMEOUT, sink.close()).await;
+}
+
+fn refused(refusal: Refusal) -> ServerMessage {
+    ServerMessage::Error { code: refusal.code, message: refusal.message.into_owned() }
 }
 
 fn error(code: ErrorCode, message: &str) -> ServerMessage {

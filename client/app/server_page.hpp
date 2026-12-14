@@ -6,6 +6,7 @@
 #include "app/connection.hpp"
 
 class QLabel;
+class QMenu;
 class QPlainTextEdit;
 class QPushButton;
 class QTreeWidget;
@@ -23,6 +24,8 @@ public:
     void setTransmitHint(const QString& hint);
     void log(const QString& text);
     void clear();
+    /// Adds what can be done with a channel, a person or, without item, the server.
+    void fillMenu(QMenu& menu, const QTreeWidgetItem* item);
 
 Q_SIGNALS:
     void settingsRequested();
@@ -35,7 +38,11 @@ private:
     void updateState();
     void updateSpeaking();
     void updateUserItem(QTreeWidgetItem* item, const User& user, bool speaking);
-    void showUserMenu(const QPoint& position);
+    void fillChannelMenu(QMenu& menu, std::uint32_t id);
+    void fillUserMenu(QMenu& menu, const User& user);
+    void askForChannel();
+    void askToKick(const User& user);
+    void askToBan(const User& user);
     void joinSelected(QTreeWidgetItem* item);
     QString channelName(std::uint32_t id) const;
 

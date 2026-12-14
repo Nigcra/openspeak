@@ -1,0 +1,360 @@
+//! Who may do what. Pure data and logic: the same state always gives the same answer,
+//! whatever order rules were added in. See `docs/permissions.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv6Addr};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use openspeak_protocol::{AccountId, ChannelId, ChannelPermissions, Permission};
+use serde::{Deserialize, Serialize};
+
+pub type GroupId = u32;
+
+/// Everything that decides about access, as stored in the database.
+#[derive(Debug, Clone, Default)]
+pub struct Access {
+    /// Users arrive in the first one. Never empty while the server runs.
+    pub channels: BTreeMap<ChannelId, StoredChannel>,
+    pub groups: BTreeMap<GroupId, String>,
+    pub accounts: BTreeMap<AccountId, Account>,
+    pub rules: Vec<Rule>,
+    pub bans: Vec<Ban>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredChannel {
+    pub name: String,
+    /// Whether server-wide allow rules count here. Deny rules always do.
+    pub inherit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Account {
+    pub name: String,
+    pub disabled: bool,
+    /// Logins to the HTTP API end when this changes.
+    pub password_version: i32,
+    pub groups: BTreeSet<GroupId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Subject {
+    Everyone,
+    Group(GroupId),
+    Account(AccountId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Rule {
+    pub subject: Subject,
+    /// Server-wide if missing.
+    pub channel_id: Option<ChannelId>,
+    pub permission: Permission,
+    pub allow: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Ban {
+    pub id: u32,
+    pub name: String,
+    pub account_id: Option<AccountId>,
+    pub ip: Option<String>,
+    pub reason: String,
+    /// Seconds since 1970, forever if missing.
+    pub expires_at: Option<i64>,
+}
+
+impl Access {
+    /// For servers without a database: no accounts, and everyone may talk.
+    pub fn open(channels: &[String]) -> Self {
+        let allowed = [Permission::Join, Permission::Speak, Permission::CreateTemporaryChannels];
+        Self {
+            channels: (1..)
+                .zip(channels)
+                .map(|(id, name)| (id, StoredChannel { name: name.clone(), inherit: true }))
+                .collect(),
+            rules: allowed
+                .map(|permission| Rule {
+                    subject: Subject::Everyone,
+                    channel_id: None,
+                    permission,
+                    allow: true,
+                })
+                .into(),
+            ..Self::default()
+        }
+    }
+
+    /// Looks at every rule that is for this user, in this channel or server-wide. One
+    /// that denies decides; otherwise at least one has to allow. Guests have no account.
+    pub fn can(
+        &self,
+        account: Option<AccountId>,
+        permission: Permission,
+        channel: Option<ChannelId>,
+    ) -> bool {
+        let groups = account.and_then(|id| self.accounts.get(&id)).map(|a| &a.groups);
+        // Temporary channels are not in the list and inherit.
+        let inherit = channel.and_then(|id| self.channels.get(&id)).is_none_or(|c| c.inherit);
+        let mut allowed = false;
+        for rule in self.rules.iter().filter(|r| r.permission == permission) {
+            let applies = match rule.subject {
+                Subject::Everyone => true,
+                Subject::Group(id) => groups.is_some_and(|g| g.contains(&id)),
+                Subject::Account(id) => account == Some(id),
+            } && (rule.channel_id.is_none() || rule.channel_id == channel);
+            if !applies {
+                continue;
+            }
+            if !rule.allow {
+                return false;
+            }
+            allowed |= rule.channel_id.is_some() || inherit;
+        }
+        allowed
+    }
+
+    pub fn permissions(
+        &self,
+        account: Option<AccountId>,
+        channel: Option<ChannelId>,
+    ) -> Vec<Permission> {
+        Permission::ALL
+            .into_iter()
+            .filter(|p| channel.is_none() || p.per_channel())
+            .filter(|p| self.can(account, *p, channel))
+            .collect()
+    }
+
+    /// Permissions in channels where they are not the server-wide ones.
+    pub fn exceptions(&self, account: Option<AccountId>) -> Vec<ChannelPermissions> {
+        let mut server = self.permissions(account, None);
+        server.retain(|p| p.per_channel());
+        self.channels
+            .keys()
+            .map(|id| ChannelPermissions {
+                channel_id: *id,
+                permissions: self.permissions(account, Some(*id)),
+            })
+            .filter(|c| c.permissions != server)
+            .collect()
+    }
+
+    /// Whether `actor` may throw out `target`: not if that person has server-wide rights
+    /// that `actor` lacks. Whoever manages permissions could get any right and stands
+    /// above this.
+    pub fn outranks(&self, actor: AccountId, target: Option<AccountId>) -> bool {
+        self.covers(actor, target, None)
+    }
+
+    /// Whether `actor` would gain nothing by logging in as `target`.
+    pub fn may_impersonate(&self, actor: AccountId, target: AccountId) -> bool {
+        self.outranks(actor, Some(target))
+            && self.channels.keys().all(|id| self.covers(actor, Some(target), Some(*id)))
+    }
+
+    fn covers(&self, actor: AccountId, target: Option<AccountId>, channel: Option<u32>) -> bool {
+        self.can(Some(actor), Permission::ManagePermissions, None)
+            || self
+                .permissions(target, channel)
+                .into_iter()
+                .all(|p| self.can(Some(actor), p, channel))
+    }
+
+    /// Whether anybody is left who can repair the permissions.
+    pub fn has_administrator(&self) -> bool {
+        self.accounts.iter().any(|(id, account)| {
+            !account.disabled
+                && self.can(Some(*id), Permission::ManagePermissions, None)
+                && self.ban(Some(*id), None).is_none()
+        })
+    }
+
+    pub fn account_named(&self, name: &str) -> Option<AccountId> {
+        let key = name.to_lowercase();
+        self.accounts.iter().find(|(_, a)| a.name.to_lowercase() == key).map(|(id, _)| *id)
+    }
+
+    /// The ban that keeps somebody out, if any. Addresses only count for guests: several
+    /// people may share one, and account holders are known by name.
+    pub fn ban(&self, account: Option<AccountId>, ip: Option<IpAddr>) -> Option<&Ban> {
+        let ip = ip.map(ip_key);
+        let now = now();
+        self.bans.iter().filter(|b| b.expires_at.is_none_or(|at| at > now)).find(
+            |b| match account {
+                Some(_) => b.account_id == account,
+                None => b.ip.is_some() && b.ip == ip,
+            },
+        )
+    }
+}
+
+pub fn now() -> i64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+}
+
+/// How bans and login limits identify an address. A single customer usually gets a /64
+/// of IPv6 and can pick any address in it.
+pub fn ip_key(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => {
+            format!("{}/64", Ipv6Addr::from_bits(ip.to_bits() & !u128::from(u64::MAX)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Permission::{Join, Kick, ManagePermissions, Speak};
+
+    const MEMBER: AccountId = 1;
+    const ADMIN: AccountId = 2;
+    const MEMBERS: GroupId = 1;
+    const ADMINS: GroupId = 2;
+    const LOBBY: ChannelId = 1;
+    const PRIVATE: ChannelId = 2;
+
+    fn rule(
+        subject: Subject,
+        channel_id: Option<u32>,
+        permission: Permission,
+        allow: bool,
+    ) -> Rule {
+        Rule { subject, channel_id, permission, allow }
+    }
+
+    fn access(rules: &[Rule]) -> Access {
+        let account = |name: &str, group| Account {
+            name: name.into(),
+            disabled: false,
+            password_version: 1,
+            groups: BTreeSet::from([group]),
+        };
+        let mut access = Access::open(&["Lobby".into(), "Private".into()]);
+        access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
+        access.accounts.insert(MEMBER, account("Member", MEMBERS));
+        access.accounts.insert(ADMIN, account("Admin", ADMINS));
+        access.rules.extend(rules);
+        access
+    }
+
+    #[test]
+    fn nothing_is_allowed_by_default() {
+        let access = Access::default();
+        assert_eq!(access.permissions(None, None), []);
+        assert_eq!(access.permissions(Some(MEMBER), None), []);
+    }
+
+    #[test]
+    fn deny_wins_at_every_level_and_in_any_order() {
+        let levels = [Subject::Everyone, Subject::Group(MEMBERS), Subject::Account(MEMBER)];
+        for allowed in levels {
+            for denied in levels {
+                for (allow_in, deny_in) in [
+                    (None, None),
+                    (None, Some(LOBBY)),
+                    (Some(LOBBY), None),
+                    (Some(LOBBY), Some(LOBBY)),
+                ] {
+                    let mut rules =
+                        [rule(allowed, allow_in, Speak, true), rule(denied, deny_in, Speak, false)];
+                    for _ in 0..2 {
+                        assert!(!access(&rules).can(Some(MEMBER), Speak, Some(LOBBY)), "{rules:?}");
+                        rules.reverse();
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rules_reach_only_those_they_are_for() {
+        let access = access(&[
+            rule(Subject::Group(MEMBERS), None, Speak, false),
+            rule(Subject::Account(ADMIN), Some(LOBBY), Join, false),
+        ]);
+        assert!(!access.can(Some(MEMBER), Speak, None));
+        assert!(access.can(Some(ADMIN), Speak, None) && access.can(None, Speak, None));
+        assert!(!access.can(Some(ADMIN), Join, Some(LOBBY)));
+        assert!(access.can(Some(ADMIN), Join, None) && access.can(Some(MEMBER), Join, Some(LOBBY)));
+    }
+
+    #[test]
+    fn private_channels_need_their_own_rules() {
+        let allow = rule(Subject::Group(MEMBERS), Some(PRIVATE), Join, true);
+        let access_with = access(&[allow]);
+        assert!(access_with.can(Some(MEMBER), Join, Some(PRIVATE)));
+        assert!(!access_with.can(Some(ADMIN), Join, Some(PRIVATE)));
+        assert!(!access_with.can(None, Join, Some(PRIVATE)));
+        // A server-wide deny still counts.
+        let denied = access(&[allow, rule(Subject::Account(MEMBER), None, Join, false)]);
+        assert!(!denied.can(Some(MEMBER), Join, Some(PRIVATE)));
+
+        assert_eq!(
+            access_with.exceptions(Some(MEMBER)),
+            [ChannelPermissions { channel_id: PRIVATE, permissions: vec![Join] }]
+        );
+    }
+
+    #[test]
+    fn nobody_outranks_somebody_with_more_rights() {
+        const MODERATOR: AccountId = 3;
+        let mut access = access(&[
+            rule(Subject::Account(MODERATOR), None, Kick, true),
+            rule(Subject::Group(ADMINS), None, ManagePermissions, true),
+            rule(Subject::Account(MEMBER), Some(PRIVATE), Join, true),
+        ]);
+        let account = Account {
+            name: "Mod".into(),
+            disabled: false,
+            password_version: 1,
+            groups: BTreeSet::from([MEMBERS]),
+        };
+        access.accounts.insert(MODERATOR, account);
+        assert!(access.outranks(MODERATOR, Some(MEMBER)) && access.outranks(MODERATOR, None));
+        assert!(
+            !access.outranks(MODERATOR, Some(ADMIN)) && access.outranks(ADMIN, Some(MODERATOR))
+        );
+        // Becoming that person would open a private channel.
+        assert!(!access.may_impersonate(MODERATOR, MEMBER));
+        assert!(access.may_impersonate(ADMIN, MEMBER));
+
+        assert!(access.has_administrator());
+        access.accounts.get_mut(&ADMIN).unwrap().disabled = true;
+        assert!(!access.has_administrator());
+    }
+
+    #[test]
+    fn bans() {
+        let mut access = access(&[]);
+        let ip: IpAddr = "192.0.2.7".parse().unwrap();
+        let ban = Ban {
+            id: 1,
+            name: "Member".into(),
+            account_id: Some(MEMBER),
+            ip: Some(ip_key(ip)),
+            reason: String::new(),
+            expires_at: None,
+        };
+        access.bans = vec![ban.clone()];
+        assert!(access.ban(Some(MEMBER), None).is_some());
+        assert!(access.ban(None, Some(ip)).is_some(), "must not come back as a guest");
+        assert!(access.ban(Some(ADMIN), Some(ip)).is_none(), "others at the same address");
+        assert!(access.ban(None, Some("192.0.2.8".parse().unwrap())).is_none());
+
+        access.bans = vec![Ban { expires_at: Some(now() - 1), ..ban }];
+        assert!(access.ban(Some(MEMBER), Some(ip)).is_none());
+    }
+
+    #[test]
+    fn addresses() {
+        let key = |ip: &str| ip_key(ip.parse().unwrap());
+        assert_eq!(key("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(key("2001:db8:1:2:3:4:5:6"), key("2001:db8:1:2::1"));
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+    }
+}

@@ -39,6 +39,10 @@
         <translation>Verschlüsselte Verbindung</translation>
     </message>
     <message>
+        <source>I have an account on this server</source>
+        <translation>Ich habe ein Konto auf diesem Server</translation>
+    </message>
+    <message>
         <source>Choose certificate…</source>
         <translation>Zertifikat wählen…</translation>
     </message>
@@ -83,6 +87,14 @@
         <translation>Gib den Namen ein, den andere sehen sollen.</translation>
     </message>
     <message>
+        <source>Enter the password of your account.</source>
+        <translation>Gib das Passwort deines Kontos ein.</translation>
+    </message>
+    <message>
+        <source>Password of your account</source>
+        <translation>Passwort deines Kontos</translation>
+    </message>
+    <message>
         <source>Without encryption, others on the network can read the password and listen in. Use this only in networks you trust.</source>
         <translation>Ohne Verschlüsselung können andere im Netzwerk das Passwort lesen und mithören. Nutze das nur in Netzwerken, denen du vertraust.</translation>
     </message>
@@ -102,12 +114,24 @@
 <context>
     <name>openspeak::app::Connection</name>
     <message>
+        <source>There is no such account, or the password is wrong.</source>
+        <translation>Dieses Konto gibt es nicht, oder das Passwort ist falsch.</translation>
+    </message>
+    <message>
         <source>This server needs a password.</source>
         <translation>Dieser Server verlangt ein Passwort.</translation>
     </message>
     <message>
         <source>The password is wrong.</source>
         <translation>Das Passwort ist falsch.</translation>
+    </message>
+    <message>
+        <source>This name belongs to an account. If it is yours, log in with your account.</source>
+        <translation>Dieser Name gehört zu einem Konto. Wenn es deines ist, melde dich mit deinem Konto an.</translation>
+    </message>
+    <message>
+        <source>Too many failed attempts. Wait a minute.</source>
+        <translation>Zu viele Fehlversuche. Warte eine Minute.</translation>
     </message>
     <message>
         <source>The server does not accept this nickname. Use 1 to 32 characters.</source>
@@ -120,6 +144,38 @@
     <message>
         <source>The server is full.</source>
         <translation>Der Server ist voll.</translation>
+    </message>
+    <message>
+        <source>You were removed from the server.</source>
+        <translation>Du wurdest vom Server entfernt.</translation>
+    </message>
+    <message>
+        <source>You were removed from the server: %1</source>
+        <translation>Du wurdest vom Server entfernt: %1</translation>
+    </message>
+    <message>
+        <source>You are banned from this server.</source>
+        <translation>Du bist auf diesem Server gesperrt.</translation>
+    </message>
+    <message>
+        <source>You are banned from this server: %1</source>
+        <translation>Du bist auf diesem Server gesperrt: %1</translation>
+    </message>
+    <message>
+        <source>You are not allowed to do this.</source>
+        <translation>Das darfst du nicht.</translation>
+    </message>
+    <message>
+        <source>This does not exist any more.</source>
+        <translation>Das gibt es nicht mehr.</translation>
+    </message>
+    <message>
+        <source>Accounts are not available on this server right now.</source>
+        <translation>Konten sind auf diesem Server gerade nicht verfügbar.</translation>
+    </message>
+    <message>
+        <source>The server cannot do this right now.</source>
+        <translation>Der Server kann das gerade nicht ausführen.</translation>
     </message>
     <message>
         <source>Server and client versions do not fit together.</source>
@@ -190,6 +246,10 @@
 <context>
     <name>openspeak::app::ServerPage</name>
     <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
         <source>Channels and people</source>
         <translation>Channels und Personen</translation>
     </message>
@@ -231,6 +291,10 @@
         <translation>Sprache wird verbunden…</translation>
     </message>
     <message>
+        <source>You cannot speak in this channel</source>
+        <translation>In diesem Channel darfst du nicht sprechen</translation>
+    </message>
+    <message>
         <source>Microphone off</source>
         <translation>Mikrofon aus</translation>
     </message>
@@ -255,6 +319,14 @@
         <translation>Gesamten Ton ein- oder ausschalten (%1)</translation>
     </message>
     <message>
+        <source>no access</source>
+        <translation>kein Zutritt</translation>
+    </message>
+    <message>
+        <source>Disappears when nobody is in it any more</source>
+        <translation>Verschwindet, wenn niemand mehr darin ist</translation>
+    </message>
+    <message>
         <source>%1 (you)</source>
         <translation>%1 (du)</translation>
     </message>
@@ -271,8 +343,28 @@
         <translation>spricht</translation>
     </message>
     <message>
+        <source>Create channel…</source>
+        <translation>Channel erstellen…</translation>
+    </message>
+    <message>
         <source>Join channel</source>
         <translation>Channel betreten</translation>
+    </message>
+    <message>
+        <source>Delete channel…</source>
+        <translation>Channel löschen…</translation>
+    </message>
+    <message>
+        <source>Delete channel</source>
+        <translation>Channel löschen</translation>
+    </message>
+    <message>
+        <source>Delete the channel “%1”? People in it are moved to the first channel.</source>
+        <translation>Den Channel „%1“ löschen? Wer darin ist, kommt in den ersten Channel.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Löschen</translation>
     </message>
     <message>
         <source>Volume</source>
@@ -281,6 +373,82 @@
     <message>
         <source>Volume: %1 %</source>
         <translation>Lautstärke: %1 %</translation>
+    </message>
+    <message>
+        <source>Move to</source>
+        <translation>Verschieben nach</translation>
+    </message>
+    <message>
+        <source>Remove from server…</source>
+        <translation>Vom Server entfernen…</translation>
+    </message>
+    <message>
+        <source>Ban…</source>
+        <translation>Sperren…</translation>
+    </message>
+    <message>
+        <source>Create channel</source>
+        <translation>Channel erstellen</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>Erstellen</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>Keep it when nobody is in it</source>
+        <translation>Behalten, wenn niemand darin ist</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the server</source>
+        <translation>%1 vom Server entfernen</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Entfernen</translation>
+    </message>
+    <message>
+        <source>Optional, shown to the person</source>
+        <translation>Optional, wird der Person angezeigt</translation>
+    </message>
+    <message>
+        <source>Reason</source>
+        <translation>Grund</translation>
+    </message>
+    <message>
+        <source>Ban %1</source>
+        <translation>%1 sperren</translation>
+    </message>
+    <message>
+        <source>Ban</source>
+        <translation>Sperren</translation>
+    </message>
+    <message>
+        <source>1 hour</source>
+        <translation>1 Stunde</translation>
+    </message>
+    <message>
+        <source>1 day</source>
+        <translation>1 Tag</translation>
+    </message>
+    <message>
+        <source>1 week</source>
+        <translation>1 Woche</translation>
+    </message>
+    <message>
+        <source>Forever</source>
+        <translation>Für immer</translation>
+    </message>
+    <message>
+        <source>Duration</source>
+        <translation>Dauer</translation>
+    </message>
+    <message>
+        <source>Guests are recognized by their network address. Everybody else there can then only connect with an account.</source>
+        <translation>Gäste werden an ihrer Netzwerkadresse erkannt. Alle anderen dort können sich dann nur noch mit einem Konto verbinden.</translation>
     </message>
 </context>
 <context>

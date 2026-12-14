@@ -4,6 +4,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -19,9 +20,21 @@ using nlohmann::json;
 constexpr int kProtocolVersion = 1;
 
 User parseUser(const json& j) {
-    return {j.at("session_id"), j.at("nickname"), j.at("channel_id"), j.at("muted"),
-            j.at("deafened")};
+    User user;
+    user.sessionId = j.at("session_id");
+    user.nickname = j.at("nickname");
+    if (const auto account = j.find("account_id"); account != j.end() && !account->is_null())
+        user.accountId = account->get<std::uint32_t>();
+    user.channelId = j.at("channel_id");
+    user.muted = j.at("muted");
+    user.deafened = j.at("deafened");
+    return user;
 }
+
+Channel parseChannel(const json& j) { return {j.at("name"), j.value("temporary", false)}; }
+
+/// Errors that end a connection which had been accepted.
+bool isFinal(const std::string& code) { return code == "kicked" || code == "banned"; }
 
 }  // namespace
 
@@ -41,10 +54,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         const auto weak = weak_from_this();
         ws->onOpen([weak] {
             if (const auto self = weak.lock())
-                self->send("hello", {{"nickname", self->config.nickname},
-                                     {"password", self->config.password.empty()
-                                                      ? json{}
-                                                      : json(self->config.password)}});
+                self->hello();
         });
         ws->onMessage([](const rtc::binary&) {},
                       [weak](const std::string& text) {
@@ -105,6 +115,15 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
     }
 
+    void hello() {
+        json data{{"nickname", config.nickname}};
+        if (config.account)
+            data["account_password"] = config.password;
+        else if (!config.password.empty())
+            data["password"] = config.password;
+        send("hello", std::move(data));
+    }
+
     void onText(const std::string& text) {
         try {
             const auto message = json::parse(text);
@@ -115,7 +134,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             }
             handle(message.at("type"), message.at("data"));
         } catch (const std::exception& e) {
-            notify([&](auto& l) { l.onError(std::string{"unexpected server message: "} + e.what()); });
+            notify([&](auto& l) { l.onError({}, std::string{"unexpected server message: "} + e.what()); });
         }
     }
 
@@ -128,7 +147,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.ownSessionId = data.at("session_id");
                 state.serverName = data.at("server_name");
                 for (const auto& c : data.at("channels"))
-                    state.channels[c.at("id")] = c.at("name");
+                    state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
                     state.users[u.at("session_id")] = parseUser(u);
                 snapshot = state;
@@ -160,21 +179,44 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 u.muted = data.at("muted");
                 u.deafened = data.at("deafened");
             });
+        } else if (type == "channel_created" || type == "channel_changed") {
+            const auto& channel = data.at("channel");
+            changeServer([&] { state.channels[channel.at("id")] = parseChannel(channel); });
+        } else if (type == "channel_removed") {
+            changeServer([&] { state.channels.erase(data.at("channel_id").get<std::uint32_t>()); });
+        } else if (type == "permissions") {
+            Permissions permissions;
+            permissions.server = data.at("server").get<std::set<std::string>>();
+            for (const auto& c : data.at("channels"))
+                permissions.channels[c.at("channel_id")] =
+                    c.at("permissions").get<std::set<std::string>>();
+            changeServer([&] { state.permissions = std::move(permissions); });
         } else if (type == "error") {
-            const std::string text = data.at("message");
+            const std::string code = data.at("code"), text = data.at("message");
             bool welcomed = false;
             {
                 const std::lock_guard lock{stateMutex};
                 welcomed = state.ownSessionId != 0;
             }
-            if (welcomed)
-                notify([&](auto& l) { l.onError(text); });
+            if (welcomed && !isFinal(code))
+                notify([&](auto& l) { l.onError(code, text); });
             else {  // The server closes the connection next; report this as the reason.
                 const std::lock_guard lock{listenerMutex};
-                refusal = Closed{CloseReason::Refused, data.at("code"), text};
+                refusal = Closed{CloseReason::Refused, code, text};
             }
         }
         // Unknown types are additions of a newer server and safe to ignore.
+    }
+
+    template <typename Change>
+    void changeServer(Change&& change) {
+        ServerState snapshot;
+        {
+            const std::lock_guard lock{stateMutex};
+            change();
+            snapshot = state;
+        }
+        notify([&](auto& l) { l.onServerChanged(snapshot); });
     }
 
     template <typename Change>
@@ -275,6 +317,29 @@ void Session::setState(bool muted, bool deafened) {
     impl_->engine.setMuted(muted);
     impl_->engine.setDeafened(deafened);
     impl_->send("set_state", {{"muted", muted}, {"deafened", deafened}});
+}
+
+void Session::createChannel(const std::string& name, bool temporary) {
+    impl_->send("create_channel", {{"name", name}, {"temporary", temporary}});
+}
+
+void Session::deleteChannel(std::uint32_t channelId) {
+    impl_->send("delete_channel", {{"channel_id", channelId}});
+}
+
+void Session::moveUser(std::uint32_t sessionId, std::uint32_t channelId) {
+    impl_->send("move_user", {{"session_id", sessionId}, {"channel_id", channelId}});
+}
+
+void Session::kick(std::uint32_t sessionId, const std::string& reason) {
+    impl_->send("kick", {{"session_id", sessionId}, {"reason", reason}});
+}
+
+void Session::ban(std::uint32_t sessionId, const std::string& reason,
+                  std::optional<std::uint32_t> minutes) {
+    impl_->send("ban", {{"session_id", sessionId},
+                        {"reason", reason},
+                        {"minutes", minutes ? json(*minutes) : json{}}});
 }
 
 ServerState Session::state() const {

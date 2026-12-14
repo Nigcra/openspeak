@@ -22,10 +22,19 @@ Losing the media connection ends the session as well.
 
 | Type | Data | Meaning |
 |---|---|---|
-| `hello` | `nickname`, `password` (optional) | Log in |
+| `hello` | `nickname`, `password` or `account_password` (both optional) | Log in as a guest or with an account |
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened` | Deafened implies not speaking |
 | `media_offer` | `sdp` | Once per connection |
+| `create_channel` | `name`, `temporary` | The creator of a temporary channel joins it |
+| `delete_channel` | `channel_id` | |
+| `move_user` | `session_id`, `channel_id` | |
+| `kick` | `session_id`, `reason` (optional) | |
+| `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
+
+`password` is the server password for guests. `account_password` logs in to the account called
+`nickname` and makes the server password unnecessary. See [permissions.md](permissions.md) for
+who may do what.
 
 Nicknames have 1 to 32 characters, without control or invisible formatting characters, and are
 unique regardless of case.
@@ -34,19 +43,32 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [{`id`, `name`}], `users` [User] |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User] |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
 | `user_moved` | `session_id`, `channel_id` |
 | `user_state` | `session_id`, `muted`, `deafened` |
+| `channel_created`, `channel_changed` | `channel`: Channel |
+| `channel_removed` | `channel_id` |
+| `permissions` | `server` [name], `channels` [{`channel_id`, `permissions` [name]}] |
 | `error` | `code`, `message` |
 
-User: `session_id`, `nickname`, `channel_id`, `muted`, `deafened`. The `users` in `welcome`
+Channel: `id`, `name`, `temporary`. Before a channel is removed, everybody in it is moved.
+
+`permissions` says what the receiver may do. It follows `welcome` and is repeated after changes.
+`channels` lists only those where the permissions are not the ones in `server`. Clients use it to
+show what is possible; the server checks every request anyway.
+
+User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
-`invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`.
+`invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`,
+`account_required` (the nickname belongs to an account), `too_many_attempts`, `kicked`, `banned`,
+`permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
+After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
+their own. Their `message` is the reason given by the moderator and may be empty.
 
 ## Media
 

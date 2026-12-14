@@ -28,6 +28,7 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
 
   <url>                  ws://host:9870/ws, or wss:// for a server with TLS
   --password <text>      server password (or set OPENSPEAK_PASSWORD)
+  --account              --name is an account, and the password belongs to it
   --ca <file>            PEM certificate authorities to trust for wss://
   --mode <m>             vad (default), ptt or open
   --threshold <dB>       voice activation level, default -45
@@ -44,6 +45,11 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
 constexpr const char* kCommands = R"(  /channels              channels and who is in them
   /join <id>             switch to a channel
   /mute, /deafen         toggle microphone or all sound
+  /create <name>         new channel that disappears when it is empty
+  /delete <channel id>   delete a channel
+  /move <user id> <channel id>
+  /kick <user id> [reason]
+  /ban <user id> <minutes> [reason]   0 minutes: forever
   /talk                  toggle transmitting in ptt mode
   /vol <user id> <%>     volume of one user
   /echo, /noise, /gain   toggle echo cancellation, noise suppression, auto volume
@@ -75,6 +81,7 @@ struct Options {
     std::string url;
     std::string name;
     std::string password;
+    bool account = false;
     std::optional<std::string> ca;
     VoiceGate::Settings gate;
     std::string pttKey = "F8";
@@ -103,6 +110,7 @@ Options parse(int argc, char** argv) {
         };
         if (arg == "--name") o.name = value();
         else if (arg == "--password") o.password = value();
+        else if (arg == "--account") o.account = true;
         else if (arg == "--ca") o.ca = value();
         else if (arg == "--mode") o.gate.mode = parseMode(value());
         else if (arg == "--threshold") o.gate.thresholdDb = number<float>(value());
@@ -137,7 +145,7 @@ public:
         say("* " + label(u) + " is in channel " + std::to_string(u.channelId) +
             (u.deafened ? ", deafened" : u.muted ? ", muted" : ""));
     }
-    void onError(const std::string& m) override { say("! " + printable(m)); }
+    void onError(const std::string&, const std::string& m) override { say("! " + printable(m)); }
     void onClosed(const Closed& closed) override {
         say("Disconnected: " + printable(closed.message));
         // The main thread is blocked reading the console and cannot be woken portably.
@@ -148,8 +156,8 @@ public:
         return printable(u.nickname) + " [" + std::to_string(u.sessionId) + "]";
     }
     static void describe(const ServerState& s) {
-        for (const auto& [id, name] : s.channels) {
-            say("  " + std::to_string(id) + "  " + printable(name));
+        for (const auto& [id, channel] : s.channels) {
+            say("  " + std::to_string(id) + "  " + printable(channel.name));
             for (const auto& [_, user] : s.users)
                 if (user.channelId == id)
                     say("       " + label(user) + (user.sessionId == s.ownSessionId ? " (you)" : "") +
@@ -191,6 +199,17 @@ void printStats(const AudioEngine& engine) {
             std::to_string(static_cast<int>(s.stats.targetMs)) + " ms");
 }
 
+/// Everything after the first `count` words.
+std::string rest(const std::string& line, int count) {
+    std::istringstream words{line};
+    std::string text;
+    while (count-- > 0)
+        words >> text;
+    text.clear();
+    std::getline(words >> std::ws, text);
+    return text;
+}
+
 void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
                  VoiceProcessor::Settings processing) {
     const auto toggle = [&](bool& setting, const std::string& name) {
@@ -212,6 +231,17 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
             else if (command == "/join") session.join(number<std::uint32_t>(first));
             else if (command == "/mute") session.setState(muted = !muted, deafened);
             else if (command == "/deafen") session.setState(muted, deafened = !deafened);
+            else if (command == "/create") session.createChannel(rest(line, 1), true);
+            else if (command == "/delete") session.deleteChannel(number<std::uint32_t>(first));
+            else if (command == "/move")
+                session.moveUser(number<std::uint32_t>(first), number<std::uint32_t>(second));
+            else if (command == "/kick")
+                session.kick(number<std::uint32_t>(first), rest(line, 2));
+            else if (command == "/ban") {
+                const auto minutes = number<std::uint32_t>(second);
+                session.ban(number<std::uint32_t>(first), rest(line, 3),
+                            minutes ? std::optional{minutes} : std::nullopt);
+            }
             else if (command == "/talk") {
                 engine.setPushToTalk(talking = !talking);
                 say(talking ? "Transmitting." : "Stopped transmitting.");
@@ -261,7 +291,8 @@ int main(int argc, char** argv) {
         openDevices(devices, options);
 
         Printer printer;
-        Session session{{options.url, options.name, options.password, options.ca}, engine, printer};
+        Session session{{options.url, options.name, options.password, options.account, options.ca},
+                        engine, printer};
         runCommands(session, engine, devices, options.audio.processing);
         return 0;
     } catch (const std::invalid_argument& e) {

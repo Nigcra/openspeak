@@ -52,12 +52,22 @@ struct Connection::Listener : SessionListener {
         post([user](Connection& c) {
             const auto before = std::exchange(c.server_.users[user.sessionId], user);
             Q_EMIT c.serverChanged();
-            if (before.channelId != user.channelId)
-                Q_EMIT c.userMoved(user, before.channelId);
+            if (before.channelId == user.channelId)
+                return;
+            if (user.sessionId == c.server_.ownSessionId)
+                c.wantedChannel_ = user.channelId;
+            Q_EMIT c.userMoved(user, before.channelId);
         });
     }
-    void onError(const std::string& message) override {
-        post([message](Connection& c) { Q_EMIT c.problem(QString::fromStdString(message)); });
+    void onServerChanged(const ServerState& server) override {
+        post([server](Connection& c) {
+            c.server_ = server;
+            Q_EMIT c.serverChanged();
+            Q_EMIT c.stateChanged();
+        });
+    }
+    void onError(const std::string& code, const std::string& message) override {
+        post([code, message](Connection& c) { Q_EMIT c.problem(c.describe(code, message)); });
     }
     void onClosed(const Closed& closed) override {
         post([closed](Connection& c) { c.onClosed(closed); });
@@ -76,11 +86,12 @@ Connection::~Connection() {
 }
 
 void Connection::open(const ServerAddress& server, const QString& nickname,
-                      const QString& password) {
+                      const QString& password, bool account) {
     stop();
     config_.url = server.url().toStdString();
     config_.nickname = nickname.trimmed().toStdString();
     config_.password = password.toStdString();
+    config_.account = account;
     config_.caFile = server.encrypted && !server.caFile.isEmpty()
                          ? std::optional{server.caFile.toStdString()}
                          : std::nullopt;
@@ -108,6 +119,31 @@ void Connection::join(std::uint32_t channelId) {
     wantedChannel_ = channelId;
     if (session_)
         session_->join(channelId);
+}
+
+void Connection::createChannel(const QString& name, bool temporary) {
+    if (session_)
+        session_->createChannel(name.trimmed().toStdString(), temporary);
+}
+
+void Connection::deleteChannel(std::uint32_t channelId) {
+    if (session_)
+        session_->deleteChannel(channelId);
+}
+
+void Connection::move(const User& user, std::uint32_t channelId) {
+    if (session_)
+        session_->moveUser(user.sessionId, channelId);
+}
+
+void Connection::kick(const User& user, const QString& reason) {
+    if (session_)
+        session_->kick(user.sessionId, reason.toStdString());
+}
+
+void Connection::ban(const User& user, const QString& reason, std::optional<std::uint32_t> minutes) {
+    if (session_)
+        session_->ban(user.sessionId, reason.toStdString(), minutes);
 }
 
 void Connection::setMuted(bool muted) {
@@ -179,12 +215,13 @@ void Connection::onWelcome(const ServerState& server) {
 void Connection::onClosed(const Closed& closed) {
     constexpr std::array kDelaysMs{1000, 2000, 5000, 10000, 30000};
     voiceReady_ = false;
-    // While reconnecting, the server may still consider the old connection alive and
-    // the nickname taken. Every other refusal is final.
+    // While reconnecting, the server may still consider the old connection alive and the
+    // nickname taken, or not be fully up yet. Every other refusal is final.
     const bool temporary = closed.reason != CloseReason::Untrusted &&
                            closed.reason != CloseReason::ProtocolMismatch &&
                            (closed.reason != CloseReason::Refused ||
-                            closed.code == "nickname_in_use" || closed.code == "server_full");
+                            closed.code == "nickname_in_use" || closed.code == "server_full" ||
+                            closed.code == "too_many_attempts" || closed.code == "unavailable");
     if (state_ != State::Connecting && temporary) {
         server_.users.clear();
         setState(State::Reconnecting);
@@ -202,18 +239,7 @@ void Connection::onClosed(const Closed& closed) {
 QString Connection::explain(const Closed& closed) const {
     switch (closed.reason) {
     case CloseReason::Refused:
-        if (closed.code == "authentication_failed")
-            return config_.password.empty() ? tr("This server needs a password.")
-                                            : tr("The password is wrong.");
-        if (closed.code == "invalid_nickname")
-            return tr("The server does not accept this nickname. Use 1 to 32 characters.");
-        if (closed.code == "nickname_in_use")
-            return tr("Somebody on the server already uses this nickname.");
-        if (closed.code == "server_full")
-            return tr("The server is full.");
-        if (closed.code == "unsupported_version")
-            return tr("Server and client versions do not fit together.");
-        return QString::fromStdString(closed.message);
+        return describe(closed.code, closed.message);
     case CloseReason::Unreachable:
         return tr("The server cannot be reached. Check the address, and whether the server is "
                   "running.");
@@ -229,6 +255,40 @@ QString Connection::explain(const Closed& closed) const {
         return tr("The server closed the connection.");
     }
     return {};
+}
+
+QString Connection::describe(const std::string& code, const std::string& message) const {
+    const auto reason = QString::fromStdString(message);
+    if (code == "authentication_failed")
+        return config_.account            ? tr("There is no such account, or the password is wrong.")
+               : config_.password.empty() ? tr("This server needs a password.")
+                                          : tr("The password is wrong.");
+    if (code == "account_required")
+        return tr("This name belongs to an account. If it is yours, log in with your account.");
+    if (code == "too_many_attempts")
+        return tr("Too many failed attempts. Wait a minute.");
+    if (code == "invalid_nickname")
+        return tr("The server does not accept this nickname. Use 1 to 32 characters.");
+    if (code == "nickname_in_use")
+        return tr("Somebody on the server already uses this nickname.");
+    if (code == "server_full")
+        return tr("The server is full.");
+    if (code == "unsupported_version")
+        return tr("Server and client versions do not fit together.");
+    if (code == "kicked")
+        return reason.isEmpty() ? tr("You were removed from the server.")
+                                : tr("You were removed from the server: %1").arg(reason);
+    if (code == "banned")
+        return reason.isEmpty() ? tr("You are banned from this server.")
+                                : tr("You are banned from this server: %1").arg(reason);
+    if (code == "permission_denied")
+        return tr("You are not allowed to do this.");
+    if (code == "not_found" || code == "unknown_channel")
+        return tr("This does not exist any more.");
+    if (code == "unavailable")
+        return config_.account ? tr("Accounts are not available on this server right now.")
+                               : tr("The server cannot do this right now.");
+    return reason;
 }
 
 }  // namespace openspeak::app

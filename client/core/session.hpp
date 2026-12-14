@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace openspeak {
@@ -13,21 +14,51 @@ class AudioEngine;
 struct User {
     std::uint32_t sessionId = 0;
     std::string nickname;
+    std::optional<std::uint32_t> accountId;  ///< Missing for guests.
     std::uint32_t channelId = 0;
     bool muted = false;
     bool deafened = false;
+};
+
+struct Channel {
+    std::string name;
+    bool temporary = false;  ///< Disappears with the last user in it.
+};
+
+/// Names of the protocol for what a user may do.
+namespace permission {
+inline constexpr const char* kJoin = "join";
+inline constexpr const char* kSpeak = "speak";
+inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
+inline constexpr const char* kManageChannels = "manage_channels";
+inline constexpr const char* kMoveUsers = "move_users";
+inline constexpr const char* kKick = "kick";
+inline constexpr const char* kBan = "ban";
+}  // namespace permission
+
+/// What we may do, as announced by the server. It decides; this is only for display.
+struct Permissions {
+    std::set<std::string> server;
+    std::map<std::uint32_t, std::set<std::string>> channels;  ///< Where different.
+
+    bool can(const std::string& permission) const { return server.contains(permission); }
+    bool can(const std::string& permission, std::uint32_t channel) const {
+        const auto it = channels.find(channel);
+        return (it == channels.end() ? server : it->second).contains(permission);
+    }
 };
 
 /// What the server told us, kept up to date while connected.
 struct ServerState {
     std::uint32_t ownSessionId = 0;
     std::string serverName;
-    std::map<std::uint32_t, std::string> channels;
+    std::map<std::uint32_t, Channel> channels;
     std::map<std::uint32_t, User> users;
+    Permissions permissions;
 };
 
 enum class CloseReason {
-    Refused,           ///< The server did not let us in; `code` says why.
+    Refused,           ///< The server did not let us in or threw us out; `code` says why.
     Unreachable,
     Untrusted,         ///< TLS failed, usually because of the certificate.
     ProtocolMismatch,
@@ -52,7 +83,13 @@ public:
     virtual void onUserJoined(const User&) {}
     virtual void onUserLeft(const User&) {}
     virtual void onUserChanged(const User&) {}
-    virtual void onError(const std::string& message) { (void)message; }
+    /// Channels or our permissions are different from before.
+    virtual void onServerChanged(const ServerState&) {}
+    /// Something we asked for did not work. `code` is empty for errors of our own.
+    virtual void onError(const std::string& code, const std::string& message) {
+        (void)code;
+        (void)message;
+    }
     /// The connection is over. Nothing is called after this.
     virtual void onClosed(const Closed&) {}
 };
@@ -64,6 +101,8 @@ public:
         std::string url;  ///< ws://host:port/ws or wss://...
         std::string nickname;
         std::string password;
+        /// The password belongs to the account called `nickname`, not to the server.
+        bool account = false;
         /// PEM file with the certificate authority of a self-signed server.
         std::optional<std::string> caFile;
     };
@@ -77,6 +116,12 @@ public:
 
     void join(std::uint32_t channelId);
     void setState(bool muted, bool deafened);
+    void createChannel(const std::string& name, bool temporary);
+    void deleteChannel(std::uint32_t channelId);
+    void moveUser(std::uint32_t sessionId, std::uint32_t channelId);
+    void kick(std::uint32_t sessionId, const std::string& reason);
+    /// Forever without `minutes`.
+    void ban(std::uint32_t sessionId, const std::string& reason, std::optional<std::uint32_t> minutes);
     ServerState state() const;
 
 private:

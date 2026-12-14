@@ -9,16 +9,18 @@ The order puts technical risk first. Each step should leave something usable.
 3. **Desktop client** (done for Windows): Qt 6 on top of `openspeak_core`, settings,
    reconnecting, German translation. Still open: Linux build with global push-to-talk,
    continuous integration, installer.
-4. **Identity and permissions**: PostgreSQL, accounts, groups, permissions with deterministic
-   inheritance where deny wins, audit log, bans, persistent and temporary channels.
-5. **Administration**: REST API, web interface (React), dashboards, Docker image.
+4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
+   wins, audit log, bans, permanent and temporary channels, HTTP API.
+5. **Administration**: web interface (React) on top of the HTTP API, dashboards, Docker image.
+   Until then, groups and rules can only be changed through the API.
 6. **Features**: whisper, private messages, file transfer, AFK detection, bot API.
 
 ## Known limits of the current state
 
 - Only IPv4 has been tested, and the server advertises a single address.
-- No rate limit on logins or signaling messages. Use a strong password on public servers.
-- Channels are fixed at startup, and nothing is stored.
+- Failed logins are limited, but not the number of connections or signaling messages.
+- Without a database, channels are fixed at startup, and nothing is stored.
+- People cannot register themselves or change their password in the desktop client.
 - The Linux client has not been built or tested yet.
 - The device opened by default follows the system, but a device that is unplugged while
   selected explicitly is not replaced automatically.

@@ -13,6 +13,44 @@ pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 /// which is how receivers know who is speaking.
 pub type SessionId = u32;
 pub type ChannelId = u32;
+pub type AccountId = u32;
+
+/// Something a user may or may not do. How rules are combined is described in
+/// `docs/permissions.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    Join,
+    Speak,
+    CreateTemporaryChannels,
+    ManageChannels,
+    MoveUsers,
+    Kick,
+    Ban,
+    ManageAccounts,
+    ManagePermissions,
+    ViewAuditLog,
+}
+
+impl Permission {
+    pub const ALL: [Self; 10] = [
+        Self::Join,
+        Self::Speak,
+        Self::CreateTemporaryChannels,
+        Self::ManageChannels,
+        Self::MoveUsers,
+        Self::Kick,
+        Self::Ban,
+        Self::ManageAccounts,
+        Self::ManagePermissions,
+        Self::ViewAuditLog,
+    ];
+
+    /// Whether rules for a single channel make sense. The others apply to the server.
+    pub fn per_channel(self) -> bool {
+        matches!(self, Self::Join | Self::Speak | Self::ManageChannels | Self::MoveUsers)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -20,8 +58,12 @@ pub enum ClientMessage {
     /// Must be the first message on a connection.
     Hello {
         nickname: String,
+        /// Password of the server, for guests.
         #[serde(default)]
         password: Option<String>,
+        /// Logs in to the account called `nickname` instead of as a guest.
+        #[serde(default)]
+        account_password: Option<String>,
     },
     Join {
         channel_id: ChannelId,
@@ -33,6 +75,31 @@ pub enum ClientMessage {
     SetState {
         muted: bool,
         deafened: bool,
+    },
+    /// Temporary channels disappear with their last user, and the creator joins at once.
+    CreateChannel {
+        name: String,
+        temporary: bool,
+    },
+    DeleteChannel {
+        channel_id: ChannelId,
+    },
+    MoveUser {
+        session_id: SessionId,
+        channel_id: ChannelId,
+    },
+    Kick {
+        session_id: SessionId,
+        #[serde(default)]
+        reason: String,
+    },
+    Ban {
+        session_id: SessionId,
+        #[serde(default)]
+        reason: String,
+        /// Forever if missing.
+        #[serde(default)]
+        minutes: Option<u32>,
     },
 }
 
@@ -64,6 +131,22 @@ pub enum ServerMessage {
         muted: bool,
         deafened: bool,
     },
+    ChannelCreated {
+        channel: Channel,
+    },
+    ChannelChanged {
+        channel: Channel,
+    },
+    /// Users in it have been moved before.
+    ChannelRemoved {
+        channel_id: ChannelId,
+    },
+    /// What the receiver may do. Sent after `Welcome` and after every change.
+    Permissions {
+        server: Vec<Permission>,
+        /// Only channels where the list differs from `server`.
+        channels: Vec<ChannelPermissions>,
+    },
     Error {
         code: ErrorCode,
         message: String,
@@ -74,12 +157,23 @@ pub enum ServerMessage {
 pub struct Channel {
     pub id: ChannelId,
     pub name: String,
+    #[serde(default)]
+    pub temporary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPermissions {
+    pub channel_id: ChannelId,
+    pub permissions: Vec<Permission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub session_id: SessionId,
     pub nickname: String,
+    /// Missing for guests.
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
     pub channel_id: ChannelId,
     pub muted: bool,
     pub deafened: bool,
@@ -97,6 +191,17 @@ pub enum ErrorCode {
     ServerFull,
     UnknownChannel,
     MediaFailed,
+    /// The nickname belongs to an account, whose password is needed.
+    AccountRequired,
+    TooManyAttempts,
+    Kicked,
+    Banned,
+    PermissionDenied,
+    InvalidRequest,
+    NameTaken,
+    NotFound,
+    /// The database is missing or does not answer.
+    Unavailable,
 }
 
 #[derive(Debug, thiserror::Error)]

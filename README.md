@@ -4,12 +4,16 @@ An open-source, self-hosted voice chat platform: an alternative to TeamSpeak wit
 its own voice server and native clients.
 
 > **Status: early development.** Voice works end to end, with a desktop client for Windows.
-> There are no user accounts and no permission system yet.
+> Accounts and permissions exist, but the web interface to manage them does not yet.
 
 ## What works today
 
 - Voice server in Rust: one binary, channels, server password, optional TLS
 - Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
+- Accounts, groups, permissions per server and channel, bans and an audit log, stored in
+  PostgreSQL. Without a database, the server is a single program with guests only
+- HTTP API for administration
+- Permanent and temporary channels; moving, removing and banning people
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
@@ -22,7 +26,7 @@ See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it
 
 ## Build
 
-**Server** (Rust 1.89 or newer):
+**Server** (Rust 1.94 or newer):
 
 ```sh
 cd server
@@ -75,6 +79,23 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
 - `/metrics` and `/healthz` are reachable without a password. Block them in a reverse proxy
   if that bothers you.
 
+## Accounts
+
+Accounts, permissions and permanent channels need PostgreSQL 15 or newer and an empty database:
+
+```sh
+export OPENSPEAK_DATABASE_URL=postgres://user:password@localhost/openspeak
+openspeak-server account add Alice --group Admin   # asks for a password
+openspeak-server
+```
+
+Tables are created on their own. Alice can now log in with "I have an account on this server"
+and right-click channels and people to manage them. Groups and rules are changed through the
+[HTTP API](docs/api.md); [docs/permissions.md](docs/permissions.md) explains how they work.
+
+To try this on Windows without installing PostgreSQL, `scripts\postgres.ps1` downloads one into
+`.tools`, starts it and prints its URL.
+
 `openspeak-server --help` lists all server options, `/help` the command line client's commands.
 
 ## Test
@@ -83,7 +104,11 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
 cd server && cargo test                 # includes real WebRTC sessions
 ```
 
+Tests with a database are skipped unless `OPENSPEAK_TEST_DATABASE_URL` is set, see
+`server/crates/server/tests/database.rs`.
+
 ```powershell
+scripts\test-server.ps1                 # server tests, including those with a database
 scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
 scripts\e2e.ps1                         # C++ clients against the server, with and without TLS
 ```
@@ -97,6 +122,8 @@ update_translations` in `client/` and translate the new entries in `client/app/i
 
 - [Architecture](docs/architecture.md)
 - [Protocol](docs/protocol.md)
+- [Accounts and permissions](docs/permissions.md)
+- [HTTP API](docs/api.md)
 - [Roadmap](docs/roadmap.md)
 
 ## License

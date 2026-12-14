@@ -1,10 +1,17 @@
 #include "app/server_page.hpp"
 
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSet>
@@ -23,6 +30,25 @@ namespace {
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
+constexpr int kMaxReason = 200;
+
+/// A small window with a form.
+struct Question : QDialog {
+    Question(QWidget* parent, const QString& title, const QString& action) : QDialog{parent} {
+        setWindowTitle(title);
+        setMinimumWidth(340);
+        confirm = buttons->addButton(action, QDialogButtonBox::AcceptRole);
+        buttons->addButton(QDialogButtonBox::Cancel)->setText(ServerPage::tr("Cancel"));
+        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        auto* layout = new QVBoxLayout{this};
+        layout->addLayout(form);
+        layout->addWidget(buttons);
+    }
+    QFormLayout* form = new QFormLayout;
+    QDialogButtonBox* buttons = new QDialogButtonBox;
+    QPushButton* confirm = nullptr;
+};
 
 }  // namespace
 
@@ -95,6 +121,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
                 ? tr("You are now in %1").arg(channelName(user.channelId))
                 : tr("%1 went to %2", "a person, a channel")
                       .arg(QString::fromStdString(user.nickname), channelName(user.channelId)));
+        updateState();  // Whether we may speak depends on the channel.
     });
     connect(microphone_, &QPushButton::clicked, this,
             [this] { connection_.setMuted(!connection_.muted() && !connection_.deafened()); });
@@ -104,7 +131,12 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     connect(disconnect_, &QPushButton::clicked, &connection_, &Connection::close);
     // Covers double click and the enter key.
     connect(tree_, &QTreeWidget::itemActivated, this, &ServerPage::joinSelected);
-    connect(tree_, &QTreeWidget::customContextMenuRequested, this, &ServerPage::showUserMenu);
+    connect(tree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
+        QMenu menu;
+        fillMenu(menu, tree_->itemAt(position));
+        if (!menu.isEmpty())
+            menu.exec(tree_->viewport()->mapToGlobal(position));
+    });
     connect(&speakingTimer_, &QTimer::timeout, this, &ServerPage::updateSpeaking);
     speakingTimer_.setInterval(60);
     updateState();
@@ -132,9 +164,13 @@ void ServerPage::changeEvent(QEvent* event) {
 void ServerPage::updateState() {
     const auto state = connection_.state();
     const bool online = state == Connection::State::Online;
+    const auto* self = connection_.self();
+    const bool silenced =
+        online && self && !connection_.can(permission::kSpeak, self->channelId);
     title_->setText(QString::fromStdString(connection_.server().serverName));
     status_->setText(state == Connection::State::Reconnecting ? tr("Connection lost, trying again…")
                      : online && !connection_.voiceReady()    ? tr("Connecting voice…")
+                     : silenced                               ? tr("You cannot speak in this channel")
                                                               : QString{});
     tree_->setEnabled(online);
 
@@ -173,11 +209,22 @@ void ServerPage::rebuildTree() {
 
     tree_->clear();
     userItems_.clear();
-    for (const auto& [id, name] : server.channels) {
+    for (const auto& [id, info] : server.channels) {
         auto* channel = new QTreeWidgetItem{tree_, kChannel};
-        channel->setText(0, QString::fromStdString(name));
+        const bool open = connection_.state() != Connection::State::Online ||
+                          connection_.can(permission::kJoin, id);
+        channel->setText(0, QString::fromStdString(info.name));
         channel->setData(0, kIdRole, id);
-        channel->setIcon(0, icon(QStringLiteral("channel"), palette().color(QPalette::Text)));
+        channel->setIcon(0, icon(open ? QStringLiteral("channel") : QStringLiteral("lock"),
+                                 palette().color(open ? QPalette::Text : QPalette::PlaceholderText)));
+        if (!open)
+            channel->setData(0, Qt::AccessibleDescriptionRole, tr("no access"));
+        if (info.temporary) {
+            auto font = channel->font(0);
+            font.setItalic(true);
+            channel->setFont(0, font);
+            channel->setToolTip(0, tr("Disappears when nobody is in it any more"));
+        }
         if (self && self->channelId == id) {
             auto font = channel->font(0);
             font.setBold(true);
@@ -240,47 +287,146 @@ void ServerPage::joinSelected(QTreeWidgetItem* item) {
         connection_.join(item->data(0, kIdRole).toUInt());
 }
 
-void ServerPage::showUserMenu(const QPoint& position) {
-    const auto* item = tree_->itemAt(position);
-    if (!item)
+void ServerPage::fillMenu(QMenu& menu, const QTreeWidgetItem* item) {
+    const auto& server = connection_.server();
+    const auto id = item ? item->data(0, kIdRole).toUInt() : 0;
+    if (item && item->type() == kUser) {
+        if (const auto it = server.users.find(id);
+            it != server.users.end() && id != server.ownSessionId)
+            fillUserMenu(menu, it->second);
         return;
-    const auto id = item->data(0, kIdRole).toUInt();
-    QMenu menu;
-    if (item->type() == kChannel) {
-        connect(menu.addAction(tr("Join channel")), &QAction::triggered, this,
-                [this, id] { connection_.join(id); });
-    } else {
-        const auto it = connection_.server().users.find(id);
-        if (it == connection_.server().users.end() || id == connection_.server().ownSessionId)
-            return;
-        const User user = it->second;
-        auto* panel = new QWidget;
-        auto* layout = new QVBoxLayout{panel};
-        auto* label = new QLabel;
-        auto* slider = new QSlider{Qt::Horizontal};
-        slider->setRange(0, 200);
-        slider->setPageStep(10);
-        slider->setMinimumWidth(220);
-        slider->setAccessibleName(tr("Volume"));
-        const auto show = [label](int percent) { label->setText(tr("Volume: %1 %").arg(percent)); };
-        connect(slider, &QSlider::valueChanged, this, [this, user, show](int percent) {
-            connection_.setVolumeOf(user, percent);
-            show(percent);
-        });
-        slider->setValue(connection_.volumeOf(user));
-        show(slider->value());
-        layout->addWidget(label);
-        layout->addWidget(slider);
-        auto* action = new QWidgetAction{&menu};
-        action->setDefaultWidget(panel);
-        menu.addAction(action);
     }
-    menu.exec(tree_->viewport()->mapToGlobal(position));
+    if (item)
+        fillChannelMenu(menu, id);
+    if (connection_.can(permission::kCreateTemporaryChannels) ||
+        connection_.can(permission::kManageChannels))
+        connect(menu.addAction(tr("Create channel…")), &QAction::triggered, this,
+                &ServerPage::askForChannel);
+}
+
+void ServerPage::fillChannelMenu(QMenu& menu, std::uint32_t id) {
+    auto* join = menu.addAction(tr("Join channel"));
+    join->setEnabled(connection_.can(permission::kJoin, id));
+    connect(join, &QAction::triggered, this, [this, id] { connection_.join(id); });
+    // Users arrive in the first channel, which therefore has to stay.
+    const auto& channels = connection_.server().channels;
+    if (channels.empty() || channels.begin()->first == id ||
+        !connection_.can(permission::kManageChannels, id))
+        return;
+    connect(menu.addAction(tr("Delete channel…")), &QAction::triggered, this, [this, id] {
+        QMessageBox question{QMessageBox::Question, tr("Delete channel"),
+                             tr("Delete the channel “%1”? People in it are moved to the first channel.")
+                                 .arg(channelName(id)),
+                             QMessageBox::Cancel, this};
+        question.setTextFormat(Qt::PlainText);
+        question.button(QMessageBox::Cancel)->setText(tr("Cancel"));
+        const auto* confirm = question.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+        question.exec();
+        if (question.clickedButton() == confirm)
+            connection_.deleteChannel(id);
+    });
+}
+
+void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
+    auto* panel = new QWidget;
+    auto* layout = new QVBoxLayout{panel};
+    auto* label = new QLabel;
+    auto* slider = new QSlider{Qt::Horizontal};
+    slider->setRange(0, 200);
+    slider->setPageStep(10);
+    slider->setMinimumWidth(220);
+    slider->setAccessibleName(tr("Volume"));
+    const auto show = [label](int percent) { label->setText(tr("Volume: %1 %").arg(percent)); };
+    slider->setValue(connection_.volumeOf(user));
+    show(slider->value());
+    connect(slider, &QSlider::valueChanged, this, [this, user, show](int percent) {
+        connection_.setVolumeOf(user, percent);
+        show(percent);
+    });
+    layout->addWidget(label);
+    layout->addWidget(slider);
+    auto* volume = new QWidgetAction{&menu};
+    volume->setDefaultWidget(panel);
+    menu.addAction(volume);
+
+    if (connection_.can(permission::kMoveUsers, user.channelId)) {
+        auto* targets = new QMenu{tr("Move to"), &menu};
+        for (const auto& [id, channel] : connection_.server().channels) {
+            if (id == user.channelId || !connection_.can(permission::kMoveUsers, id))
+                continue;
+            // An ampersand would underline the next letter.
+            const auto name = QString::fromStdString(channel.name).replace(u'&', QStringLiteral("&&"));
+            connect(targets->addAction(name), &QAction::triggered, this,
+                    [this, user, id = id] { connection_.move(user, id); });
+        }
+        if (!targets->isEmpty())
+            menu.addMenu(targets);
+    }
+    if (connection_.can(permission::kKick))
+        connect(menu.addAction(tr("Remove from server…")), &QAction::triggered, this,
+                [this, user] { askToKick(user); });
+    if (connection_.can(permission::kBan))
+        connect(menu.addAction(tr("Ban…")), &QAction::triggered, this,
+                [this, user] { askToBan(user); });
+}
+
+void ServerPage::askForChannel() {
+    Question question{this, tr("Create channel"), tr("Create")};
+    auto* name = new QLineEdit;
+    name->setMaxLength(32);
+    question.form->addRow(tr("Name"), name);
+    const bool mayKeep = connection_.can(permission::kManageChannels);
+    const bool mayPass = connection_.can(permission::kCreateTemporaryChannels);
+    auto* keep = new QCheckBox{tr("Keep it when nobody is in it")};
+    keep->setChecked(!mayPass);
+    question.form->addRow(QString{}, keep);
+    question.form->setRowVisible(keep, mayKeep && mayPass);
+    question.confirm->setEnabled(false);
+    connect(name, &QLineEdit::textChanged, &question, [&question](const QString& text) {
+        question.confirm->setEnabled(!text.trimmed().isEmpty());
+    });
+    if (question.exec() == QDialog::Accepted)
+        connection_.createChannel(name->text(), !keep->isChecked());
+}
+
+void ServerPage::askToKick(const User& user) {
+    Question question{this, tr("Remove %1 from the server").arg(QString::fromStdString(user.nickname)),
+                      tr("Remove")};
+    auto* reason = new QLineEdit;
+    reason->setMaxLength(kMaxReason);
+    reason->setPlaceholderText(tr("Optional, shown to the person"));
+    question.form->addRow(tr("Reason"), reason);
+    if (question.exec() == QDialog::Accepted)
+        connection_.kick(user, reason->text());
+}
+
+void ServerPage::askToBan(const User& user) {
+    Question question{this, tr("Ban %1").arg(QString::fromStdString(user.nickname)), tr("Ban")};
+    auto* duration = new QComboBox;
+    duration->addItem(tr("1 hour"), 60);
+    duration->addItem(tr("1 day"), 24 * 60);
+    duration->addItem(tr("1 week"), 7 * 24 * 60);
+    duration->addItem(tr("Forever"), 0);
+    auto* reason = new QLineEdit;
+    reason->setMaxLength(kMaxReason);
+    reason->setPlaceholderText(tr("Optional, shown to the person"));
+    question.form->addRow(tr("Duration"), duration);
+    question.form->addRow(tr("Reason"), reason);
+    if (!user.accountId) {
+        auto* hint = new QLabel{tr("Guests are recognized by their network address. Everybody "
+                                   "else there can then only connect with an account.")};
+        hint->setWordWrap(true);
+        question.form->addRow(hint);
+    }
+    if (question.exec() != QDialog::Accepted)
+        return;
+    const auto minutes = duration->currentData().toUInt();
+    connection_.ban(user, reason->text(), minutes ? std::optional{minutes} : std::nullopt);
 }
 
 QString ServerPage::channelName(std::uint32_t id) const {
     const auto it = connection_.server().channels.find(id);
-    return it == connection_.server().channels.end() ? QString{} : QString::fromStdString(it->second);
+    return it == connection_.server().channels.end() ? QString{} : QString::fromStdString(it->second.name);
 }
 
 }  // namespace openspeak::app

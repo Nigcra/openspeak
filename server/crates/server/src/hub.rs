@@ -2,64 +2,70 @@
 //! passed to the media plane under one lock, so all clients see the same order.
 
 use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openspeak_media::{MediaHandle, Route};
-use openspeak_protocol::{Channel, ChannelId, ErrorCode, ServerMessage, SessionId, User};
-use subtle::ConstantTimeEq;
+use openspeak_protocol::{
+    AccountId, Channel, ChannelId, ErrorCode, Permission, ServerMessage, SessionId, User,
+};
 use tokio::sync::mpsc;
+
+use crate::access::{Access, Ban};
+use crate::refusal::{DENIED, Refusal, refuse};
+use crate::text::valid_name;
 
 /// Messages a client may have outstanding before it is considered stuck.
 pub const OUTBOX_CAPACITY: usize = 256;
-const MAX_NICKNAME_CHARS: usize = 32;
+/// Ids from here on are temporary channels, smaller ones come from the database.
+const FIRST_TEMPORARY: ChannelId = 1 << 31;
 
-#[derive(Debug, Clone)]
-pub struct HubConfig {
-    pub server_name: String,
-    /// The first channel is where new users arrive. Must not be empty.
-    pub channels: Vec<String>,
-    pub password: Option<String>,
-    pub max_users: usize,
-}
+const UNKNOWN_CHANNEL: Refusal = refuse(ErrorCode::UnknownChannel, "no such channel");
+const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not connected any more");
 
 pub struct Hub {
-    config: HubConfig,
-    channels: BTreeMap<ChannelId, Channel>,
-    default_channel: ChannelId,
+    server_name: String,
+    max_users: usize,
     media: MediaHandle,
     state: Mutex<State>,
 }
 
-#[derive(Default)]
 struct State {
-    last_id: SessionId,
+    access: Access,
+    temporary: BTreeMap<ChannelId, String>,
+    next_temporary: ChannelId,
+    last_session: SessionId,
     sessions: HashMap<SessionId, Session>,
 }
 
 struct Session {
     user: User,
+    ip: IpAddr,
+    /// The last `Permissions` message, to send only changes.
+    permissions: Option<ServerMessage>,
     /// Dropping this ends the connection.
     outbox: mpsc::Sender<ServerMessage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refusal {
-    pub code: ErrorCode,
-    pub message: &'static str,
-}
-
-const fn refuse(code: ErrorCode, message: &'static str) -> Refusal {
-    Refusal { code, message }
+/// Somebody connected, for moderation.
+#[derive(Debug, Clone)]
+pub struct Person {
+    pub nickname: String,
+    pub account_id: Option<AccountId>,
+    pub ip: IpAddr,
 }
 
 impl Hub {
-    pub fn new(config: HubConfig, media: MediaHandle) -> Self {
-        let channels: BTreeMap<_, _> = (1..)
-            .zip(&config.channels)
-            .map(|(id, name)| (id, Channel { id, name: name.clone() }))
-            .collect();
-        let default_channel = *channels.keys().next().expect("at least one channel");
-        Self { config, channels, default_channel, media, state: Mutex::default() }
+    pub fn new(server_name: String, max_users: usize, access: Access, media: MediaHandle) -> Self {
+        assert!(!access.channels.is_empty(), "at least one channel is needed");
+        let state = State {
+            access,
+            temporary: BTreeMap::new(),
+            next_temporary: FIRST_TEMPORARY,
+            last_session: 0,
+            sessions: HashMap::new(),
+        };
+        Self { server_name, max_users, media, state: Mutex::new(state) }
     }
 
     pub fn media(&self) -> &MediaHandle {
@@ -70,29 +76,45 @@ impl Hub {
         self.lock().sessions.len()
     }
 
-    /// Admits a user and queues their `Welcome`.
+    /// Looks something up in the current permissions, accounts and channels.
+    pub fn with_access<T>(&self, read: impl FnOnce(&Access) -> T) -> T {
+        read(&self.lock().access)
+    }
+
+    pub fn person(&self, id: SessionId) -> Result<Person, Refusal> {
+        let state = self.lock();
+        let session = state.sessions.get(&id).ok_or(UNKNOWN_USER)?;
+        Ok(Person {
+            nickname: session.user.nickname.clone(),
+            account_id: session.user.account_id,
+            ip: session.ip,
+        })
+    }
+
+    /// Admits somebody whose password has been checked, and queues their `Welcome`.
+    /// With an account, its name replaces `nickname`.
     pub fn login(
         &self,
         nickname: &str,
-        password: Option<&str>,
+        account_id: Option<AccountId>,
+        ip: IpAddr,
         outbox: mpsc::Sender<ServerMessage>,
     ) -> Result<SessionId, Refusal> {
-        if let Some(expected) = &self.config.password {
-            let given = password.unwrap_or_default();
-            if !bool::from(expected.as_bytes().ct_eq(given.as_bytes())) {
-                return Err(refuse(ErrorCode::AuthenticationFailed, "wrong server password"));
-            }
+        let mut state = self.lock();
+        if let Some(reason) = unwelcome(&state.access, account_id, ip) {
+            return Err(reason);
         }
-        let nickname = nickname.trim();
-        if !valid_nickname(nickname) {
+        let nickname = match account_id.and_then(|id| state.access.accounts.get(&id)) {
+            Some(account) => account.name.clone(),
+            None => nickname.trim().to_owned(),
+        };
+        if !valid_name(&nickname) {
             return Err(refuse(
                 ErrorCode::InvalidNickname,
                 "nicknames have 1 to 32 printable characters",
             ));
         }
-
-        let mut state = self.lock();
-        if state.sessions.len() >= self.config.max_users {
+        if state.sessions.len() >= self.max_users {
             return Err(refuse(ErrorCode::ServerFull, "the server is full"));
         }
         let folded = nickname.to_lowercase();
@@ -100,65 +122,241 @@ impl Hub {
             return Err(refuse(ErrorCode::NicknameInUse, "this nickname is already in use"));
         }
 
-        state.last_id += 1;
+        state.last_session += 1;
+        let id = state.last_session;
         let user = User {
-            session_id: state.last_id,
-            nickname: nickname.to_owned(),
-            channel_id: self.default_channel,
+            session_id: id,
+            nickname,
+            account_id,
+            channel_id: state.default_channel(),
             muted: false,
             deafened: false,
         };
-        let id = user.session_id;
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
-        self.media.set_route(id, route(&user));
-        state.sessions.insert(id, Session { user, outbox: outbox.clone() });
+        self.media.set_route(id, route(&state.access, &user));
+        let session = Session { user, ip, permissions: None, outbox: outbox.clone() };
+        state.sessions.insert(id, session);
 
         let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
         users.sort_by_key(|u| u.session_id);
         let _ = outbox.try_send(ServerMessage::Welcome {
             session_id: id,
-            server_name: self.config.server_name.clone(),
-            channels: self.channels.values().cloned().collect(),
+            server_name: self.server_name.clone(),
+            channels: state.channels(),
             users,
         });
+        self.settle(&mut state);
         Ok(id)
     }
 
     pub fn join(&self, id: SessionId, channel_id: ChannelId) -> Result<(), Refusal> {
-        if !self.channels.contains_key(&channel_id) {
-            return Err(refuse(ErrorCode::UnknownChannel, "no such channel"));
+        let mut state = self.lock();
+        if !state.has_channel(channel_id) {
+            return Err(UNKNOWN_CHANNEL);
         }
-        self.update(id, |user| {
-            let changed = user.channel_id != channel_id;
-            user.channel_id = channel_id;
-            changed.then_some(ServerMessage::UserMoved { session_id: id, channel_id })
-        });
+        if !state.can(id, Permission::Join, Some(channel_id)) {
+            return Err(DENIED);
+        }
+        self.place(&mut state, id, channel_id);
+        self.settle(&mut state);
         Ok(())
     }
 
+    /// Needs permission to move users both where they are and where they go. Whether
+    /// they could have joined there themselves does not matter.
+    pub fn move_user(
+        &self,
+        by: SessionId,
+        id: SessionId,
+        channel_id: ChannelId,
+    ) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        if !state.has_channel(channel_id) {
+            return Err(UNKNOWN_CHANNEL);
+        }
+        let from = state.sessions.get(&id).ok_or(UNKNOWN_USER)?.user.channel_id;
+        if ![from, channel_id].iter().all(|c| state.can(by, Permission::MoveUsers, Some(*c))) {
+            return Err(DENIED);
+        }
+        self.place(&mut state, id, channel_id);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// The creator moves into the channel, which exists until the last user leaves.
+    pub fn create_temporary_channel(&self, by: SessionId, name: &str) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        if !state.can(by, Permission::CreateTemporaryChannels, None) {
+            return Err(DENIED);
+        }
+        let name = name.trim();
+        if !valid_name(name) {
+            return Err(refuse(
+                ErrorCode::InvalidRequest,
+                "names have 1 to 32 printable characters",
+            ));
+        }
+        let id = state.next_temporary;
+        state.next_temporary = id.checked_add(1).unwrap_or(FIRST_TEMPORARY);
+        state.temporary.insert(id, name.to_owned());
+        let channel = Channel { id, name: name.to_owned(), temporary: true };
+        self.broadcast(&mut state, &ServerMessage::ChannelCreated { channel });
+        self.place(&mut state, by, id);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// Returns false if `id` is not a temporary channel.
+    pub fn delete_temporary_channel(&self, by: SessionId, id: ChannelId) -> Result<bool, Refusal> {
+        let mut state = self.lock();
+        if !state.temporary.contains_key(&id) {
+            return Ok(false);
+        }
+        if !state.can(by, Permission::ManageChannels, Some(id)) {
+            return Err(DENIED);
+        }
+        self.evacuate(&mut state, |user| user.channel_id == id);
+        self.settle(&mut state);
+        Ok(true)
+    }
+
     pub fn set_state(&self, id: SessionId, muted: bool, deafened: bool) {
-        self.update(id, |user| {
-            let changed = (user.muted, user.deafened) != (muted, deafened);
-            (user.muted, user.deafened) = (muted, deafened);
-            changed.then_some(ServerMessage::UserState { session_id: id, muted, deafened })
-        });
+        let mut state = self.lock();
+        let Some(session) = state.sessions.get_mut(&id) else { return };
+        if (session.user.muted, session.user.deafened) == (muted, deafened) {
+            return;
+        }
+        (session.user.muted, session.user.deafened) = (muted, deafened);
+        let user = session.user.clone();
+        self.media.set_route(id, route(&state.access, &user));
+        self.broadcast(&mut state, &ServerMessage::UserState { session_id: id, muted, deafened });
+        self.settle(&mut state);
     }
 
     /// Safe to call more than once for the same session.
     pub fn remove(&self, id: SessionId) {
         let mut state = self.lock();
-        if state.sessions.remove(&id).is_some() {
-            self.media.disconnect(id);
-            self.broadcast(&mut state, &ServerMessage::UserLeft { session_id: id });
+        self.drop_session(&mut state, id);
+        self.settle(&mut state);
+    }
+
+    /// Like `remove`, but tells the user why.
+    pub fn eject(&self, id: SessionId, reason: Refusal) {
+        let mut state = self.lock();
+        self.eject_locked(&mut state, id, reason);
+        self.settle(&mut state);
+    }
+
+    /// Applies changes to accounts, permissions and channels to everyone connected.
+    pub fn set_access(&self, new: Access) {
+        if new.channels.is_empty() {
+            tracing::error!("there are no channels left in the database, keeping the old ones");
+            return;
+        }
+        let mut state = self.lock();
+        let old = std::mem::replace(&mut state.access, new);
+        let access = state.access.clone();
+
+        for (id, channel) in &access.channels {
+            let before = old.channels.get(id);
+            if before.is_some_and(|c| c.name == channel.name) {
+                continue;
+            }
+            let channel = Channel { id: *id, name: channel.name.clone(), temporary: false };
+            let message = match before {
+                Some(_) => ServerMessage::ChannelChanged { channel },
+                None => ServerMessage::ChannelCreated { channel },
+            };
+            self.broadcast(&mut state, &message);
+        }
+        let unwelcome: Vec<_> = state
+            .sessions
+            .iter()
+            .filter_map(|(id, s)| Some((*id, unwelcome(&access, s.user.account_id, s.ip)?)))
+            .collect();
+        for (id, reason) in unwelcome {
+            self.eject_locked(&mut state, id, reason);
+        }
+        // Whoever was moved somewhere without being allowed to join may stay. Only a
+        // permission that has just been taken away has consequences.
+        self.evacuate(&mut state, |user| {
+            let join = |a: &Access| a.can(user.account_id, Permission::Join, Some(user.channel_id));
+            let stored = user.channel_id < FIRST_TEMPORARY;
+            let gone = stored && !access.channels.contains_key(&user.channel_id);
+            gone || join(&old) && !join(&access)
+        });
+        for id in old.channels.keys().filter(|id| !access.channels.contains_key(id)) {
+            self.broadcast(&mut state, &ServerMessage::ChannelRemoved { channel_id: *id });
+        }
+        for (id, session) in &state.sessions {
+            self.media.set_route(*id, route(&access, &session.user));
+        }
+        self.settle(&mut state);
+    }
+
+    /// Moves users to the default channel.
+    fn evacuate(&self, state: &mut State, who: impl Fn(&User) -> bool) {
+        let target = state.default_channel();
+        let ids: Vec<_> =
+            state.sessions.values().filter(|s| who(&s.user)).map(|s| s.user.session_id).collect();
+        for id in ids {
+            self.place(state, id, target);
         }
     }
 
-    fn update(&self, id: SessionId, change: impl FnOnce(&mut User) -> Option<ServerMessage>) {
-        let mut state = self.lock();
+    fn place(&self, state: &mut State, id: SessionId, channel_id: ChannelId) {
         let Some(session) = state.sessions.get_mut(&id) else { return };
-        if let Some(message) = change(&mut session.user) {
-            self.media.set_route(id, route(&session.user));
-            self.broadcast(&mut state, &message);
+        if session.user.channel_id == channel_id {
+            return;
+        }
+        session.user.channel_id = channel_id;
+        let user = session.user.clone();
+        self.media.set_route(id, route(&state.access, &user));
+        self.broadcast(state, &ServerMessage::UserMoved { session_id: id, channel_id });
+    }
+
+    fn eject_locked(&self, state: &mut State, id: SessionId, reason: Refusal) {
+        if let Some(session) = state.sessions.get(&id) {
+            let _ = session.outbox.try_send(ServerMessage::Error {
+                code: reason.code,
+                message: reason.message.into_owned(),
+            });
+        }
+        self.drop_session(state, id);
+    }
+
+    fn drop_session(&self, state: &mut State, id: SessionId) {
+        if state.sessions.remove(&id).is_some() {
+            self.media.disconnect(id);
+            self.broadcast(state, &ServerMessage::UserLeft { session_id: id });
+        }
+    }
+
+    /// Ends every change: removes temporary channels nobody is in, and tells users whose
+    /// permissions are different now.
+    fn settle(&self, state: &mut State) {
+        // Removing one can drop a stuck client and thereby empty another.
+        while let Some(id) = state
+            .temporary
+            .keys()
+            .copied()
+            .find(|id| !state.sessions.values().any(|s| s.user.channel_id == *id))
+        {
+            state.temporary.remove(&id);
+            self.broadcast(state, &ServerMessage::ChannelRemoved { channel_id: id });
+        }
+        let access = &state.access;
+        for session in state.sessions.values_mut() {
+            let account = session.user.account_id;
+            let message = ServerMessage::Permissions {
+                server: access.permissions(account, None),
+                channels: access.exceptions(account),
+            };
+            if session.permissions.as_ref() != Some(&message) {
+                // If the queue is full, the next broadcast drops the client.
+                let _ = session.outbox.try_send(message.clone());
+                session.permissions = Some(message);
+            }
         }
     }
 
@@ -185,36 +383,50 @@ impl Hub {
     }
 }
 
-fn route(user: &User) -> Route {
-    Route {
-        channel: user.channel_id,
-        may_speak: !user.muted && !user.deafened,
-        may_hear: !user.deafened,
+impl State {
+    fn default_channel(&self) -> ChannelId {
+        *self.access.channels.keys().next().expect("checked whenever access is set")
+    }
+
+    fn has_channel(&self, id: ChannelId) -> bool {
+        self.access.channels.contains_key(&id) || self.temporary.contains_key(&id)
+    }
+
+    fn channels(&self) -> Vec<Channel> {
+        let stored = self.access.channels.iter().map(|(id, c)| (id, &c.name, false));
+        let temporary = self.temporary.iter().map(|(id, name)| (id, name, true));
+        stored
+            .chain(temporary)
+            .map(|(id, name, temporary)| Channel { id: *id, name: name.clone(), temporary })
+            .collect()
+    }
+
+    fn can(&self, id: SessionId, permission: Permission, channel: Option<ChannelId>) -> bool {
+        self.sessions
+            .get(&id)
+            .is_some_and(|s| self.access.can(s.user.account_id, permission, channel))
     }
 }
 
-/// Nicknames end up in terminals and user lists, so anything that could alter how
-/// surrounding text is displayed is refused.
-fn valid_nickname(name: &str) -> bool {
-    let invisible = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
-    };
-    !name.is_empty() && name.chars().count() <= MAX_NICKNAME_CHARS && !name.chars().any(invisible)
+/// Why this account or address must not be on the server, if there is a reason.
+fn unwelcome(access: &Access, account: Option<AccountId>, ip: IpAddr) -> Option<Refusal> {
+    if let Some(id) = account
+        && access.accounts.get(&id).is_none_or(|a| a.disabled)
+    {
+        return Some(refuse(ErrorCode::Banned, "this account is disabled"));
+    }
+    access.ban(account, Some(ip)).map(banned)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub fn banned(ban: &Ban) -> Refusal {
+    Refusal { code: ErrorCode::Banned, message: ban.reason.clone().into() }
+}
 
-    #[test]
-    fn nickname_rules() {
-        for good in ["Mick", "Jörg 2", "日本"] {
-            assert!(valid_nickname(good), "{good}");
-        }
-        for bad in ["", "a\nb", "\u{1b}[31mred", "evil\u{202E}txt", &"x".repeat(33)] {
-            assert!(!valid_nickname(bad), "{bad:?}");
-        }
+fn route(access: &Access, user: &User) -> Route {
+    let may_speak = access.can(user.account_id, Permission::Speak, Some(user.channel_id));
+    Route {
+        channel: user.channel_id,
+        may_speak: may_speak && !user.muted && !user.deafened,
+        may_hear: !user.deafened,
     }
 }

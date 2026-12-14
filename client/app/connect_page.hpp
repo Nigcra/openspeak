@@ -21,6 +21,8 @@ public:
     ServerAddress server() const;
     QString nickname() const;
     QString password() const;
+    /// Whether nickname and password are those of an account.
+    bool account() const;
 
     void setConnecting(bool connecting);
     void showError(const QString& message);
@@ -37,6 +39,7 @@ private:
     QLineEdit* host_;
     QLineEdit* nickname_;
     QLineEdit* password_;
+    QCheckBox* account_;
     QCheckBox* encrypted_;
     QLabel* hint_;
     QLabel* certificate_;

@@ -43,9 +43,11 @@ MainWindow::~MainWindow() {
 void MainWindow::connectToServer() {
     settings_.server = connectPage_->server();
     settings_.nickname = connectPage_->nickname();
+    settings_.account = connectPage_->account();
     settings_.save();
     serverPage_->clear();
-    connection_.open(settings_.server, settings_.nickname, connectPage_->password());
+    connection_.open(settings_.server, settings_.nickname, connectPage_->password(),
+                     settings_.account);
 }
 
 void MainWindow::openSettings() {
