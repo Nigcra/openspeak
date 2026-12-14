@@ -34,6 +34,7 @@ public:
 
     struct Speaker {
         std::uint32_t sessionId = 0;
+        bool whispering = false;  ///< Only those the speaker has chosen hear it.
         JitterBuffer::Stats stats;
     };
 
@@ -56,6 +57,11 @@ public:
     void setProcessing(const VoiceProcessor::Settings& settings);
     void setGate(const VoiceGate::Settings& settings);
     void setPushToTalk(bool held);
+    /// While held, everything is transmitted, but only to those behind the whisper target.
+    /// Without a target nobody hears it.
+    void setWhispering(bool held);
+    /// The id that marks whispered packets; 0 for none. Set by the session.
+    void setWhisperTarget(std::uint32_t id);
     void setMuted(bool muted);
     void setDeafened(bool deafened);
     void setMicrophoneGain(float gain);
@@ -65,6 +71,8 @@ public:
     std::size_t slots() const;
     std::uint32_t ssrc() const;
     bool transmitting() const;
+    /// Transmitting, and that as a whisper.
+    bool whispering() const;
     /// Level of the microphone after processing, which is what the voice gate looks at.
     float microphoneDb() const;
     /// People heard within the last moments.

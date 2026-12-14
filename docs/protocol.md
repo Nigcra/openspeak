@@ -26,6 +26,7 @@ Losing the media connection ends the session as well.
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened` | Deafened implies not speaking |
 | `media_offer` | `sdp` | Once per connection |
+| `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `send_channel_message` | `channel_id`, `text` | Only to the channel one is in |
 | `send_private_message` | `session_id`, `text` | |
 | `create_channel` | `name`, `temporary`, `parent_id` (optional) | The creator of a temporary channel joins it |
@@ -87,6 +88,19 @@ instead of telling it to the wrong people.
 Ten messages may follow each other directly, then one per second. Whatever is above that is not
 delivered and answered with `too_many_messages`. The server neither stores messages nor logs them.
 
+## Whispering
+
+Clients choose beforehand who hears them with `set_whisper`: single people, and everyone who is in
+one of the channels at the time of speaking; at most 64 entries. A packet is whispered if it has a
+CSRC, which must be the `id` of the last `set_whisper`. Such packets only go to those chosen;
+packets with another `id` are dropped. They never go to the channel of the speaker instead.
+
+The mark is in the packets because a message over the WebSocket can arrive later than the voice.
+Clients should therefore use a new `id` whenever they choose other people.
+
+`set_whisper` replaces the previous choice, also when it is refused, and is not confirmed. With
+empty lists it only ends the previous one. Somebody who is not connected any more is ignored.
+
 ## Media
 
 The client offers one `sendonly` audio section for the microphone and up to 32 `recvonly` ones
@@ -94,7 +108,8 @@ The client offers one `sendonly` audio section for the microphone and up to 32 `
 
 - Opus with payload type **111**, 48 kHz, 10 or 20 ms per packet
 - At most 120 packets per second and 1275 bytes of payload; more is discarded
-- Packets to clients carry exactly one CSRC: the `session_id` of the speaker. When it changes,
-  the slot has been given to somebody else and decoder state must be reset
+- The first CSRC of packets to clients is the `session_id` of the speaker. When it changes, the
+  slot has been given to somebody else and decoder state must be reset
+- A second CSRC, always 1, means that the packet was whispered
 - The marker bit starts a talkspurt
 - Clients announce their SSRC in the offer, the server those of all slots in the answer

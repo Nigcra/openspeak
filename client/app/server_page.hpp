@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QSet>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QWidget>
 
@@ -24,6 +25,8 @@ public:
     ServerPage(Connection& connection, Audio& audio, QWidget* parent = nullptr);
 
     void setTransmitHint(const QString& hint);
+    /// Empty if there is none on this system.
+    void setWhisperKey(const QString& name);
     void log(const QString& text);
     void clear();
     /// Adds what can be done with a channel, a person or, without item, the server.
@@ -39,7 +42,11 @@ private:
     void rebuildTree();
     void updateState();
     void updateSpeaking();
-    void updateUserItem(QTreeWidgetItem* item, const User& user, bool speaking);
+    enum class Voice { Silent, Speaking, Whispering };
+    void updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice);
+    void updateWhisper();
+    void updateHint();
+    QString whisperTargets() const;
     void fillChannelMenu(QMenu& menu, std::uint32_t id);
     void fillUserMenu(QMenu& menu, const User& user);
     void askForChannel(std::optional<std::uint32_t> parent);
@@ -59,7 +66,16 @@ private:
     QLabel* status_;
     QTreeWidget* tree_;
     Chat* chat_;
+    QWidget* whisperBar_;
+    QLabel* whisperText_;
+    QPushButton* whisperButton_;
+    QPushButton* whisperClear_;
+    QString whisperKey_;
     QLabel* hint_;
+    QString transmitHint_;
+    /// Who whispers to us, or did a moment ago.
+    QString whisperer_;
+    QElapsedTimer whisperedAt_;
     QPushButton* microphone_;
     QPushButton* sound_;
     QPushButton* settings_;

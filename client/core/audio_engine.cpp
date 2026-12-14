@@ -25,6 +25,9 @@ namespace {
 constexpr int kMaxFrameSamples = kSampleRate * 120 / 1000;
 constexpr std::size_t kMaxPacketBytes = 1275;
 constexpr double kSpeakerTimeoutMs = 250;
+/// Silence after whispering, before the channel hears us again. Sound cards and above all
+/// Bluetooth headsets deliver late, so the last whispered word may still be on its way.
+constexpr int kWhisperGuardMs = 200;
 
 double steadyClockMs() {
     using namespace std::chrono;
@@ -78,6 +81,7 @@ public:
             decoderStale_ = true;
         }
         lastPacketMs_ = now;
+        whispering_ = packet.whispered;
         jitter_.push(std::move(packet), now);
     }
 
@@ -91,7 +95,7 @@ public:
         const std::lock_guard lock{mutex_};
         if (speaker_ == 0 || now - lastPacketMs_ > kSpeakerTimeoutMs)
             return std::nullopt;
-        return AudioEngine::Speaker{speaker_, jitter_.stats()};
+        return AudioEngine::Speaker{speaker_, whispering_, jitter_.stats()};
     }
 
     void mixInto(std::span<float> out, double now) {
@@ -145,6 +149,7 @@ private:
     std::uint32_t speaker_ = 0;
     float volume_ = 1;
     double lastPacketMs_ = 0;
+    bool whispering_ = false;
     bool decoderStale_ = false;
 
     // Audio thread only.
@@ -205,9 +210,16 @@ struct AudioEngine::Impl {
             sample = std::clamp(sample, -1.0f, 1.0f);
         microphoneDb = levelDb(frame);
 
-        const bool silenced = muted || deafened;
-        const bool open = gate.update(frame, config.frameMs, settings, pushToTalk) && !silenced;
+        chooseAudience();
+        if (audience || guardMs > 0)
+            gate.close();
+        const bool silenced =
+            muted || deafened || audience != wanted || audience == kNobody || guardMs > 0;
+        const bool open =
+            (audience || gate.update(frame, config.frameMs, settings, pushToTalk)) && !silenced;
+        guardMs = std::max(0, guardMs - config.frameMs);
         transmitting = open;
+        whispering = open && audience;
         const bool starting = open && tail == 0;
         const bool send = open || tail > 0;
         if (open) {
@@ -225,6 +237,22 @@ struct AudioEngine::Impl {
         timestamp += static_cast<std::uint32_t>(frameSamples);
     }
 
+    /// Nothing that was recorded for one audience may reach another. What is running ends with
+    /// silence for those who heard it, and only then others take over.
+    void chooseAudience() {
+        const Audience next = whisperHeld ? Audience{whisperTarget} : std::nullopt;
+        if (next != wanted) {
+            wanted = next;
+            if (audience)
+                guardMs = kWhisperGuardMs;
+        }
+        if (tail == 0 && guardMs == 0 && audience != wanted) {
+            audience = wanted;
+            // Its memory of the last sounds would otherwise be in the next packets.
+            opus_encoder_ctl(encoder.get(), OPUS_RESET_STATE);
+        }
+    }
+
     void encodeAndSend(const std::vector<float>& frame, bool starting) {
         RtpPacket packet;
         packet.payload.resize(kMaxPacketBytes);
@@ -237,6 +265,7 @@ struct AudioEngine::Impl {
         packet.timestamp = timestamp;
         packet.ssrc = ssrc;
         packet.marker = starting;
+        packet.whisperId = audience;
         const std::lock_guard lock{sinkMutex};
         if (sink)
             sink(serializeRtp(packet));
@@ -249,6 +278,12 @@ struct AudioEngine::Impl {
     std::unique_ptr<OpusEncoder, EncoderDeleter> encoder;
     VoiceGate gate;
     int tail = 0;
+    /// The channel if empty, otherwise the whisper target.
+    using Audience = std::optional<std::uint32_t>;
+    static constexpr std::uint32_t kNobody = 0;
+    Audience audience;
+    Audience wanted;
+    int guardMs = 0;
     std::uint16_t sequence = 0;
     std::uint32_t timestamp = 0;
 
@@ -266,9 +301,12 @@ struct AudioEngine::Impl {
     std::mutex settingsMutex;
     VoiceGate::Settings gateSettings;
     std::atomic<bool> pushToTalk{false};
+    std::atomic<bool> whisperHeld{false};
+    std::atomic<std::uint32_t> whisperTarget{0};
     std::atomic<bool> muted{false};
     std::atomic<bool> deafened{false};
     std::atomic<bool> transmitting{false};
+    std::atomic<bool> whispering{false};
     std::atomic<float> microphoneGain{1};
     std::atomic<float> microphoneDb{-120};
     std::atomic<float> outputVolume{1};
@@ -337,6 +375,8 @@ void AudioEngine::setGate(const VoiceGate::Settings& settings) {
 }
 
 void AudioEngine::setPushToTalk(bool held) { impl_->pushToTalk = held; }
+void AudioEngine::setWhispering(bool held) { impl_->whisperHeld = held; }
+void AudioEngine::setWhisperTarget(std::uint32_t id) { impl_->whisperTarget = id; }
 void AudioEngine::setMuted(bool muted) { impl_->muted = muted; }
 void AudioEngine::setDeafened(bool deafened) { impl_->deafened = deafened; }
 void AudioEngine::setMicrophoneGain(float gain) { impl_->microphoneGain = gain; }
@@ -354,6 +394,7 @@ void AudioEngine::setUserVolume(std::uint32_t sessionId, float volume) {
 std::size_t AudioEngine::slots() const { return impl_->streams.size(); }
 std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
 bool AudioEngine::transmitting() const { return impl_->transmitting; }
+bool AudioEngine::whispering() const { return impl_->whispering; }
 float AudioEngine::microphoneDb() const { return impl_->microphoneDb; }
 
 std::vector<AudioEngine::Speaker> AudioEngine::speakers() const {

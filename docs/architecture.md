@@ -70,6 +70,12 @@ speakers are not delivered to that listener (`openspeak_voice_packets_no_slot_to
 **Who is speaking** is sent in the packet itself, as the RTP CSRC. A message over the WebSocket
 could arrive after the audio and play it at another person's volume.
 
+**Whispering** uses the same idea in the other direction: every packet says whether it is for the
+channel or for those the speaker has chosen, and the server knows them before the key is pressed.
+Nothing depends on a message arriving before the voice. The client ends what is running with
+silence before others hear it, and stays silent for 200 ms after whispering, because the last word
+may still be on its way from the microphone.
+
 Sequence numbers are rewritten so that a slot looks like one continuous stream. Real packet
 loss stays visible as a gap; packets withheld by the server do not.
 

@@ -113,6 +113,9 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
             server.hub.set_state(id, muted, deafened);
             Ok(())
         }
+        ClientMessage::SetWhisper { id: whisper, session_ids, channel_ids } => {
+            server.hub.set_whisper(id, whisper, session_ids, channel_ids)
+        }
         ClientMessage::SendChannelMessage { channel_id, text } => {
             server.hub.write_to_channel(id, channel_id, &text)
         }

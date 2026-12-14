@@ -2,8 +2,11 @@
 //! the control plane talks to it through [`MediaHandle`].
 //!
 //! Audio is forwarded without decoding. A packet only ever reaches sessions whose
-//! [`Route`] is in the speaker's channel, and a session without a route neither
-//! sends nor receives.
+//! [`Route`] is in the speaker's channel, or those it is whispered to. A session
+//! without a route neither sends nor receives.
+//!
+//! Every packet says itself whether it is whispered. A message could arrive later
+//! than the voice, and then the wrong people would hear it.
 
 mod engine;
 mod slots;
@@ -16,11 +19,22 @@ use openspeak_protocol::{ChannelId, SessionId};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     pub channel: ChannelId,
+    /// In the channel. Whispering is separate.
     pub may_speak: bool,
     pub may_hear: bool,
+    pub whisper: Option<Whisper>,
+}
+
+/// Who hears packets whose CSRC is `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Whisper {
+    pub id: u32,
+    pub sessions: Vec<SessionId>,
+    /// Everyone in them.
+    pub channels: Vec<ChannelId>,
 }
 
 #[derive(Debug, thiserror::Error)]

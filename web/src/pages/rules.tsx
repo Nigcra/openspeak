@@ -19,6 +19,7 @@ import { ErrorNote, Field, Loaded, Page, useAction } from "../ui";
 export const permissionTexts: Record<Permission, Text> = {
   join: "Join channels",
   speak: "Speak in channels",
+  whisper: "Whisper to people and channels",
   write: "Write messages",
   manage_channels: "Create, rename and delete channels",
   move_users: "Move people",

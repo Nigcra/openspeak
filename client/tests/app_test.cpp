@@ -316,6 +316,77 @@ private Q_SLOTS:
         QCOMPARE(aTabs->count(), 1);
     }
 
+    void peopleWhisper() {
+        Window a, b, c;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        c.login(port_, QStringLiteral("Carl"));
+        for (auto* w : {&a, &b, &c})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        b.connection().join(2);
+        QTRY_VERIFY(a.tree().contains(QStringLiteral("Talk: Ben")));
+        a.audio().engine().setGate({.mode = TransmitMode::Continuous});
+        a.audio().engine().setProcessing({false, false, false});
+        // Sound for the microphone. Returns the loudest thing each of the others has heard.
+        const auto speak = [&a](std::initializer_list<Window*> listeners, int blocks) {
+            QList<bool> heard(static_cast<qsizetype>(listeners.size()), false);
+            std::vector<float> block(kSampleRate / 100);
+            for (int i = 0; i < blocks; ++i) {
+                for (std::size_t s = 0; s < block.size(); ++s)
+                    block[s] = s / 50 % 2 == 0 ? 0.3f : -0.3f;
+                a.audio().engine().capture(block);
+                qsizetype n = 0;
+                for (auto* w : listeners) {
+                    w->audio().engine().render(block);
+                    heard[n] = heard[n] || levelDb(block) > -40;
+                    ++n;
+                }
+                QTest::qWait(10);
+            }
+            return heard;
+        };
+        QCOMPARE(speak({&b, &c}, 40), QList<bool>({false, true}));
+
+        auto* bar = a.get<QLabel>("whisperText")->parentWidget();
+        auto* button = a.get<QPushButton>("whisper");
+        QVERIFY(bar->isHidden());
+        const auto toggle = [&a](const QString& item, const char* entry) {
+            QMenu menu;
+            a.findChild<ServerPage*>()->fillMenu(menu, a.item(item));
+            for (auto* action : menu.actions())
+                if (action->text() == QCoreApplication::translate("openspeak::app::ServerPage", entry))
+                    return action->trigger();
+            qFatal("no menu entry %s", entry);
+        };
+        toggle(QStringLiteral("Ben"), "Whisper to this person");
+        QVERIFY(!bar->isHidden());
+        QVERIFY(a.get<QLabel>("whisperText")->text().contains(QStringLiteral("Ben")));
+        picture(a, QStringLiteral("17-whisper-chosen"));
+        QTest::mousePress(button, Qt::LeftButton);
+        QVERIFY(a.audio().whisperHeld());
+        speak({&b, &c}, 20);  // The channel still hears the end of what was said before.
+        QCOMPARE(speak({&b, &c}, 40), QList<bool>({true, false}));
+        QVERIFY(b.get<QLabel>("hint")->text().contains(QStringLiteral("Anna")));
+        QVERIFY(!c.get<QLabel>("hint")->text().contains(QStringLiteral("Anna")));
+        picture(a, QStringLiteral("18-whispering"));
+        picture(b, QStringLiteral("19-whispered-to"));
+
+        // Whoever leaves does not make us fall back to the channel.
+        b.connection().close();
+        QTRY_VERIFY(a.connection().whisperUsers().empty());
+        QVERIFY(!bar->isHidden());
+        QCOMPARE(speak({&c}, 40), QList<bool>({false}));
+        picture(a, QStringLiteral("20-whisper-nobody"));
+        QTest::mouseRelease(button, Qt::LeftButton);
+        QVERIFY(bar->isHidden() && !a.audio().whisperHeld());
+        QCOMPARE(speak({&c}, 60), QList<bool>({true}));
+
+        toggle(QStringLiteral("Talk"), "Whisper to this channel");
+        QVERIFY(a.connection().whisperChannels().contains(2));
+        a.get<QPushButton>("whisperClear")->click();
+        QVERIFY(a.connection().whisperChannels().empty() && bar->isHidden());
+    }
+
     void comesBackAfterAnInterruption() {
         Window w;
         w.login(port_, QStringLiteral("Anna"));
@@ -382,11 +453,11 @@ private Q_SLOTS:
 
         // Everybody is offered what they may do, and nothing else.
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
-        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 1);
-        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 3);
-        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 4);
-        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 4);
-        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 3);
+        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 2);
+        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 4);
+        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 5);
+        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 5);
+        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 4);
 
         const auto create = QCoreApplication::translate("openspeak::app::ServerPage", "Create channel…");
         guest.choose(QStringLiteral("Lobby"), create, "8-create-channel", [](QDialog& dialog) {
@@ -410,7 +481,7 @@ private Q_SLOTS:
             dialog.findChild<QLineEdit*>()->setText(QStringLiteral("Talk"));
         });
         QTRY_VERIFY(anna.tree().contains(QStringLiteral("Spiele/Schach/Talk: Gast")));
-        QCOMPARE(guest.menu(QStringLiteral("Schach")).size(), 3);
+        QCOMPARE(guest.menu(QStringLiteral("Schach")).size(), 4);
         // Whatever somebody has closed stays closed.
         anna.item(QStringLiteral("Schach"))->setExpanded(false);
         chef.connection().join(2);

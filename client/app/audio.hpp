@@ -3,7 +3,9 @@
 #include <QObject>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -14,7 +16,7 @@
 
 namespace openspeak::app {
 
-/// The audio engine with sound card and push-to-talk key, driven by the settings.
+/// The audio engine with sound card and keys, driven by the settings.
 /// The microphone is only open while somebody needs it.
 class Audio : public QObject {
     Q_OBJECT
@@ -29,6 +31,10 @@ public:
     QStringList speakers();
 
     void apply(const Settings& settings);
+
+    /// A button does the same as the key, which does not exist everywhere.
+    void setWhisperButton(bool held);
+    bool whisperHeld() const;
 
     /// Keeps the devices open for as long as it exists.
     class Use {
@@ -49,14 +55,24 @@ private:
     void setUsers(int users);
     void openMicrophone();
     void openSpeaker();
-    void watchKey();
+    void watchKeys();
+
+    /// A key that is only watched while it is needed.
+    struct Key {
+        void watch(int newCode, std::function<void(bool)> changed);
+        std::optional<KeyWatcher> watcher;
+        int code = 0;
+    };
 
     AudioEngine engine_;
     std::unique_ptr<AudioDevices> devices_;
     Settings settings_;
     int users_ = 0;
-    std::optional<KeyWatcher> key_;
-    int keyCode_ = 0;
+    mutable std::mutex whisperMutex_;  // Keys report on threads of their own.
+    bool whisperButton_ = false;
+    bool whisperKeyDown_ = false;
+    Key talkKey_;
+    Key whisperKey_;
 };
 
 }  // namespace openspeak::app

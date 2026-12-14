@@ -178,5 +178,27 @@ int main(int argc, char** argv) {
     b.session().join(channels.begin()->first);
     std::this_thread::sleep_for(300ms);
     check(measureOnset(a, b) >= 0, "audible again after returning");
+    hush(a);
+
+    const auto bId = b.session().state().ownSessionId;
+    const auto other = std::next(channels.begin())->first;
+    a.session().setWhisper({}, {other});
+    a.engine().setWhispering(true);
+    std::this_thread::sleep_for(300ms);
+    check(measureOnset(a, b) < 0, "whispering to another channel is not audible in the own one");
+    hush(a);
+    b.session().join(other);
+    std::this_thread::sleep_for(300ms);
+    check(measureOnset(a, b) >= 0, "but there");
+    if (const auto speakers = b.engine().speakers(); true)
+        check(speakers.size() == 1 && speakers[0].whispering, "and is marked as whispered");
+    hush(a);
+    a.session().setWhisper({bId}, {});
+    std::this_thread::sleep_for(300ms);
+    check(measureOnset(a, b) >= 0, "whispering to a person reaches them elsewhere");
+    hush(a);
+    a.engine().setWhispering(false);
+    std::this_thread::sleep_for(300ms);
+    check(measureOnset(a, b) < 0, "and ends when the key is released");
     return ok ? 0 : 1;
 }

@@ -16,7 +16,7 @@ The order puts technical risk first. Each step should leave something usable.
 6. **Features**:
    - text messages in channels and between two people (done)
    - subchannels, which take over the permissions of the channel around them (done)
-   - whisper
+   - whispering to chosen people and channels (done)
    - AFK detection
    - screen sharing: video next to voice in the media plane, with limits for bandwidth
    - file transfer
@@ -30,6 +30,6 @@ The order puts technical risk first. Each step should leave something usable.
 - Text messages are gone when the program is closed, and there is no way to ignore somebody.
 - People cannot register themselves. They change their password in the web interface.
 - The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
-  card yet. It has no global push-to-talk.
+  card yet. It has no global keys for push-to-talk and whispering.
 - The device opened by default follows the system, but a device that is unplugged while
   selected explicitly is not replaced automatically.

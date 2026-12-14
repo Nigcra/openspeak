@@ -17,6 +17,8 @@ public:
 
     bool update(std::span<const float> frame, double frameMs, const Settings& settings,
                 bool pushToTalkHeld);
+    /// Forgets what was said so far.
+    void close() { remainingMs_ = 0; }
 
 private:
     double remainingMs_ = 0;

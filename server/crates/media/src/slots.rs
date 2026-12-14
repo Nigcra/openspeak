@@ -25,6 +25,32 @@ pub struct Rewritten {
     pub restarted: bool,
 }
 
+/// Tells apart the stretches of a speaker's packets that are for the same people. Listeners
+/// who do not hear one of them must not take the gap for network loss.
+#[derive(Debug, Default)]
+pub struct Stretches {
+    whisper: Option<u32>,
+    number: u64,
+    first_seq: u64,
+    last_seq: u64,
+}
+
+impl Stretches {
+    /// Returns the number of the stretch this packet is in. `None` if it is late and belongs
+    /// to one that is already over.
+    pub fn enter(&mut self, whisper: Option<u32>, seq: u64) -> Option<u64> {
+        if whisper != self.whisper {
+            if seq < self.last_seq {
+                return None;
+            }
+            (self.whisper, self.first_seq) = (whisper, seq);
+            self.number += 1;
+        }
+        self.last_seq = self.last_seq.max(seq);
+        (seq >= self.first_seq).then_some(self.number)
+    }
+}
+
 #[derive(Debug, Default)]
 struct Slot {
     source: Option<Source>,
@@ -35,6 +61,7 @@ struct Slot {
 #[derive(Debug, Clone, Copy)]
 struct Source {
     speaker: SessionId,
+    stretch: u64,
     seq_offset: i64,
     ts_offset: u32,
     /// Lowest sequence number belonging to this source.
@@ -63,6 +90,7 @@ impl SlotMap {
     pub fn rewrite(
         &mut self,
         speaker: SessionId,
+        stretch: u64,
         seq: u64,
         timestamp: u32,
         now: Instant,
@@ -72,7 +100,10 @@ impl SlotMap {
 
         let idle = slot.last.map(|l| now.saturating_duration_since(l.at));
         let restarted = match slot.source {
-            Some(s) => s.speaker != speaker || idle.is_some_and(|d| d >= REBASE_AFTER),
+            Some(s) => {
+                (s.speaker, s.stretch) != (speaker, stretch)
+                    || idle.is_some_and(|d| d >= REBASE_AFTER)
+            }
             None => true,
         };
         if restarted {
@@ -84,10 +115,16 @@ impl SlotMap {
                 }
                 None => (1, timestamp),
             };
+            // The clock of a speaker runs on while they are not heard here.
+            let ts_offset = match slot.source {
+                Some(s) if s.speaker == speaker => s.ts_offset,
+                _ => first_ts.wrapping_sub(timestamp),
+            };
             slot.source = Some(Source {
                 speaker,
+                stretch,
                 seq_offset: first_seq as i64 - seq as i64,
-                ts_offset: first_ts.wrapping_sub(timestamp),
+                ts_offset,
                 first_seq,
             });
         }
@@ -138,8 +175,8 @@ mod tests {
     #[test]
     fn real_loss_stays_visible() {
         let (mut m, t) = (map(1), Instant::now());
-        let a = m.rewrite(1, 5000, 960, t).unwrap();
-        let b = m.rewrite(1, 5002, 2880, t + 2 * FRAME).unwrap();
+        let a = m.rewrite(1, 0, 5000, 960, t).unwrap();
+        let b = m.rewrite(1, 0, 5002, 2880, t + 2 * FRAME).unwrap();
         assert!(a.restarted && !b.restarted);
         assert_eq!(b.seq - a.seq, 2);
         assert_eq!(b.timestamp.wrapping_sub(a.timestamp), 1920);
@@ -148,26 +185,26 @@ mod tests {
     #[test]
     fn reordered_packets_keep_their_number() {
         let (mut m, t) = (map(1), Instant::now());
-        let a = m.rewrite(1, 10, 0, t).unwrap();
-        let c = m.rewrite(1, 12, 1920, t).unwrap();
-        let b = m.rewrite(1, 11, 960, t).unwrap();
+        let a = m.rewrite(1, 0, 10, 0, t).unwrap();
+        let c = m.rewrite(1, 0, 12, 1920, t).unwrap();
+        let b = m.rewrite(1, 0, 11, 960, t).unwrap();
         assert_eq!([b.seq - a.seq, c.seq - a.seq], [1, 2]);
     }
 
     #[test]
     fn speakers_use_separate_slots_until_full() {
         let (mut m, t) = (map(2), Instant::now());
-        let a = m.rewrite(1, 1, 0, t).unwrap();
-        let b = m.rewrite(2, 1, 0, t).unwrap();
+        let a = m.rewrite(1, 0, 1, 0, t).unwrap();
+        let b = m.rewrite(2, 0, 1, 0, t).unwrap();
         assert_ne!(a.slot, b.slot);
-        assert_eq!(m.rewrite(3, 1, 0, t + FRAME), None);
+        assert_eq!(m.rewrite(3, 0, 1, 0, t + FRAME), None);
     }
 
     #[test]
     fn idle_slot_is_reused_without_repeating_numbers() {
         let (mut m, t) = (map(1), Instant::now());
-        let a = m.rewrite(1, 60_000, 5_000_000, t).unwrap();
-        let b = m.rewrite(2, 7, 123, t + STEAL_AFTER).unwrap();
+        let a = m.rewrite(1, 0, 60_000, 5_000_000, t).unwrap();
+        let b = m.rewrite(2, 0, 7, 123, t + STEAL_AFTER).unwrap();
         assert!(b.restarted);
         assert_eq!(b.seq, a.seq + 1);
         assert_eq!(b.timestamp.wrapping_sub(a.timestamp), 300 * 48);
@@ -176,18 +213,35 @@ mod tests {
     #[test]
     fn stale_packet_after_restart_is_dropped() {
         let (mut m, t) = (map(1), Instant::now());
-        m.rewrite(1, 100, 0, t).unwrap();
+        m.rewrite(1, 0, 100, 0, t).unwrap();
         let later = t + REBASE_AFTER;
-        assert!(m.rewrite(1, 200, 96_000, later).unwrap().restarted);
+        assert!(m.rewrite(1, 0, 200, 96_000, later).unwrap().restarted);
         // Would collide with a sequence number that is already in use.
-        assert_eq!(m.rewrite(1, 199, 95_040, later), None);
+        assert_eq!(m.rewrite(1, 0, 199, 95_040, later), None);
     }
 
     #[test]
     fn withheld_packets_do_not_look_like_loss() {
         let (mut m, t) = (map(1), Instant::now());
-        let a = m.rewrite(1, 100, 0, t).unwrap();
-        let b = m.rewrite(1, 400, 288_000, t + Duration::from_secs(6)).unwrap();
+        let a = m.rewrite(1, 0, 100, 0, t).unwrap();
+        let b = m.rewrite(1, 0, 400, 288_000, t + Duration::from_secs(6)).unwrap();
         assert_eq!(b.seq, a.seq + 1);
+    }
+
+    #[test]
+    fn whispering_to_others_does_not_look_like_loss() {
+        let (mut m, mut s, t) = (map(1), Stretches::default(), Instant::now());
+        let before = s.enter(None, 10).unwrap();
+        let a = m.rewrite(1, before, 10, 9600, t).unwrap();
+        let whisper = s.enter(Some(5), 11).unwrap();
+        assert_eq!(s.enter(Some(5), 15), Some(whisper));
+        assert_eq!(s.enter(Some(5), 14), Some(whisper), "reordered within the whisper");
+        assert_eq!(s.enter(None, 9), None, "too late to tell who may hear it");
+        let after = s.enter(None, 16).unwrap();
+        assert!(before != whisper && whisper != after);
+        let b = m.rewrite(1, after, 16, 15360, t + 6 * FRAME).unwrap();
+        assert!(b.restarted);
+        assert_eq!((b.seq - a.seq, b.timestamp.wrapping_sub(a.timestamp)), (1, 5760));
+        assert_eq!(s.enter(Some(5), 15), None);
     }
 }

@@ -48,6 +48,67 @@ async fn mute_and_deafen_are_enforced_by_the_server() {
 }
 
 #[tokio::test]
+async fn whispers_reach_only_those_they_are_for() {
+    let server = start_server(None).await;
+    let mut a = Client::connect(server, "a").await;
+    let mut b = Client::connect(server, "b").await;
+    let mut c = Client::connect(server, "c").await;
+    let mut d = Client::connect(server, "d").await;
+    for client in [&mut c, &mut d] {
+        client.join(TALK).await;
+    }
+
+    // Voice that is marked before the server knows for whom is heard by nobody.
+    a.whisper = Some(1);
+    assert_eq!(say(&mut a, b"early", [&mut b, &mut c, &mut d]).await, [vec![], vec![], vec![]]);
+
+    // One person elsewhere; not the own channel, and not the others over there.
+    assert_eq!(a.set_whisper(1, &[c.id], &[]).await, None);
+    let [b_heard, c_heard, d_heard] = say(&mut a, b"psst", [&mut b, &mut c, &mut d]).await;
+    assert_eq!((b_heard, d_heard), (vec![], vec![]));
+    assert_eq!(c_heard, [(a.id, b"psst".to_vec())]);
+    assert_eq!(c.whispers, 1);
+
+    // Speaking normally works as before, at once and without telling the server.
+    a.whisper = None;
+    let heard = say(&mut a, b"aloud", [&mut b, &mut c, &mut d]).await;
+    assert_eq!(heard.map(|h| h.len()), [1, 0, 0]);
+    assert_eq!(b.whispers, 0);
+
+    // A channel and somebody who is in it as well: nobody hears it twice.
+    assert_eq!(a.set_whisper(2, &[b.id, c.id], &[TALK]).await, None);
+    a.whisper = Some(2);
+    let heard = say(&mut a, b"all of you", [&mut b, &mut c, &mut d]).await;
+    assert_eq!(heard.map(|h| h.len()), [1, 1, 1]);
+    // What was marked with the previous choice is not for the new one.
+    a.whisper = Some(1);
+    assert_eq!(say(&mut a, b"late", [&mut b, &mut c, &mut d]).await, [vec![], vec![], vec![]]);
+
+    // It follows who is in the channel, and respects that somebody does not want to hear.
+    a.whisper = Some(2);
+    d.join(LOBBY).await;
+    c.set_state(false, true).await;
+    let heard = say(&mut a, b"who is there", [&mut b, &mut c, &mut d]).await;
+    assert_eq!(heard.map(|h| h.len()), [1, 0, 0]);
+    c.set_state(false, false).await;
+
+    // A microphone that is off is off.
+    a.set_state(true, false).await;
+    assert_eq!(say(&mut a, b"muted", [&mut b, &mut c]).await, [vec![], vec![]]);
+    a.set_state(false, false).await;
+    let heard = say(&mut a, b"back", [&mut b, &mut c]).await;
+    assert_eq!(heard.map(|h| h.len()), [1, 1]);
+
+    // A refused choice does not leave the previous one in place.
+    let many: Vec<_> = (0..65).collect();
+    assert_eq!(a.set_whisper(2, &many, &[]).await, Some(ErrorCode::InvalidRequest));
+    assert_eq!(say(&mut a, b"too many", [&mut b, &mut c]).await, [vec![], vec![]]);
+    assert_eq!(a.set_whisper(3, &[], &[]).await, None);
+    a.whisper = Some(3);
+    assert_eq!(say(&mut a, b"nobody", [&mut b, &mut c]).await, [vec![], vec![]]);
+}
+
+#[tokio::test]
 async fn leaving_is_announced() {
     let server = start_server(None).await;
     let mut a = Signaling::open(server).await;

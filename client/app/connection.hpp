@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 
 #include "app/audio.hpp"
 #include "app/settings.hpp"
@@ -52,6 +53,13 @@ public:
     bool can(const char* permission, std::uint32_t channel) const {
         return server_.permissions.can(permission, channel);
     }
+    /// Who hears us while Audio::whisperHeld. People and channels that disappear, or that we
+    /// may not whisper to any more, are taken out.
+    const std::set<std::uint32_t>& whisperUsers() const { return whisperUsers_; }
+    const std::set<std::uint32_t>& whisperChannels() const { return whisperChannels_; }
+    void setWhisperToUser(std::uint32_t sessionId, bool chosen);
+    void setWhisperToChannel(std::uint32_t channelId, bool chosen);
+    void clearWhisper();
     void writeToChannel(const QString& text);  ///< The one we are in.
     void writeTo(std::uint32_t sessionId, const QString& text);
     void createChannel(const QString& name, bool temporary,
@@ -69,6 +77,7 @@ Q_SIGNALS:
     void stateChanged();
     /// Users or channels are different from before.
     void serverChanged();
+    void whisperChanged();
     void userJoined(const openspeak::User& user);
     void userLeft(const openspeak::User& user);
     void userMoved(const openspeak::User& user, std::uint32_t fromChannel);
@@ -84,6 +93,8 @@ private:
     void stop();
     void setState(State state);
     void sendState();
+    void sendWhisper();
+    void checkWhisper();
     void onWelcome(const ServerState& server);
     void onClosed(const Closed& closed);
     QString explain(const Closed& closed) const;
@@ -99,6 +110,8 @@ private:
     bool muted_ = false;
     bool deafened_ = false;
     QHash<QString, int> volumes_;
+    std::set<std::uint32_t> whisperUsers_;
+    std::set<std::uint32_t> whisperChannels_;
 
     QTimer retry_;
     int attempts_ = 0;

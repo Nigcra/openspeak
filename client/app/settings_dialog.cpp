@@ -194,6 +194,13 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     transmitForm->addRow(thresholdLabel_, threshold_);
     transmitForm->addRow(keyLabel_, key_);
 
+    whisperKey_ = new KeyButton{settings.whisperCode, settings.whisperName};
+    whisperKey_->setToolTip(tr("While you hold it, only those hear you whom you have chosen with a "
+                               "right click."));
+    connect(whisperKey_, &KeyButton::keyChosen, this, &SettingsDialog::collect);
+    transmitForm->addRow(tr("Whisper key"), whisperKey_);
+    transmitForm->setRowVisible(whisperKey_, KeyWatcher::supported());
+
     echo_ = check(tr("Remove echo from my speakers"), settings.processing.echoCancellation);
     noise_ = check(tr("Suppress background noise"), settings.processing.noiseSuppression);
     noise_->setToolTip(tr("Turn this off if another program already does it, such as NVIDIA Broadcast."));
@@ -227,6 +234,8 @@ void SettingsDialog::collect() {
     settings_.gate.thresholdDb = static_cast<float>(threshold_->value());
     settings_.pushToTalkCode = key_->code();
     settings_.pushToTalkName = key_->name();
+    settings_.whisperCode = whisperKey_->code();
+    settings_.whisperName = whisperKey_->name();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
     updateMode();
     Q_EMIT changed(settings_);

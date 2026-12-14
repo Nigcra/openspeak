@@ -64,6 +64,8 @@ Settings Settings::load() {
     s.gate.thresholdDb = static_cast<float>(number("transmit/thresholdDb", -45, -70, -10));
     s.pushToTalkCode = number("transmit/keyCode", KeyWatcher::codeOf("F8").value_or(0), 0, 0xffff);
     s.pushToTalkName = text("transmit/keyName", QStringLiteral("F8"));
+    s.whisperCode = number("whisper/keyCode", KeyWatcher::codeOf("F9").value_or(0), 0, 0xffff);
+    s.whisperName = text("whisper/keyName", QStringLiteral("F9"));
     s.processing.echoCancellation = flag("processing/echo", true);
     s.processing.noiseSuppression = flag("processing/noise", true);
     s.processing.automaticGain = flag("processing/gain", true);
@@ -88,6 +90,8 @@ void Settings::save() const {
     set("transmit/thresholdDb", static_cast<int>(gate.thresholdDb));
     set("transmit/keyCode", pushToTalkCode);
     set("transmit/keyName", pushToTalkName);
+    set("whisper/keyCode", whisperCode);
+    set("whisper/keyName", whisperName);
     set("processing/echo", processing.echoCancellation);
     set("processing/noise", processing.noiseSuppression);
     set("processing/gain", processing.automaticGain);

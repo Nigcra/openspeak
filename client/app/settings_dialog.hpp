@@ -37,7 +37,7 @@ private:
     std::optional<int> threshold_;
 };
 
-/// A button that takes the next key or mouse button as push-to-talk key.
+/// A button that takes the next key or mouse button as the one to hold.
 class KeyButton : public QPushButton {
     Q_OBJECT
 
@@ -88,6 +88,7 @@ private:
     LevelMeter* meter_;
     QLabel* keyLabel_;
     KeyButton* key_;
+    KeyButton* whisperKey_;
     QCheckBox* echo_;
     QCheckBox* noise_;
     QCheckBox* gain_;

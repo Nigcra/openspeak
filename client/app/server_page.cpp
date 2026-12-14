@@ -30,6 +30,8 @@ constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
 constexpr int kMaxReason = 200;
+/// How long it stays visible who has whispered. Pauses between words must not make it flicker.
+constexpr int kWhispererMs = 3000;
 
 /// A small window with a form.
 struct Question : QDialog {
@@ -79,7 +81,24 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     splitter->setStretchFactor(1, 2);
     splitter->setChildrenCollapsible(false);
 
+    whisperText_ = new QLabel;
+    whisperText_->setObjectName("whisperText");
+    whisperText_->setTextFormat(Qt::PlainText);
+    whisperText_->setWordWrap(true);
+    whisperButton_ = new QPushButton{tr("Hold to whisper")};
+    whisperButton_->setObjectName("whisper");
+    whisperClear_ = new QPushButton{tr("Clear", "whispering")};
+    whisperClear_->setObjectName("whisperClear");
+    whisperClear_->setToolTip(tr("Forget whom you whisper to"));
+    whisperBar_ = new QWidget;
+    auto* whisper = new QHBoxLayout{whisperBar_};
+    whisper->setContentsMargins({});
+    whisper->addWidget(whisperText_, 1);
+    whisper->addWidget(whisperButton_);
+    whisper->addWidget(whisperClear_);
     hint_ = new QLabel;
+    hint_->setObjectName("hint");
+    hint_->setTextFormat(Qt::PlainText);
     microphone_ = new QPushButton;
     microphone_->setObjectName("microphone");
     sound_ = new QPushButton;
@@ -99,11 +118,13 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     auto* layout = new QVBoxLayout{this};
     layout->addLayout(header);
     layout->addWidget(splitter, 1);
+    layout->addWidget(whisperBar_);
     layout->addWidget(hint_);
     layout->addLayout(controls);
 
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::rebuildTree);
+    connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
     connect(&connection_, &Connection::problem, this, &ServerPage::log);
     connect(&connection_, &Connection::userJoined, this, [this](const User& user) {
         log(tr("%1 connected").arg(QString::fromStdString(user.nickname)));
@@ -118,6 +139,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
                       .arg(QString::fromStdString(user.nickname), channelName(user.channelId)));
         updateState();  // Whether we may speak depends on the channel.
     });
+    for (const auto signal : {&QPushButton::pressed, &QPushButton::released})
+        connect(whisperButton_, signal, this, &ServerPage::updateWhisper);
+    connect(whisperClear_, &QPushButton::clicked, &connection_, &Connection::clearWhisper);
     connect(microphone_, &QPushButton::clicked, this,
             [this] { connection_.setMuted(!connection_.muted() && !connection_.deafened()); });
     connect(sound_, &QPushButton::clicked, this,
@@ -149,7 +173,64 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
 }
 
 void ServerPage::setTransmitHint(const QString& hint) {
-    hint_->setText(hint);
+    transmitHint_ = hint;
+    updateHint();
+}
+
+void ServerPage::setWhisperKey(const QString& name) {
+    whisperKey_ = name;
+    updateWhisper();
+}
+
+/// Names of those who would hear us.
+QString ServerPage::whisperTargets() const {
+    const auto& users = connection_.server().users;
+    QStringList names;
+    for (const auto id : connection_.whisperUsers())
+        if (const auto user = users.find(id); user != users.end())
+            names << QString::fromStdString(user->second.nickname);
+    for (const auto id : connection_.whisperChannels())
+        names << tr("everyone in %1").arg(channelPath(id));
+    return names.join(QStringLiteral(", "));
+}
+
+void ServerPage::updateWhisper() {
+    // Also covers a button that disappears while it is held.
+    audio_.setWhisperButton(connection_.state() == Connection::State::Online && whisperButton_->isDown());
+    const bool held = audio_.whisperHeld();
+    const auto targets = whisperTargets();
+    QString text;
+    if (!held)
+        text = whisperKey_.isEmpty() ? tr("Whisper to %1").arg(targets)
+                                     : tr("Hold %1 to whisper to %2", "a key, people").arg(whisperKey_, targets);
+    else if (targets.isEmpty())
+        text = tr("Nobody hears you. Choose with a right click whom to whisper to.");
+    else if (connection_.muted() || connection_.deafened())
+        text = tr("Nobody hears you, your microphone is off.");
+    else
+        text = tr("Only %1 can hear you").arg(targets);
+    if (whisperText_->text() != text)
+        whisperText_->setText(text);
+    const bool warn = held && (targets.isEmpty() || connection_.muted() || connection_.deafened());
+    auto colors = palette();
+    if (held)
+        colors.setColor(QPalette::WindowText, warn ? warningColor() : whisperColor());
+    if (whisperText_->palette() != colors)
+        whisperText_->setPalette(colors);
+    whisperButton_->setEnabled(!targets.isEmpty() || held);
+    whisperBar_->setVisible(!targets.isEmpty() || held);
+}
+
+void ServerPage::updateHint() {
+    const bool whispered = !whisperer_.isEmpty();
+    const auto text = whispered ? tr("%1 is whispering to you").arg(whisperer_) : transmitHint_;
+    if (hint_->text() == text)
+        return;
+    hint_->setText(text);
+    auto colors = palette();
+    if (whispered)
+        colors.setColor(QPalette::WindowText, whisperColor());
+    hint_->setPalette(colors);
 }
 
 void ServerPage::log(const QString& text) {
@@ -159,6 +240,8 @@ void ServerPage::log(const QString& text) {
 void ServerPage::clear() {
     chat_->clear();
     collapsed_.clear();
+    whisperer_.clear();
+    updateHint();
 }
 
 void ServerPage::changeEvent(QEvent* event) {
@@ -198,6 +281,9 @@ void ServerPage::updateState() {
                            .arg(sound_->shortcut().toString(QKeySequence::NativeText)));
     settings_->setIcon(icon(QStringLiteral("settings"), normal));
     disconnect_->setIcon(icon(QStringLiteral("disconnect"), normal));
+
+    whisperButton_->setIcon(icon(QStringLiteral("whisper"), normal));
+    updateWhisper();
 
     if (online)
         speakingTimer_.start();
@@ -246,7 +332,7 @@ void ServerPage::rebuildTree() {
             auto* item = new QTreeWidgetItem{channel, kUser};
             item->setData(0, kIdRole, userId);
             userItems_.insert(userId, item);
-            updateUserItem(item, user, false);
+            updateUserItem(item, user, Voice::Silent);
             if (currentType == kUser && currentId == userId)
                 tree_->setCurrentItem(item);
         }
@@ -260,26 +346,41 @@ void ServerPage::rebuildTree() {
 }
 
 void ServerPage::updateSpeaking() {
-    QSet<std::uint32_t> speaking;
-    for (const auto& speaker : audio_.engine().speakers())
-        speaking.insert(speaker.sessionId);
+    QHash<std::uint32_t, Voice> voices;
     const auto& server = connection_.server();
+    QStringList whisperers;
+    for (const auto& speaker : audio_.engine().speakers()) {
+        voices.insert(speaker.sessionId, speaker.whispering ? Voice::Whispering : Voice::Speaking);
+        const auto user = server.users.find(speaker.sessionId);
+        if (speaker.whispering && user != server.users.end())
+            whisperers << QString::fromStdString(user->second.nickname);
+    }
+    if (!whisperers.isEmpty()) {
+        whisperer_ = whisperers.join(QStringLiteral(", "));
+        whisperedAt_.start();
+    } else if (!whisperer_.isEmpty() && whisperedAt_.hasExpired(kWhispererMs)) {
+        whisperer_.clear();
+    }
+    updateHint();
+    updateWhisper();
     if (audio_.engine().transmitting() && connection_.voiceReady())
-        speaking.insert(server.ownSessionId);
+        voices.insert(server.ownSessionId, audio_.engine().whispering() ? Voice::Whispering : Voice::Speaking);
     for (auto it = userItems_.cbegin(); it != userItems_.cend(); ++it)
         if (const auto user = server.users.find(it.key()); user != server.users.end())
-            updateUserItem(it.value(), user->second, speaking.contains(it.key()));
+            updateUserItem(it.value(), user->second, voices.value(it.key(), Voice::Silent));
 }
 
-void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, bool speaking) {
+void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice) {
     const auto look = user.deafened ? QStringLiteral("headphones-off")
                       : user.muted  ? QStringLiteral("microphone-off")
-                      : speaking    ? QStringLiteral("speaking")
-                                    : QStringLiteral("user");
+                      : voice == Voice::Whispering ? QStringLiteral("whisper")
+                      : voice == Voice::Speaking   ? QStringLiteral("speaking")
+                                                   : QStringLiteral("user");
     if (item->data(0, kLookRole).toString() == look)
         return;
     item->setData(0, kLookRole, look);
     const auto color = look == QStringLiteral("speaking") ? speakingColor()
+                       : look == QStringLiteral("whisper") ? whisperColor()
                        : look == QStringLiteral("user")   ? palette().color(QPalette::PlaceholderText)
                                                           : warningColor();
     item->setIcon(0, icon(look, color));
@@ -289,8 +390,9 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, bool sp
     // Icons alone say nothing to a screen reader.
     item->setData(0, Qt::AccessibleDescriptionRole,
                   user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
-                  : speaking    ? tr("speaking")
-                                : QString{});
+                  : voice == Voice::Whispering ? tr("whispering")
+                  : voice == Voice::Speaking   ? tr("speaking")
+                                               : QString{});
 }
 
 void ServerPage::joinSelected(QTreeWidgetItem* item) {
@@ -335,6 +437,13 @@ void ServerPage::fillChannelMenu(QMenu& menu, std::uint32_t id) {
     auto* join = menu.addAction(tr("Join channel"));
     join->setEnabled(connection_.can(permission::kJoin, id));
     connect(join, &QAction::triggered, this, [this, id] { connection_.join(id); });
+    if (connection_.can(permission::kWhisper, id)) {
+        auto* whisper = menu.addAction(tr("Whisper to this channel"));
+        whisper->setCheckable(true);
+        whisper->setChecked(connection_.whisperChannels().contains(id));
+        connect(whisper, &QAction::toggled, this,
+                [this, id](bool chosen) { connection_.setWhisperToChannel(id, chosen); });
+    }
     const auto& channels = connection_.server().channels;
     const auto channel = channels.find(id);
     if (channel != channels.end() && !channel->second.temporary &&
@@ -387,6 +496,15 @@ void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
     auto* write = menu.addAction(tr("Write message"));
     write->setEnabled(connection_.can(permission::kWrite));
     connect(write, &QAction::triggered, this, [this, user] { chat_->openConversation(user); });
+
+    if (connection_.can(permission::kWhisper)) {
+        auto* whisper = menu.addAction(tr("Whisper to this person"));
+        whisper->setCheckable(true);
+        whisper->setChecked(connection_.whisperUsers().contains(user.sessionId));
+        connect(whisper, &QAction::toggled, this, [this, id = user.sessionId](bool chosen) {
+            connection_.setWhisperToUser(id, chosen);
+        });
+    }
 
     if (connection_.can(permission::kMoveUsers, user.channelId)) {
         auto* targets = new QMenu{tr("Move to"), &menu};

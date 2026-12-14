@@ -10,6 +10,7 @@ QIcon icon(const QString& name, const QColor& color);
 
 /// Status colors that are readable on the current light or dark background.
 QColor speakingColor();
+QColor whisperColor();
 QColor warningColor();
 
 }  // namespace openspeak::app

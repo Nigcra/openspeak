@@ -33,6 +33,22 @@ TEST_CASE("RTP survives a round trip") {
     CHECK(out->payload == in.payload);
 }
 
+TEST_CASE("whispers are marked in the packet") {
+    RtpPacket in;
+    in.payload = {1, 2};
+    in.whisperId = 7;
+    const auto sent = serializeRtp(in);
+    REQUIRE(parseRtp(sent));
+    CHECK(parseRtp(sent)->speaker == 7);
+    CHECK(parseRtp(sent)->payload == in.payload);
+    CHECK_FALSE(parseRtp(sent)->whispered);
+    const auto received = parseRtp(bytes({0x82, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,  // two CSRCs
+                                          0, 0, 0, 42, 0, 0, 0, 1, 9}));
+    REQUIRE(received);
+    CHECK(received->speaker == 42);
+    CHECK(received->whispered);
+}
+
 TEST_CASE("RTP optional parts are skipped") {
     const auto packet = parseRtp(bytes({0xb1, 111, 0, 7, 0, 0, 0, 1, 0, 0, 0, 2,  // P, X, one CSRC
                                         0, 0, 0, 42,                              // CSRC

@@ -9,6 +9,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 
+/// Second CSRC of packets that are whispered to the receiver.
+pub const WHISPERED: u32 = 1;
+
 /// Identifies one connection. Also sent as the RTP CSRC of forwarded packets,
 /// which is how receivers know who is speaking.
 pub type SessionId = u32;
@@ -22,6 +25,9 @@ pub type AccountId = u32;
 pub enum Permission {
     Join,
     Speak,
+    /// Talking to chosen people or channels only: to a channel, or to single people if it is
+    /// server-wide.
+    Whisper,
     /// Text messages: in a channel, or to single people if it is server-wide.
     Write,
     CreateTemporaryChannels,
@@ -35,9 +41,10 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Join,
         Self::Speak,
+        Self::Whisper,
         Self::Write,
         Self::CreateTemporaryChannels,
         Self::ManageChannels,
@@ -53,7 +60,12 @@ impl Permission {
     pub fn per_channel(self) -> bool {
         matches!(
             self,
-            Self::Join | Self::Speak | Self::Write | Self::ManageChannels | Self::MoveUsers
+            Self::Join
+                | Self::Speak
+                | Self::Whisper
+                | Self::Write
+                | Self::ManageChannels
+                | Self::MoveUsers
         )
     }
 }
@@ -81,6 +93,16 @@ pub enum ClientMessage {
     SetState {
         muted: bool,
         deafened: bool,
+    },
+    /// Who hears packets that carry `id` as CSRC, which are heard by nobody else. Replaces the
+    /// previous choice, whose packets are dropped from then on. Empty lists end whispering.
+    SetWhisper {
+        id: u32,
+        #[serde(default)]
+        session_ids: Vec<SessionId>,
+        /// Everyone who is in one of them at the time of speaking.
+        #[serde(default)]
+        channel_ids: Vec<ChannelId>,
     },
     /// Fails if the sender has just been moved elsewhere, so that nothing ends up in a
     /// channel it was not meant for.

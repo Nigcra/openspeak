@@ -26,7 +26,8 @@ Audio::Audio(bool useDevices, QObject* parent) : QObject{parent}, engine_{{}} {
 }
 
 Audio::~Audio() {
-    key_.reset();
+    talkKey_.watch(0, {});
+    whisperKey_.watch(0, {});
 }
 
 QStringList Audio::microphones() {
@@ -47,17 +48,37 @@ void Audio::apply(const Settings& settings) {
         openMicrophone();
     if (users_ > 0 && before.speaker != settings.speaker)
         openSpeaker();
-    watchKey();
+    watchKeys();
 }
 
-void Audio::watchKey() {
-    const bool needed = users_ > 0 && settings_.gate.mode == TransmitMode::PushToTalk;
-    const int code = needed ? settings_.pushToTalkCode : 0;
-    if (code != std::exchange(keyCode_, code)) {
-        key_.reset();
-        if (code != 0)
-            key_.emplace(code, [this](bool down) { engine_.setPushToTalk(down); });
-    }
+void Audio::setWhisperButton(bool held) {
+    const std::lock_guard lock{whisperMutex_};
+    whisperButton_ = held;
+    engine_.setWhispering(whisperButton_ || whisperKeyDown_);
+}
+
+bool Audio::whisperHeld() const {
+    const std::lock_guard lock{whisperMutex_};
+    return whisperButton_ || whisperKeyDown_;
+}
+
+void Audio::Key::watch(int newCode, std::function<void(bool)> changed) {
+    if (newCode == std::exchange(code, newCode))
+        return;
+    watcher.reset();
+    if (newCode != 0)
+        watcher.emplace(newCode, std::move(changed));
+}
+
+void Audio::watchKeys() {
+    const bool talk = users_ > 0 && settings_.gate.mode == TransmitMode::PushToTalk;
+    talkKey_.watch(talk ? settings_.pushToTalkCode : 0,
+                   [this](bool down) { engine_.setPushToTalk(down); });
+    whisperKey_.watch(users_ > 0 ? settings_.whisperCode : 0, [this](bool down) {
+        const std::lock_guard lock{whisperMutex_};
+        whisperKeyDown_ = down;
+        engine_.setWhispering(whisperButton_ || whisperKeyDown_);
+    });
 }
 
 void Audio::setUsers(int users) {
@@ -68,7 +89,7 @@ void Audio::setUsers(int users) {
     } else if (users == 0 && devices_) {
         devices_->stop();
     }
-    watchKey();
+    watchKeys();
 }
 
 void Audio::openMicrophone() {

@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use openspeak_media::{MediaHandle, Route};
+use openspeak_media::{MediaHandle, Route, Whisper};
 use openspeak_protocol::{
     AccountId, Channel, ChannelId, ErrorCode, Permission, ServerMessage, SessionId, User,
 };
@@ -24,6 +24,9 @@ const FIRST_TEMPORARY: ChannelId = 1 << 31;
 /// Text messages somebody may send at once, and how long until one more is possible.
 const MESSAGE_BURST: u32 = 10;
 const MESSAGE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// People and channels somebody may whisper to at once.
+const MAX_WHISPER_TARGETS: usize = 64;
 
 const UNKNOWN_CHANNEL: Refusal = refuse(ErrorCode::UnknownChannel, "no such channel");
 const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not connected any more");
@@ -55,6 +58,8 @@ struct Session {
     ip: IpAddr,
     /// The last `Permissions` message, to send only changes.
     permissions: Option<ServerMessage>,
+    /// What the user asked for; `State::route` leaves out whatever is not allowed.
+    whisper: Option<Whisper>,
     /// When all text messages sent so far are paid off, see `MESSAGE_INTERVAL`.
     messages_until: Instant,
     /// Dropping this ends the connection.
@@ -155,14 +160,15 @@ impl Hub {
             deafened: false,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
-        self.media.set_route(id, state.route(&user));
         let session = Session {
             user,
             ip,
+            whisper: None,
             permissions: None,
             messages_until: Instant::now(),
             outbox: outbox.clone(),
         };
+        self.media.set_route(id, state.route(&session));
         state.sessions.insert(id, session);
 
         let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
@@ -272,10 +278,37 @@ impl Hub {
             return;
         }
         (session.user.muted, session.user.deafened) = (muted, deafened);
-        let user = session.user.clone();
-        self.media.set_route(id, state.route(&user));
+        self.update_route(&state, id);
         self.broadcast(&mut state, &ServerMessage::UserState { session_id: id, muted, deafened });
         self.settle(&mut state);
+    }
+
+    /// Chooses who hears voice that is marked with `whisper`. People who have just left are
+    /// no mistake of the user and only ignored.
+    pub fn set_whisper(
+        &self,
+        id: SessionId,
+        whisper: u32,
+        sessions: Vec<SessionId>,
+        channels: Vec<ChannelId>,
+    ) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let empty = sessions.is_empty() && channels.is_empty();
+        let result = if sessions.len() + channels.len() > MAX_WHISPER_TARGETS {
+            Err(refuse(ErrorCode::InvalidRequest, "this is too many to whisper to"))
+        } else if !sessions.is_empty() && !state.can(id, Permission::Whisper, None)
+            || channels.iter().any(|c| !state.can(id, Permission::Whisper, Some(*c)))
+        {
+            Err(DENIED)
+        } else {
+            Ok(())
+        };
+        // Whoever was chosen before must not hear what is meant for others.
+        let accepted = result.is_ok() && !empty;
+        let Some(session) = state.sessions.get_mut(&id) else { return Ok(()) };
+        session.whisper = accepted.then_some(Whisper { id: whisper, sessions, channels });
+        self.update_route(&state, id);
+        result
     }
 
     /// Text for everyone in the channel the sender is in. Nothing is stored or logged.
@@ -371,10 +404,16 @@ impl Hub {
         for id in old.channels.keys().rev().filter(|id| !access.channels.contains_key(id)) {
             self.broadcast(&mut state, &ServerMessage::ChannelRemoved { channel_id: *id });
         }
-        for (id, session) in &state.sessions {
-            self.media.set_route(*id, state.route(&session.user));
+        for id in state.sessions.keys() {
+            self.update_route(&state, *id);
         }
         self.settle(&mut state);
+    }
+
+    fn update_route(&self, state: &State, id: SessionId) {
+        if let Some(session) = state.sessions.get(&id) {
+            self.media.set_route(id, state.route(session));
+        }
     }
 
     /// Moves users to the default channel.
@@ -393,8 +432,7 @@ impl Hub {
             return;
         }
         session.user.channel_id = channel_id;
-        let user = session.user.clone();
-        self.media.set_route(id, state.route(&user));
+        self.update_route(state, id);
         self.broadcast(state, &ServerMessage::UserMoved { session_id: id, channel_id });
     }
 
@@ -533,13 +571,24 @@ impl State {
             .is_some_and(|s| self.access.can(s.user.account_id, permission, place))
     }
 
-    fn route(&self, user: &User) -> Route {
-        let place = place_of(&self.temporary, user.channel_id);
-        let may_speak = self.access.can(user.account_id, Permission::Speak, place);
+    fn route(&self, session: &Session) -> Route {
+        let user = &session.user;
+        let can = |permission, channel: Option<ChannelId>| {
+            let place = channel.and_then(|id| place_of(&self.temporary, id));
+            self.access.can(user.account_id, permission, place)
+        };
+        let silent = user.muted || user.deafened;
+        let whisper = session.whisper.as_ref().filter(|_| !silent).map(|w| {
+            let mut allowed = w.clone();
+            allowed.sessions.retain(|_| can(Permission::Whisper, None));
+            allowed.channels.retain(|id| can(Permission::Whisper, Some(*id)));
+            allowed
+        });
         Route {
             channel: user.channel_id,
-            may_speak: may_speak && !user.muted && !user.deafened,
+            may_speak: !silent && can(Permission::Speak, Some(user.channel_id)),
             may_hear: !user.deafened,
+            whisper,
         }
     }
 }

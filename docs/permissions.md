@@ -1,7 +1,7 @@
 # Accounts and permissions
 
 Accounts need a PostgreSQL database (`--database-url`). Without one, everybody is a guest who
-may join, speak, write and create temporary channels.
+may join, speak, whisper, write and create temporary channels.
 
 ## Who somebody is
 
@@ -17,7 +17,8 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | Permission | Per channel | Allows |
 |---|---|---|
 | `join` | yes | Enter a channel |
-| `speak` | yes | Be heard |
+| `speak` | yes | Be heard in the channel one is in |
+| `whisper` | yes | Whisper to everyone in a channel. Server-wide it also covers single people |
 | `write` | yes | Write to everyone in a channel. Server-wide it also covers private messages |
 | `manage_channels` | yes | Create, rename and delete channels |
 | `move_users` | yes | Move others; needed in both channels |
@@ -45,7 +46,7 @@ overruled.** This keeps the answer to "why can't they do this?" short: look for 
 for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
-*allow* rules no longer count there; then allow `join`, `speak` and `write` to those who should get in.
+*allow* rules no longer count there; then allow `join`, `speak`, `whisper` and `write` to those who should get in.
 Denies still count. This also applies to admins, who can add a rule for themselves.
 
 **Subchannels** have the permissions of the channel around them, and rules of their own in
@@ -65,7 +66,11 @@ Example: members only in a channel, but Bob may not speak anywhere:
 |---|---|---|
 | *(channel with `inherit` off)* | | |
 | group Members | the channel | allow `join`, allow `speak`, allow `write` |
-| account Bob | server-wide | deny `speak` |
+| account Bob | server-wide | deny `speak`, deny `whisper` |
+
+`speak` and `whisper` are separate: somebody who may not speak in a channel can still whisper from
+there. To silence somebody completely, deny both. When whispering was added, existing rules for
+`speak` were copied to `whisper`.
 
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
 first channel, and losing `speak` silences them in the middle of a sentence. Users who were

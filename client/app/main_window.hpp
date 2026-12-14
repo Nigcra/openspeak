@@ -22,6 +22,7 @@ public:
     ~MainWindow() override;
 
     Connection& connection() { return connection_; }
+    Audio& audio() { return audio_; }
 
 private:
     void connectToServer();

@@ -293,6 +293,19 @@
         <translation>Channels und Personen</translation>
     </message>
     <message>
+        <source>Hold to whisper</source>
+        <translation>Zum Flüstern halten</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <comment>whispering</comment>
+        <translation>Aufheben</translation>
+    </message>
+    <message>
+        <source>Forget whom you whisper to</source>
+        <translation>Auswahl der Personen und Channels aufheben</translation>
+    </message>
+    <message>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
@@ -316,6 +329,35 @@
         <source>%1 went to %2</source>
         <comment>a person, a channel</comment>
         <translation>%1 ist jetzt in %2</translation>
+    </message>
+    <message>
+        <source>everyone in %1</source>
+        <translation>alle in %1</translation>
+    </message>
+    <message>
+        <source>Whisper to %1</source>
+        <translation>Flüstern an: %1</translation>
+    </message>
+    <message>
+        <source>Hold %1 to whisper to %2</source>
+        <comment>a key, people</comment>
+        <translation>%1 halten zum Flüstern an: %2</translation>
+    </message>
+    <message>
+        <source>Nobody hears you. Choose with a right click whom to whisper to.</source>
+        <translation>Niemand hört dich. Wähle mit einem Rechtsklick, wem du etwas zuflüsterst.</translation>
+    </message>
+    <message>
+        <source>Nobody hears you, your microphone is off.</source>
+        <translation>Niemand hört dich, dein Mikrofon ist aus.</translation>
+    </message>
+    <message>
+        <source>Only %1 can hear you</source>
+        <translation>Du flüsterst. Dich hören nur: %1</translation>
+    </message>
+    <message>
+        <source>%1 is whispering to you</source>
+        <translation>%1 flüstert dir zu</translation>
     </message>
     <message>
         <source>Connection lost, trying again…</source>
@@ -374,6 +416,10 @@
         <translation>Mikrofon aus</translation>
     </message>
     <message>
+        <source>whispering</source>
+        <translation>flüstert</translation>
+    </message>
+    <message>
         <source>speaking</source>
         <translation>spricht</translation>
     </message>
@@ -384,6 +430,10 @@
     <message>
         <source>Join channel</source>
         <translation>Channel betreten</translation>
+    </message>
+    <message>
+        <source>Whisper to this channel</source>
+        <translation>Diesem Channel zuflüstern</translation>
     </message>
     <message>
         <source>Create subchannel…</source>
@@ -420,6 +470,10 @@
     <message>
         <source>Write message</source>
         <translation>Nachricht schreiben</translation>
+    </message>
+    <message>
+        <source>Whisper to this person</source>
+        <translation>Dieser Person zuflüstern</translation>
     </message>
     <message>
         <source>Move to</source>
@@ -563,6 +617,14 @@
     <message>
         <source>Level</source>
         <translation>Pegel</translation>
+    </message>
+    <message>
+        <source>While you hold it, only those hear you whom you have chosen with a right click.</source>
+        <translation>Solange du sie hältst, hören dich nur die, die du mit einem Rechtsklick ausgewählt hast.</translation>
+    </message>
+    <message>
+        <source>Whisper key</source>
+        <translation>Taste zum Flüstern</translation>
     </message>
     <message>
         <source>Remove echo from my speakers</source>

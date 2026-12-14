@@ -74,6 +74,7 @@ impl Access {
         let allowed = [
             Permission::Join,
             Permission::Speak,
+            Permission::Whisper,
             Permission::Write,
             Permission::CreateTemporaryChannels,
         ];

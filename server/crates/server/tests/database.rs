@@ -286,9 +286,20 @@ async fn changed_permissions_take_effect_at_once() {
     api.rule(me.clone(), None, "speak", json!(false)).await;
     member.run_for(Duration::from_millis(50)).await;
     assert_eq!(say(&mut member, b"two", [&mut guest]).await, [vec![]]);
-    api.rule(me, None, "speak", Value::Null).await;
+    api.rule(me.clone(), None, "speak", Value::Null).await;
     member.run_for(Duration::from_millis(50)).await;
     assert_eq!(say(&mut member, b"three", [&mut guest]).await[0].len(), 1);
+
+    // The same for whispering. A private channel needs its own rule, a person does not.
+    assert_eq!(member.set_whisper(1, &[], &[TALK]).await, Some(ErrorCode::PermissionDenied));
+    assert_eq!(member.set_whisper(1, &[guest.id], &[]).await, None);
+    member.whisper = Some(1);
+    assert_eq!(say(&mut member, b"one", [&mut guest]).await[0].len(), 1);
+    for (rule, heard) in [(json!(false), 0), (Value::Null, 1)] {
+        api.rule(me.clone(), None, "whisper", rule).await;
+        member.run_for(Duration::from_millis(50)).await;
+        assert_eq!(say(&mut member, b"two", [&mut guest]).await[0].len(), heard);
+    }
     db.drop().await;
 }
 
@@ -372,7 +383,7 @@ async fn nobody_can_raise_their_own_rights() {
 }
 
 #[tokio::test]
-async fn existing_servers_let_those_write_who_may_speak() {
+async fn existing_servers_let_those_write_and_whisper_who_may_speak() {
     let Some(db) = Database::create().await else { return };
     // The state before text messages existed.
     let mut old = sqlx::migrate!();
@@ -399,8 +410,10 @@ async fn existing_servers_let_those_write_who_may_speak() {
         (Some(2), None, true),
         (Some(2), Some(2), true),
     ] {
-        let may_write = access.can(account, Permission::Write, channel);
-        assert_eq!(may_write, allowed, "{account:?} in {channel:?}");
+        for permission in [Permission::Write, Permission::Whisper] {
+            let may = access.can(account, permission, channel);
+            assert_eq!(may, allowed, "{account:?} in {channel:?}: {permission:?}");
+        }
     }
     db.drop().await;
 }

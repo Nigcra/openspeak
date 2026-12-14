@@ -32,6 +32,8 @@ struct Settings {
     VoiceGate::Settings gate;
     int pushToTalkCode = 0;  ///< 0 if none was chosen.
     QString pushToTalkName;
+    int whisperCode = 0;
+    QString whisperName;
     VoiceProcessor::Settings processing;
 
     static Settings load();

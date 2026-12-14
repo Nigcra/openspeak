@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, decode, encode,
+    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, WHISPERED, decode,
+    encode,
 };
 use openspeak_server::{Config, app, store::Store};
 use str0m::change::SdpAnswer;
@@ -111,6 +112,10 @@ pub struct Client {
     mic: Mid,
     connected: bool,
     pub heard: Vec<Heard>,
+    /// How many of the packets heard so far were whispered.
+    pub whispers: usize,
+    /// Marks what is said from now on as whispered, see `ClientMessage::SetWhisper`.
+    pub whisper: Option<u32>,
     next_seq: u64,
 }
 
@@ -153,8 +158,18 @@ impl Client {
         assert!(answer.matches("a=ssrc:").count() >= 2, "{answer}");
         rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer).unwrap()).unwrap();
 
-        let mut client =
-            Self { id, ws, rtc, udp, mic, connected: false, heard: vec![], next_seq: 1000 };
+        let mut client = Self {
+            id,
+            ws,
+            rtc,
+            udp,
+            mic,
+            connected: false,
+            heard: vec![],
+            whispers: 0,
+            whisper: None,
+            next_seq: 1000,
+        };
         let deadline = Instant::now() + WAIT;
         while !client.connected {
             assert!(Instant::now() < deadline, "media did not connect");
@@ -171,6 +186,25 @@ impl Client {
     pub async fn set_state(&mut self, muted: bool, deafened: bool) {
         self.ws.send(&ClientMessage::SetState { muted, deafened }).await;
         self.await_own(|m| matches!(m, ServerMessage::UserState { .. })).await;
+    }
+
+    /// Returns the reason if the server refuses.
+    pub async fn set_whisper(
+        &mut self,
+        id: u32,
+        session_ids: &[SessionId],
+        channel_ids: &[u32],
+    ) -> Option<ErrorCode> {
+        let (session_ids, channel_ids) = (session_ids.to_vec(), channel_ids.to_vec());
+        self.ws.send(&ClientMessage::SetWhisper { id, session_ids, channel_ids }).await;
+        // Asking for something impossible: the error comes after everything else.
+        self.ws.send(&ClientMessage::Join { channel_id: 99 }).await;
+        let first = self.ws.error().await;
+        if first == ErrorCode::UnknownChannel {
+            return None;
+        }
+        assert_eq!(self.ws.error().await, ErrorCode::UnknownChannel);
+        Some(first)
     }
 
     pub async fn await_own(&mut self, matches: impl Fn(&ServerMessage) -> bool) {
@@ -190,14 +224,14 @@ impl Client {
     pub fn speak(&mut self, payload: &[u8]) {
         let seq = self.next_seq;
         self.next_seq += 1;
+        let timestamp = (seq * 960) as u32;
+        let mut packet =
+            RtpWrite::new(OPUS_PAYLOAD_TYPE.into(), seq.into(), timestamp, Instant::now(), payload);
+        if let Some(id) = self.whisper {
+            packet = packet.csrc(&[id]);
+        }
         let mut api = self.rtc.direct_api();
-        api.stream_tx_by_mid(self.mic, None).unwrap().write_rtp(RtpWrite::new(
-            OPUS_PAYLOAD_TYPE.into(),
-            seq.into(),
-            (seq * 960) as u32,
-            Instant::now(),
-            payload,
-        ));
+        api.stream_tx_by_mid(self.mic, None).unwrap().write_rtp(packet);
         self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
     }
 
@@ -215,7 +249,11 @@ impl Client {
                     continue;
                 }
                 Output::Event(Event::RtpPacket(p)) => {
-                    assert_eq!(p.header.csrc_count, 1);
+                    match p.header.csrc_count {
+                        1 => {}
+                        2 if p.header.csrc[1] == WHISPERED => self.whispers += 1,
+                        _ => panic!("unexpected sources: {:?}", p.header),
+                    }
                     self.heard.push((p.header.csrc[0], p.payload.to_vec()));
                     continue;
                 }

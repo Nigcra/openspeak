@@ -44,6 +44,7 @@ struct Connection::Listener : SessionListener {
     void onUserLeft(const User& user) override {
         post([user](Connection& c) {
             c.server_.users.erase(user.sessionId);
+            c.checkWhisper();
             Q_EMIT c.serverChanged();
             Q_EMIT c.userLeft(user);
         });
@@ -62,6 +63,7 @@ struct Connection::Listener : SessionListener {
     void onServerChanged(const ServerState& server) override {
         post([server](Connection& c) {
             c.server_ = server;
+            c.checkWhisper();
             Q_EMIT c.serverChanged();
             Q_EMIT c.stateChanged();
         });
@@ -124,6 +126,46 @@ void Connection::join(std::uint32_t channelId) {
         session_->join(channelId);
 }
 
+void Connection::setWhisperToUser(std::uint32_t sessionId, bool chosen) {
+    if (chosen)
+        whisperUsers_.insert(sessionId);
+    else
+        whisperUsers_.erase(sessionId);
+    sendWhisper();
+}
+
+void Connection::setWhisperToChannel(std::uint32_t channelId, bool chosen) {
+    if (chosen)
+        whisperChannels_.insert(channelId);
+    else
+        whisperChannels_.erase(channelId);
+    sendWhisper();
+}
+
+void Connection::clearWhisper() {
+    whisperUsers_.clear();
+    whisperChannels_.clear();
+    sendWhisper();
+}
+
+void Connection::sendWhisper() {
+    if (session_)
+        session_->setWhisper(whisperUsers_, whisperChannels_);
+    Q_EMIT whisperChanged();
+}
+
+void Connection::checkWhisper() {
+    const auto gone =
+        std::erase_if(whisperUsers_, [this](std::uint32_t id) {
+            return !server_.users.contains(id) || !can(permission::kWhisper);
+        }) +
+        std::erase_if(whisperChannels_, [this](std::uint32_t id) {
+            return !server_.channels.contains(id) || !can(permission::kWhisper, id);
+        });
+    if (gone > 0)
+        sendWhisper();
+}
+
 void Connection::writeToChannel(const QString& text) {
     if (const auto* user = self(); user && session_)
         session_->writeToChannel(user->channelId, text.toStdString());
@@ -183,6 +225,7 @@ void Connection::setVolumeOf(const User& user, int percent) {
 
 void Connection::start() {
     session_.reset();
+    clearWhisper();  // Ids only mean something within one connection.
     listener_ = std::make_unique<Listener>(*this);
     try {
         session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_);
@@ -198,6 +241,7 @@ void Connection::stop() {
     audioUse_.reset();
     voiceReady_ = false;
     server_ = {};
+    clearWhisper();
 }
 
 void Connection::setState(State state) {
@@ -238,6 +282,7 @@ void Connection::onClosed(const Closed& closed) {
                             closed.code == "too_many_attempts" || closed.code == "unavailable");
     if (state_ != State::Connecting && temporary) {
         server_.users.clear();
+        clearWhisper();
         setState(State::Reconnecting);
         Q_EMIT serverChanged();
         const auto step = std::min<std::size_t>(static_cast<std::size_t>(attempts_++), kDelaysMs.size() - 1);

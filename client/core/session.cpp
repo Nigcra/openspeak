@@ -1,5 +1,6 @@
 #include "core/session.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -102,6 +103,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 
     void stop() {
         engine.setSink(nullptr);
+        engine.setWhisperTarget(0);
         {
             // Waits for a running listener call; none starts afterwards.
             const std::lock_guard lock{listenerMutex};
@@ -326,6 +328,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     bool finished = false;
     std::optional<Closed> refusal;
 
+    std::atomic<std::uint32_t> lastWhisper{0};
+
     mutable std::mutex stateMutex;
     ServerState state;
 
@@ -348,6 +352,14 @@ void Session::setState(bool muted, bool deafened) {
     impl_->engine.setMuted(muted);
     impl_->engine.setDeafened(deafened);
     impl_->send("set_state", {{"muted", muted}, {"deafened", deafened}});
+}
+
+void Session::setWhisper(const std::set<std::uint32_t>& users,
+                         const std::set<std::uint32_t>& channels) {
+    // A new id every time: what is on its way to the previous people must not reach others.
+    const auto id = ++impl_->lastWhisper;
+    impl_->engine.setWhisperTarget(users.empty() && channels.empty() ? 0 : id);
+    impl_->send("set_whisper", {{"id", id}, {"session_ids", users}, {"channel_ids", channels}});
 }
 
 void Session::writeToChannel(std::uint32_t channelId, const std::string& text) {

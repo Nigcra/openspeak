@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,7 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
   --mode <m>             vad (default), ptt or open
   --threshold <dB>       voice activation level, default -45
   --ptt-key <key>        A-Z, 0-9, F1-F24, mouse4 or mouse5; default F8 (Windows)
+  --whisper-key <key>    whisper while held, see /whisper (Windows)
   --mic <n>, --out <n>   device numbers from --list-devices
   --frame <10|20>        Opus frame duration in ms, default 20
   --bitrate <bit/s>      default 32000
@@ -45,6 +47,9 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
 
 constexpr const char* kCommands = R"(  <text>                 write to everyone in the channel
   /msg <user id> <text>  write to one person
+  /whisper <id>...       choose who hears you while whispering: user ids, or channel
+                         ids with a leading #; nobody without ids
+  /w                     start or stop whispering to them
   /channels              channels and who is in them
   /join <id>             switch to a channel
   /mute, /deafen         toggle microphone or all sound
@@ -89,6 +94,7 @@ struct Options {
     std::optional<std::string> ca;
     VoiceGate::Settings gate;
     std::string pttKey = "F8";
+    std::string whisperKey;
     std::optional<std::size_t> mic, out;
     AudioEngine::Config audio;
     bool listDevices = false;
@@ -119,6 +125,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--mode") o.gate.mode = parseMode(value());
         else if (arg == "--threshold") o.gate.thresholdDb = number<float>(value());
         else if (arg == "--ptt-key") o.pttKey = value();
+        else if (arg == "--whisper-key") o.whisperKey = value();
         else if (arg == "--mic") o.mic = number<std::size_t>(value());
         else if (arg == "--out") o.out = number<std::size_t>(value());
         else if (arg == "--frame") o.audio.frameMs = number<int>(value());
@@ -215,7 +222,7 @@ void openDevices(AudioDevices& devices, const Options& options) {
 void printStats(const AudioEngine& engine) {
     say(engine.transmitting() ? "Transmitting" : "Not transmitting");
     for (const auto& s : engine.speakers())
-        say("  user " + std::to_string(s.sessionId) + ": received " +
+        say("  user " + std::to_string(s.sessionId) + (s.whispering ? " (whispers to you)" : "") + ": received " +
             std::to_string(s.stats.received) + ", lost " + std::to_string(s.stats.lost) + ", late " +
             std::to_string(s.stats.late) + ", buffer target " +
             std::to_string(static_cast<int>(s.stats.targetMs)) + " ms");
@@ -239,7 +246,7 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
         engine.setProcessing(processing);
         say(name + (setting ? " on." : " off."));
     };
-    bool muted = false, deafened = false, talking = false;
+    bool muted = false, deafened = false, talking = false, whispering = false;
     std::string line;
     while (std::getline(std::cin, line)) {
         std::istringstream words{line};
@@ -255,6 +262,20 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
             }
             else if (command == "/msg")
                 session.writeToUser(number<std::uint32_t>(first), rest(line, 2));
+            else if (command == "/whisper") {
+                std::set<std::uint32_t> users, channels;
+                std::istringstream ids{rest(line, 1)};
+                for (std::string id; ids >> id;)
+                    if (id.starts_with('#'))
+                        channels.insert(number<std::uint32_t>(id.substr(1)));
+                    else
+                        users.insert(number<std::uint32_t>(id));
+                session.setWhisper(users, channels);
+            }
+            else if (command == "/w") {
+                engine.setWhispering(whispering = !whispering);
+                say(whispering ? "Whispering. Your channel does not hear you." : "Stopped whispering.");
+            }
             else if (command == "/help") say(kCommands);
             else if (command == "/channels") Printer::describe(session.state());
             else if (command == "/join") session.join(number<std::uint32_t>(first));
@@ -318,6 +339,13 @@ int main(int argc, char** argv) {
             key.emplace(*code, [&engine](bool down) { engine.setPushToTalk(down); });
         } else if (options.gate.mode == TransmitMode::PushToTalk) {
             say("Global push-to-talk keys are not supported here yet; use /talk.");
+        }
+        std::optional<KeyWatcher> whisperKey;
+        if (!options.whisperKey.empty() && KeyWatcher::supported()) {
+            const auto code = KeyWatcher::codeOf(options.whisperKey);
+            if (!code)
+                throw std::invalid_argument("unknown key: " + options.whisperKey);
+            whisperKey.emplace(*code, [&engine](bool down) { engine.setWhispering(down); });
         }
         openDevices(devices, options);
 

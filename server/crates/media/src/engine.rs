@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use openspeak_protocol::{OPUS_PAYLOAD_TYPE, SessionId};
+use openspeak_protocol::{OPUS_PAYLOAD_TYPE, SessionId, WHISPERED};
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
@@ -14,7 +14,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-use crate::slots::SlotMap;
+use crate::slots::{SlotMap, Stretches};
 use crate::{Command, MediaError, MediaEvent, MediaStats, Route};
 
 /// Upper bound on receive streams a client may negotiate.
@@ -44,6 +44,7 @@ struct Peer {
     created: Instant,
     connected: bool,
     limiter: RateLimiter,
+    stretches: Stretches,
 }
 
 struct RateLimiter {
@@ -163,6 +164,7 @@ impl Engine {
                 created: now,
                 connected: false,
                 limiter: RateLimiter::new(now),
+                stretches: Stretches::default(),
             },
         );
         Ok(answer.to_sdp_string())
@@ -226,21 +228,40 @@ impl Engine {
             self.stats.packets_rejected.fetch_add(1, Relaxed);
             return;
         }
-        let Some(from) = self.routes.get(&speaker).filter(|r| r.may_speak) else { return };
+        let header = &packet.header;
+        let whisper_id = (header.csrc_count > 0).then(|| header.csrc[0]);
+        let Some(stretch) = peer.stretches.enter(whisper_id, *packet.seq_no) else { return };
+        let Some(from) = self.routes.get(&speaker) else { return };
+        // A whisper that is unknown or not allowed is heard by nobody.
+        let whisper = match whisper_id {
+            Some(id) => match from.whisper.as_ref().filter(|w| w.id == id) {
+                Some(whisper) => Some(whisper),
+                None => return,
+            },
+            None if from.may_speak => None,
+            None => return,
+        };
+        let sources = [speaker, WHISPERED];
+        let sources = if whisper.is_some() { &sources[..] } else { &sources[..1] };
 
         let mut lost = Vec::new();
         for (&listener, peer) in &mut self.peers {
             let hears = listener != speaker
                 && peer.connected
-                && self
-                    .routes
-                    .get(&listener)
-                    .is_some_and(|r| r.may_hear && r.channel == from.channel);
+                && self.routes.get(&listener).is_some_and(|r| {
+                    r.may_hear
+                        && match whisper {
+                            Some(w) => {
+                                w.sessions.contains(&listener) || w.channels.contains(&r.channel)
+                            }
+                            None => r.channel == from.channel,
+                        }
+                });
             if !hears {
                 continue;
             }
             let Some(out) =
-                peer.slots.rewrite(speaker, *packet.seq_no, packet.header.timestamp, received)
+                peer.slots.rewrite(speaker, stretch, *packet.seq_no, header.timestamp, received)
             else {
                 self.stats.packets_no_slot.fetch_add(1, Relaxed);
                 continue;
@@ -257,8 +278,8 @@ impl Engine {
                     received,
                     packet.payload.clone(),
                 )
-                .marker(packet.header.marker || out.restarted)
-                .csrc(&[speaker]),
+                .marker(header.marker || out.restarted)
+                .csrc(sources),
             );
             self.stats.packets_out.fetch_add(1, Relaxed);
 

@@ -130,6 +130,7 @@ const de = {
   Edit: "Bearbeiten",
   "Join channels": "Channels betreten",
   "Speak in channels": "In Channels sprechen",
+  "Whisper to people and channels": "Personen und Channels anflüstern",
   "Write messages": "Nachrichten schreiben",
   "Create, rename and delete channels": "Channels erstellen, umbenennen und löschen",
   "Move people": "Personen verschieben",

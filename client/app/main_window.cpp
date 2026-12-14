@@ -6,6 +6,7 @@
 #include "app/connect_page.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
+#include "core/key_watcher.hpp"
 
 namespace openspeak::app {
 
@@ -60,6 +61,7 @@ void MainWindow::openSettings() {
 void MainWindow::applySettings(const Settings& settings) {
     settings_ = settings;
     audio_.apply(settings_);
+    serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
     switch (settings_.gate.mode) {
     case TransmitMode::VoiceActivation:
         serverPage_->setTransmitHint(tr("Transmits when you speak"));

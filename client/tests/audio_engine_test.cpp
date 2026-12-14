@@ -100,6 +100,88 @@ TEST_CASE("push-to-talk transmits while held and ends cleanly") {
     CHECK(recorder.take().size() == 2);  // faded and silent frame
 }
 
+TEST_CASE("nothing whispered reaches the channel") {
+    AudioEngine engine{unprocessed()};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::Continuous});
+    const auto speak = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i) {
+            engine.capture(tone(0.5f));
+            if (i % 10 == 9)  // The queue of the microphone holds 200 ms.
+                std::this_thread::sleep_for(20ms);
+        }
+        return recorder.take();
+    };
+    // Serialized packets have the id of the whisper where received ones have the speaker.
+    const auto audience = [](const std::vector<std::byte>& p) { return parseRtp(p)->speaker; };
+    for (const auto& p : speak(10))
+        CHECK_FALSE(audience(p));
+
+    // The channel gets silence to end with, then the others hear us.
+    engine.setWhisperTarget(5);
+    engine.setWhispering(true);
+    auto packets = speak(20);
+    REQUIRE(packets.size() == 10);
+    for (std::size_t i = 0; i < packets.size(); ++i)
+        CHECK(audience(packets[i]) == (i < 2 ? std::nullopt : std::optional{5u}));
+    CHECK(parseRtp(packets[2])->marker);
+    CHECK(engine.whispering());
+
+    // Afterwards it takes a moment until the channel hears us again.
+    engine.setWhispering(false);
+    packets = speak(40);
+    REQUIRE(packets.size() == 12);
+    for (std::size_t i = 0; i < packets.size(); ++i)
+        CHECK(audience(packets[i]) == (i < 2 ? std::optional{5u} : std::nullopt));
+    CHECK(parseRtp(packets[2])->marker);
+    CHECK(engine.transmitting());
+    CHECK_FALSE(engine.whispering());
+
+    // Not even a trace of it is left: the channel gets the same silence as from somebody who
+    // has never said anything.
+    engine.setWhispering(true);
+    CHECK_FALSE(speak(20).empty());
+    engine.setWhispering(false);
+    CHECK(speak(16).size() == 2);
+    const auto silence = [](AudioEngine& from, Recorder& into) {
+        for (int i = 0; i < 18; ++i)
+            from.capture(std::vector<float>(kBlock));
+        std::vector<std::vector<std::uint8_t>> payloads;
+        for (const auto& p : into.take())
+            payloads.push_back(parseRtp(p)->payload);
+        return payloads;
+    };
+    const auto after = silence(engine, recorder);
+    AudioEngine untouched{unprocessed()};
+    Recorder other{untouched};
+    untouched.setGate({.mode = TransmitMode::Continuous});
+    auto expected = silence(untouched, other);
+    REQUIRE(after.size() == 7);  // without the rest of the pause
+    expected.resize(after.size());
+    CHECK(after == expected);
+
+    // Whispering to nobody is silence, not a fallback to the channel.
+    engine.setWhisperTarget(0);
+    engine.setWhispering(true);
+    packets = speak(20);
+    CHECK(packets.size() == 2);
+    CHECK_FALSE(engine.transmitting());
+    engine.setWhispering(false);
+    CHECK(speak(20).empty());
+
+    // It needs no open gate, but a microphone that is on.
+    engine.setGate({.mode = TransmitMode::PushToTalk});
+    speak(10);
+    engine.setWhisperTarget(6);
+    engine.setWhispering(true);
+    packets = speak(10);
+    REQUIRE(packets.size() == 5);
+    CHECK(audience(packets[0]) == 6);
+    engine.setMuted(true);
+    speak(10);
+    CHECK(speak(10).empty());
+}
+
 TEST_CASE("muting stops transmission in every mode") {
     AudioEngine engine{unprocessed()};
     Recorder recorder{engine};

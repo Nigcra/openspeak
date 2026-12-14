@@ -43,6 +43,7 @@ std::optional<RtpPacket> parseRtp(std::span<const std::byte> data) {
         return std::nullopt;
     if (csrcCount > 0)
         packet.speaker = read(data, kHeaderSize, 4);
+    packet.whispered = csrcCount > 1;
     if (flags & 0x10) {  // header extension
         if (begin + 4 > end)
             return std::nullopt;
@@ -63,12 +64,14 @@ std::optional<RtpPacket> parseRtp(std::span<const std::byte> data) {
 
 std::vector<std::byte> serializeRtp(const RtpPacket& packet) {
     std::vector<std::byte> out;
-    out.reserve(kHeaderSize + packet.payload.size());
-    append(out, 2 << 6, 1);
+    out.reserve(kHeaderSize + 4 + packet.payload.size());
+    append(out, 2 << 6 | (packet.whisperId ? 1 : 0), 1);
     append(out, (packet.marker ? 0x80u : 0u) | kOpusPayloadType, 1);
     append(out, packet.sequence, 2);
     append(out, packet.timestamp, 4);
     append(out, packet.ssrc, 4);
+    if (packet.whisperId)
+        append(out, *packet.whisperId, 4);
     std::ranges::transform(packet.payload, std::back_inserter(out),
                            [](std::uint8_t b) { return std::byte{b}; });
     return out;

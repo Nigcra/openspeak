@@ -31,6 +31,8 @@ struct Channel {
 namespace permission {
 inline constexpr const char* kJoin = "join";
 inline constexpr const char* kSpeak = "speak";
+/// Talking to chosen people only. Server-wide it covers single people.
+inline constexpr const char* kWhisper = "whisper";
 inline constexpr const char* kWrite = "write";  ///< Server-wide it covers private messages.
 inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
 inline constexpr const char* kManageChannels = "manage_channels";
@@ -131,6 +133,9 @@ public:
 
     void join(std::uint32_t channelId);
     void setState(bool muted, bool deafened);
+    /// Chooses who hears us while AudioEngine::setWhispering is on: these people and everyone
+    /// in these channels. Nobody if both are empty.
+    void setWhisper(const std::set<std::uint32_t>& users, const std::set<std::uint32_t>& channels);
     /// Fails if we are not in that channel any more.
     void writeToChannel(std::uint32_t channelId, const std::string& text);
     void writeToUser(std::uint32_t sessionId, const std::string& text);

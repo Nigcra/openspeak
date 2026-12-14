@@ -18,6 +18,10 @@ struct RtpPacket {
     bool marker = false;
     /// First CSRC. The server puts the session id of the speaker here.
     std::optional<std::uint32_t> speaker;
+    /// Whether the server put a second CSRC there: the speaker has chosen who hears this.
+    bool whispered = false;
+    /// Only for sending: marks the packet for those chosen with Session::setWhisper.
+    std::optional<std::uint32_t> whisperId;
     std::vector<std::uint8_t> payload;
 };
 
