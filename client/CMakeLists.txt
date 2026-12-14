@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.25)
+project(openspeak-client VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(LibDataChannel CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(Opus CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+
+# Everything except user interfaces. The Qt client will link against this too.
+add_library(openspeak_core STATIC
+    core/audio_device.cpp
+    core/audio_engine.cpp
+    core/jitter_buffer.cpp
+    core/rtp.cpp
+    core/session.cpp
+    core/voice_gate.cpp)
+target_include_directories(openspeak_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(openspeak_core SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
+target_link_libraries(openspeak_core
+    PUBLIC Threads::Threads
+    PRIVATE LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json Opus::opus ${CMAKE_DL_LIBS})
+
+add_executable(openspeak-cli cli/main.cpp)
+if(MSVC)
+    target_sources(openspeak-cli PRIVATE cli/utf8.manifest)  # UTF-8 arguments and output
+endif()
+target_link_libraries(openspeak-cli PRIVATE openspeak_core)
+
+enable_testing()
+find_package(doctest CONFIG REQUIRED)
+add_executable(openspeak-tests tests/audio_engine_test.cpp tests/jitter_buffer_test.cpp tests/main.cpp tests/rtp_test.cpp)
+target_link_libraries(openspeak-tests PRIVATE openspeak_core doctest::doctest)
+add_test(NAME unit COMMAND openspeak-tests)
+
+# Needs a running server, so it is not part of ctest. See scripts/e2e.ps1.
+add_executable(openspeak-e2e tests/e2e.cpp)
+target_link_libraries(openspeak-e2e PRIVATE openspeak_core)
+
+foreach(target openspeak_core openspeak-cli openspeak-tests openspeak-e2e)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+        target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()

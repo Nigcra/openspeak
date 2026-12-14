@@ -1,0 +1,292 @@
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+#include "core/audio_device.hpp"
+#include "core/audio_engine.hpp"
+#include "core/session.hpp"
+
+using namespace openspeak;
+
+namespace {
+
+constexpr const char* kUsage = R"(OpenSpeak command line client
+
+  openspeak-cli <url> --name <nickname> [options]
+  openspeak-cli --list-devices
+
+  <url>                  ws://host:9870/ws, or wss:// for a server with TLS
+  --password <text>      server password (or set OPENSPEAK_PASSWORD)
+  --ca <file>            PEM certificate authorities to trust for wss://
+  --mode <m>             vad (default), ptt or open
+  --threshold <dB>       voice activation level, default -45
+  --ptt-key <key>        A-Z, 0-9, F1-F24, mouse4 or mouse5; default F8 (Windows)
+  --mic <n>, --out <n>   device numbers from --list-devices
+  --frame <10|20>        Opus frame duration in ms, default 20
+  --bitrate <bit/s>      default 32000
+  --dtx                  send almost nothing during silence
+)";
+
+constexpr const char* kCommands = R"(  /channels              channels and who is in them
+  /join <id>             switch to a channel
+  /mute, /deafen         toggle microphone or all sound
+  /talk                  toggle transmitting in ptt mode
+  /vol <user id> <%>     volume of one user
+  /mic <n>, /out <n>     switch devices (see /devices)
+  /devices, /stats, /help, /quit)";
+
+/// Names come from other people; do not let them control the terminal.
+std::string printable(std::string text) {
+    std::erase_if(text, [](unsigned char c) { return c < 0x20 || c == 0x7f; });
+    return text;
+}
+
+std::mutex outputMutex;
+void say(const std::string& line) {
+    const std::lock_guard lock{outputMutex};
+    std::cout << line << std::endl;
+}
+
+template <typename T>
+T number(const std::string& text) {
+    T value{};
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size())
+        throw std::invalid_argument("not a valid number: \"" + text + "\"");
+    return value;
+}
+
+struct Options {
+    std::string url;
+    std::string name;
+    std::string password;
+    std::optional<std::string> ca;
+    VoiceGate::Settings gate;
+    std::string pttKey = "F8";
+    std::optional<std::size_t> mic, out;
+    AudioEngine::Config audio;
+    bool listDevices = false;
+};
+
+TransmitMode parseMode(const std::string& mode) {
+    if (mode == "vad") return TransmitMode::VoiceActivation;
+    if (mode == "ptt") return TransmitMode::PushToTalk;
+    if (mode == "open") return TransmitMode::Continuous;
+    throw std::invalid_argument("unknown mode: " + mode);
+}
+
+Options parse(int argc, char** argv) {
+    Options o;
+    if (const char* password = std::getenv("OPENSPEAK_PASSWORD"))
+        o.password = password;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto value = [&]() -> std::string {
+            if (++i >= argc)
+                throw std::invalid_argument(arg + " needs a value");
+            return argv[i];
+        };
+        if (arg == "--name") o.name = value();
+        else if (arg == "--password") o.password = value();
+        else if (arg == "--ca") o.ca = value();
+        else if (arg == "--mode") o.gate.mode = parseMode(value());
+        else if (arg == "--threshold") o.gate.thresholdDb = number<float>(value());
+        else if (arg == "--ptt-key") o.pttKey = value();
+        else if (arg == "--mic") o.mic = number<std::size_t>(value());
+        else if (arg == "--out") o.out = number<std::size_t>(value());
+        else if (arg == "--frame") o.audio.frameMs = number<int>(value());
+        else if (arg == "--bitrate") o.audio.bitrate = number<int>(value());
+        else if (arg == "--dtx") o.audio.dtx = true;
+        else if (arg == "--list-devices") o.listDevices = true;
+        else if (!arg.starts_with("-") && o.url.empty()) o.url = arg;
+        else throw std::invalid_argument("unknown argument: " + arg);
+    }
+    if (!o.listDevices && (o.url.empty() || o.name.empty()))
+        throw std::invalid_argument("a server address and --name are required");
+    return o;
+}
+
+/// Follows a key globally, so push-to-talk works while another window has focus.
+class PushToTalkKey {
+public:
+    PushToTalkKey([[maybe_unused]] const std::string& key, [[maybe_unused]] AudioEngine& engine) {
+#ifdef _WIN32
+        const int code = virtualKey(key);
+        thread_ = std::jthread{[code, &engine](const std::stop_token& stop) {
+            bool held = false;
+            while (!stop.stop_requested()) {
+                // Report changes only, so that /talk keeps working as well.
+                if (const bool down = GetAsyncKeyState(code) < 0; down != held)
+                    engine.setPushToTalk(held = down);
+                std::this_thread::sleep_for(std::chrono::milliseconds{5});
+            }
+        }};
+#else
+        say("Global push-to-talk keys are not supported here yet; use /talk.");
+#endif
+    }
+
+private:
+#ifdef _WIN32
+    static int virtualKey(std::string key) {
+        for (char& c : key)
+            if (c >= 'a' && c <= 'z')
+                c = static_cast<char>(c - 'a' + 'A');
+        if (key == "MOUSE4") return VK_XBUTTON1;
+        if (key == "MOUSE5") return VK_XBUTTON2;
+        if (key.size() == 1 && ((key[0] >= 'A' && key[0] <= 'Z') || (key[0] >= '0' && key[0] <= '9')))
+            return key[0];
+        if (key.size() > 1 && key[0] == 'F')
+            if (const int n = number<int>(key.substr(1)); n >= 1 && n <= 24)
+                return VK_F1 + n - 1;
+        throw std::invalid_argument("unknown key: " + key);
+    }
+    std::jthread thread_;
+#endif
+};
+
+class Printer : public SessionListener {
+public:
+    void onWelcome(const ServerState& s) override {
+        say("Connected to " + printable(s.serverName) + ". Type /help for commands.");
+        describe(s);
+    }
+    void onVoiceConnected() override { say("Voice is ready."); }
+    void onUserJoined(const User& u) override { say("+ " + label(u) + " connected"); }
+    void onUserLeft(const User& u) override { say("- " + label(u) + " left"); }
+    void onUserChanged(const User& u) override {
+        say("* " + label(u) + " is in channel " + std::to_string(u.channelId) +
+            (u.deafened ? ", deafened" : u.muted ? ", muted" : ""));
+    }
+    void onError(const std::string& m) override { say("! " + printable(m)); }
+    void onClosed(const std::string& reason) override {
+        say("Disconnected: " + printable(reason));
+        // The main thread is blocked reading the console and cannot be woken portably.
+        std::_Exit(1);
+    }
+
+    static std::string label(const User& u) {
+        return printable(u.nickname) + " [" + std::to_string(u.sessionId) + "]";
+    }
+    static void describe(const ServerState& s) {
+        for (const auto& [id, name] : s.channels) {
+            say("  " + std::to_string(id) + "  " + printable(name));
+            for (const auto& [_, user] : s.users)
+                if (user.channelId == id)
+                    say("       " + label(user) + (user.sessionId == s.ownSessionId ? " (you)" : "") +
+                        (user.deafened ? " deafened" : user.muted ? " muted" : ""));
+        }
+    }
+};
+
+void listDevices(AudioDevices& devices) {
+    const auto print = [](const char* title, const std::vector<DeviceInfo>& list) {
+        say(title);
+        for (std::size_t i = 0; i < list.size(); ++i)
+            say("  " + std::to_string(i) + "  " + list[i].name + (list[i].isDefault ? " (default)" : ""));
+    };
+    print("Microphones:", devices.microphones());
+    print("Speakers:", devices.speakers());
+}
+
+/// Being able to listen without a microphone beats not connecting at all.
+void openDevices(AudioDevices& devices, const Options& options) {
+    try {
+        devices.useSpeaker(options.out);
+    } catch (const std::runtime_error& e) {
+        say(std::string{"! "} + e.what());
+    }
+    try {
+        devices.useMicrophone(options.mic);
+    } catch (const std::runtime_error& e) {
+        say(std::string{"! "} + e.what());
+    }
+}
+
+void printStats(const AudioEngine& engine) {
+    say(engine.transmitting() ? "Transmitting" : "Not transmitting");
+    for (const auto& s : engine.speakers())
+        say("  user " + std::to_string(s.sessionId) + ": received " +
+            std::to_string(s.stats.received) + ", lost " + std::to_string(s.stats.lost) + ", late " +
+            std::to_string(s.stats.late) + ", buffer target " +
+            std::to_string(static_cast<int>(s.stats.targetMs)) + " ms");
+}
+
+void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices) {
+    bool muted = false, deafened = false, talking = false;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        std::istringstream words{line};
+        std::string command, first, second;
+        words >> command >> first >> second;
+        try {
+            if (command.empty()) continue;
+            if (command == "/quit") return;
+            if (command == "/help") say(kCommands);
+            else if (command == "/channels") Printer::describe(session.state());
+            else if (command == "/join") session.join(number<std::uint32_t>(first));
+            else if (command == "/mute") session.setState(muted = !muted, deafened);
+            else if (command == "/deafen") session.setState(muted, deafened = !deafened);
+            else if (command == "/talk") {
+                engine.setPushToTalk(talking = !talking);
+                say(talking ? "Transmitting." : "Stopped transmitting.");
+            }
+            else if (command == "/vol") {
+                const int percent = std::clamp(number<int>(second), 0, 400);
+                engine.setUserVolume(number<std::uint32_t>(first), static_cast<float>(percent) / 100);
+            }
+            else if (command == "/devices") listDevices(devices);
+            else if (command == "/mic") devices.useMicrophone(number<std::size_t>(first));
+            else if (command == "/out") devices.useSpeaker(number<std::size_t>(first));
+            else if (command == "/stats") printStats(engine);
+            else say("Unknown command. Type /help.");
+        } catch (const std::exception& e) {
+            say(std::string{"! "} + e.what());
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+    try {
+        const auto options = parse(argc, argv);
+        AudioEngine engine{options.audio};
+        engine.setGate(options.gate);
+        AudioDevices devices{engine};
+        if (options.listDevices) {
+            listDevices(devices);
+            return 0;
+        }
+        std::optional<PushToTalkKey> key;
+        if (options.gate.mode == TransmitMode::PushToTalk)
+            key.emplace(options.pttKey, engine);
+        openDevices(devices, options);
+
+        Printer printer;
+        Session session{{options.url, options.name, options.password, options.ca}, engine, printer};
+        runCommands(session, engine, devices);
+        return 0;
+    } catch (const std::invalid_argument& e) {
+        std::cerr << e.what() << "\n\n" << kUsage;
+        return 2;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << "\n";
+        return 1;
+    }
+}

@@ -1,0 +1,40 @@
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace openspeak {
+
+class AudioEngine;
+
+struct DeviceInfo {
+    std::string name;
+    bool isDefault = false;
+};
+
+/// Connects an AudioEngine to the sound card. Devices can be changed at any time,
+/// also during a call. Not thread safe; the engine must outlive this object.
+class AudioDevices {
+public:
+    explicit AudioDevices(AudioEngine& engine);
+    ~AudioDevices();
+    AudioDevices(const AudioDevices&) = delete;
+    AudioDevices& operator=(const AudioDevices&) = delete;
+
+    std::vector<DeviceInfo> microphones();
+    std::vector<DeviceInfo> speakers();
+
+    /// Opens a device by its position in the list, or the system default.
+    /// Throws std::runtime_error, leaving the direction without a device.
+    void useMicrophone(std::optional<std::size_t> index);
+    void useSpeaker(std::optional<std::size_t> index);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace openspeak

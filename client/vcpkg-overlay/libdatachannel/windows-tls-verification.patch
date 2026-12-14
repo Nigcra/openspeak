@@ -1,0 +1,31 @@
+--- a/src/impl/verifiedtlstransport.cpp
++++ b/src/impl/verifiedtlstransport.cpp
+@@ -54,6 +54,13 @@
+ 			PLOG_WARNING << "CA certificate as PEM is not supported for OpenSSL";
+ 		}
+ 	}
++#ifdef _WIN32
++	else {
++		// OpenSSL has no default CA directory on Windows, use the system certificate store
++		openssl::check(SSL_CTX_load_verify_store(mCtx, "org.openssl.winstore://"),
++		               "Failed to open the Windows certificate store");
++	}
++#endif
+ 	SSL_set_verify(mSsl, SSL_VERIFY_PEER, NULL);
+ 	SSL_set_verify_depth(mSsl, 4);
+ #endif
+--- a/src/impl/websocket.cpp
++++ b/src/impl/websocket.cpp
+@@ -371,12 +371,6 @@
+ 
+ 		bool verify = mHostname.has_value() && !config.disableTlsVerification;
+ 
+-#ifdef _WIN32
+-		if (std::exchange(verify, false)) {
+-			PLOG_WARNING << "TLS certificate verification with root CA is not supported on Windows";
+-		}
+-#endif
+-
+ 		shared_ptr<TlsTransport> transport;
+ 		if (verify)
+ 			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value(),

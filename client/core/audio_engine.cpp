@@ -1,0 +1,336 @@
+#include "core/audio_engine.hpp"
+
+#include <opus.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <semaphore>
+#include <stdexcept>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+
+#include "core/rtp.hpp"
+#include "core/sample_ring.hpp"
+
+namespace openspeak {
+namespace {
+
+constexpr int kMaxFrameSamples = kSampleRate * 120 / 1000;
+constexpr std::size_t kMaxPacketBytes = 1275;
+constexpr double kSpeakerTimeoutMs = 250;
+
+double nowMs() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+struct EncoderDeleter {
+    void operator()(OpusEncoder* e) const { opus_encoder_destroy(e); }
+};
+struct DecoderDeleter {
+    void operator()(OpusDecoder* d) const { opus_decoder_destroy(d); }
+};
+
+std::unique_ptr<OpusEncoder, EncoderDeleter> makeEncoder(const AudioEngine::Config& config) {
+    int error = OPUS_OK;
+    std::unique_ptr<OpusEncoder, EncoderDeleter> encoder{
+        opus_encoder_create(kSampleRate, 1, OPUS_APPLICATION_VOIP, &error)};
+    if (error != OPUS_OK)
+        throw std::runtime_error(opus_strerror(error));
+    auto* e = encoder.get();
+    const bool ok = opus_encoder_ctl(e, OPUS_SET_BITRATE(config.bitrate)) == OPUS_OK &&
+                    opus_encoder_ctl(e, OPUS_SET_VBR(1)) == OPUS_OK &&
+                    opus_encoder_ctl(e, OPUS_SET_DTX(config.dtx ? 1 : 0)) == OPUS_OK &&
+                    opus_encoder_ctl(e, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE)) == OPUS_OK &&
+                    // Lets receivers rebuild a lost packet from the next one.
+                    opus_encoder_ctl(e, OPUS_SET_INBAND_FEC(1)) == OPUS_OK &&
+                    opus_encoder_ctl(e, OPUS_SET_PACKET_LOSS_PERC(5)) == OPUS_OK;
+    if (!ok)
+        throw std::invalid_argument("unsupported Opus settings");
+    return encoder;
+}
+
+/// One receive stream. The network thread fills it, the audio thread empties it.
+class Stream {
+public:
+    Stream() {
+        int error = OPUS_OK;
+        decoder_.reset(opus_decoder_create(kSampleRate, 1, &error));
+        if (error != OPUS_OK)
+            throw std::runtime_error(opus_strerror(error));
+    }
+
+    void push(RtpPacket packet, float volumeOfNewSpeaker) {
+        const std::lock_guard lock{mutex_};
+        const double now = nowMs();
+        const auto speaker = packet.speaker.value_or(0);
+        if (speaker != speaker_) {
+            jitter_.reset();
+            speaker_ = speaker;
+            volume_ = volumeOfNewSpeaker;
+            decoderStale_ = true;
+        }
+        lastPacketMs_ = now;
+        jitter_.push(std::move(packet), now);
+    }
+
+    void setVolume(std::uint32_t speaker, float volume) {
+        const std::lock_guard lock{mutex_};
+        if (speaker == speaker_)
+            volume_ = volume;
+    }
+
+    std::optional<AudioEngine::Speaker> speaker() const {
+        const std::lock_guard lock{mutex_};
+        if (speaker_ == 0 || nowMs() - lastPacketMs_ > kSpeakerTimeoutMs)
+            return std::nullopt;
+        return AudioEngine::Speaker{speaker_, jitter_.stats()};
+    }
+
+    void mixInto(std::span<float> out) {
+        while (!out.empty()) {
+            if (position_ == available_ && !decodeNext())
+                return;
+            const auto count = std::min(out.size(), available_ - position_);
+            for (std::size_t i = 0; i < count; ++i)
+                out[i] += pcm_[position_ + i] * frameVolume_;
+            position_ += count;
+            out = out.subspan(count);
+        }
+    }
+
+private:
+    bool decodeNext() {
+        JitterBuffer::Frame frame;
+        bool stale = false;
+        {
+            const std::lock_guard lock{mutex_};
+            frame = jitter_.pop(nowMs(), frameSamples_ * 1000.0 / kSampleRate);
+            stale = std::exchange(decoderStale_, false);
+            frameVolume_ = volume_;
+        }
+        if (stale)
+            opus_decoder_ctl(decoder_.get(), OPUS_RESET_STATE);
+        if (frame.result == JitterBuffer::Result::Silence)
+            return false;
+
+        const bool lost = frame.result == JitterBuffer::Result::Lost;
+        const auto* data = frame.payload.empty() ? nullptr : frame.payload.data();
+        const auto size = static_cast<opus_int32>(frame.payload.size());
+        const int capacity = lost ? frameSamples_ : kMaxFrameSamples;
+        int samples = opus_decode_float(decoder_.get(), data, size, pcm_.data(), capacity,
+                                        lost && data != nullptr ? 1 : 0);
+        if (samples <= 0) {  // Corrupt packet: treat it as lost.
+            samples = opus_decode_float(decoder_.get(), nullptr, 0, pcm_.data(), frameSamples_, 0);
+            if (samples <= 0)
+                return false;
+        }
+        frameSamples_ = samples;
+        position_ = 0;
+        available_ = static_cast<std::size_t>(samples);
+        return true;
+    }
+
+    mutable std::mutex mutex_;  // Held only for moments, never while decoding.
+    JitterBuffer jitter_;
+    std::uint32_t speaker_ = 0;
+    float volume_ = 1;
+    double lastPacketMs_ = 0;
+    bool decoderStale_ = false;
+
+    // Audio thread only.
+    std::unique_ptr<OpusDecoder, DecoderDeleter> decoder_;
+    std::array<float, kMaxFrameSamples> pcm_{};
+    std::size_t position_ = 0;
+    std::size_t available_ = 0;
+    int frameSamples_ = kSampleRate / 50;
+    float frameVolume_ = 1;
+};
+
+}  // namespace
+
+struct AudioEngine::Impl {
+    explicit Impl(const Config& c)
+        : config{c},
+          frameSamples{static_cast<std::size_t>(kSampleRate / 1000 * c.frameMs)},
+          encoder{makeEncoder(c)},
+          streams(c.slots) {
+        if (c.frameMs != 10 && c.frameMs != 20)
+            throw std::invalid_argument("the frame duration must be 10 or 20 ms");
+        std::random_device random;
+        ssrc = random() | 1;
+        sequence = static_cast<std::uint16_t>(random() & 0x7fff);
+        timestamp = random();
+        encoderThread = std::jthread{[this](const std::stop_token& stop) { encodeLoop(stop); }};
+    }
+
+    ~Impl() {
+        encoderThread.request_stop();
+        captured.release();
+    }
+
+    void encodeLoop(const std::stop_token& stop) {
+        std::vector<float> frame(frameSamples);
+        while (!stop.stop_requested()) {
+            captured.acquire();
+            while (!stop.stop_requested() && microphone.read(frame))
+                processFrame(frame);
+        }
+    }
+
+    void processFrame(std::vector<float>& frame) {
+        VoiceGate::Settings settings;
+        {
+            const std::lock_guard lock{settingsMutex};
+            settings = gateSettings;
+        }
+        const float gain = microphoneGain;
+        for (float& sample : frame)
+            sample = std::clamp(sample * gain, -1.0f, 1.0f);
+
+        const bool silenced = muted || deafened;
+        const bool open = gate.update(frame, config.frameMs, settings, pushToTalk) && !silenced;
+        transmitting = open;
+        const bool starting = open && tail == 0;
+        const bool send = open || tail > 0;
+        if (open) {
+            tail = 2;
+        } else if (tail > 0) {
+            // End on a faded and a silent frame. Receivers extrapolate what they
+            // heard last, and that must not be half a syllable.
+            const bool fade = tail == 2 && !silenced;
+            for (std::size_t i = 0; i < frame.size(); ++i)
+                frame[i] *= fade ? 1 - static_cast<float>(i) / static_cast<float>(frame.size()) : 0;
+            --tail;
+        }
+        if (send)
+            encodeAndSend(frame, starting);
+        timestamp += static_cast<std::uint32_t>(frameSamples);
+    }
+
+    void encodeAndSend(const std::vector<float>& frame, bool starting) {
+        RtpPacket packet;
+        packet.payload.resize(kMaxPacketBytes);
+        const int size = opus_encode_float(encoder.get(), frame.data(), static_cast<int>(frame.size()),
+                                           packet.payload.data(), static_cast<opus_int32>(kMaxPacketBytes));
+        if (size < 0)
+            return;
+        packet.payload.resize(static_cast<std::size_t>(size));
+        packet.sequence = sequence++;
+        packet.timestamp = timestamp;
+        packet.ssrc = ssrc;
+        packet.marker = starting;
+        const std::lock_guard lock{sinkMutex};
+        if (sink)
+            sink(serializeRtp(packet));
+    }
+
+    const Config config;
+    const std::size_t frameSamples;
+
+    // Encoder thread only.
+    std::unique_ptr<OpusEncoder, EncoderDeleter> encoder;
+    VoiceGate gate;
+    int tail = 0;
+    std::uint16_t sequence = 0;
+    std::uint32_t timestamp = 0;
+
+    std::uint32_t ssrc = 0;
+    SampleRing microphone{kSampleRate / 5};
+    std::counting_semaphore<> captured{0};
+
+    std::mutex sinkMutex;
+    PacketSink sink;
+    std::mutex settingsMutex;
+    VoiceGate::Settings gateSettings;
+    std::atomic<bool> pushToTalk{false};
+    std::atomic<bool> muted{false};
+    std::atomic<bool> deafened{false};
+    std::atomic<bool> transmitting{false};
+    std::atomic<float> microphoneGain{1};
+    std::atomic<float> outputVolume{1};
+
+    std::vector<Stream> streams;
+    std::mutex volumesMutex;
+    std::unordered_map<std::uint32_t, float> volumes;
+    float softClipState = 0;
+
+    std::jthread encoderThread;  // Last, so that it stops before anything it uses is gone.
+};
+
+AudioEngine::AudioEngine(const Config& config) : impl_{std::make_unique<Impl>(config)} {}
+AudioEngine::~AudioEngine() = default;
+
+void AudioEngine::capture(std::span<const float> samples) {
+    impl_->microphone.write(samples);
+    impl_->captured.release();
+}
+
+void AudioEngine::render(std::span<float> out) {
+    std::ranges::fill(out, 0.0f);
+    for (auto& stream : impl_->streams)
+        stream.mixInto(out);
+    const float volume = impl_->deafened ? 0.0f : impl_->outputVolume.load();
+    for (float& sample : out)
+        sample *= volume;
+    opus_pcm_soft_clip(out.data(), static_cast<int>(out.size()), 1, &impl_->softClipState);
+}
+
+void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
+    auto packet = parseRtp(rtp);
+    if (!packet || slot >= impl_->streams.size())
+        return;
+    float volume = 1;
+    {
+        const std::lock_guard lock{impl_->volumesMutex};
+        if (const auto it = impl_->volumes.find(packet->speaker.value_or(0));
+            it != impl_->volumes.end())
+            volume = it->second;
+    }
+    impl_->streams[slot].push(std::move(*packet), volume);
+}
+
+void AudioEngine::setSink(PacketSink sink) {
+    const std::lock_guard lock{impl_->sinkMutex};
+    impl_->sink = std::move(sink);
+}
+
+void AudioEngine::setGate(const VoiceGate::Settings& settings) {
+    const std::lock_guard lock{impl_->settingsMutex};
+    impl_->gateSettings = settings;
+}
+
+void AudioEngine::setPushToTalk(bool held) { impl_->pushToTalk = held; }
+void AudioEngine::setMuted(bool muted) { impl_->muted = muted; }
+void AudioEngine::setDeafened(bool deafened) { impl_->deafened = deafened; }
+void AudioEngine::setMicrophoneGain(float gain) { impl_->microphoneGain = gain; }
+void AudioEngine::setOutputVolume(float volume) { impl_->outputVolume = volume; }
+
+void AudioEngine::setUserVolume(std::uint32_t sessionId, float volume) {
+    {
+        const std::lock_guard lock{impl_->volumesMutex};
+        impl_->volumes[sessionId] = volume;
+    }
+    for (auto& stream : impl_->streams)
+        stream.setVolume(sessionId, volume);
+}
+
+std::size_t AudioEngine::slots() const { return impl_->streams.size(); }
+std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
+bool AudioEngine::transmitting() const { return impl_->transmitting; }
+
+std::vector<AudioEngine::Speaker> AudioEngine::speakers() const {
+    std::vector<Speaker> result;
+    for (const auto& stream : impl_->streams)
+        if (auto speaker = stream.speaker())
+            result.push_back(*speaker);
+    return result;
+}
+
+}  // namespace openspeak

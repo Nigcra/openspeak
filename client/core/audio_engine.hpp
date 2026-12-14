@@ -1,0 +1,71 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "core/jitter_buffer.hpp"
+#include "core/voice_gate.hpp"
+
+namespace openspeak {
+
+/// Everything between the sound card and the network: encoding the microphone,
+/// and buffering, decoding and mixing the people talking. All audio is mono
+/// 48 kHz float. Knows nothing about devices or connections, so tests can drive it.
+///
+/// All methods may be called from any thread, except that `capture` and `render`
+/// must each be called by one thread at a time.
+class AudioEngine {
+public:
+    struct Config {
+        int frameMs = 20;  ///< 10 or 20.
+        int bitrate = 32000;
+        bool dtx = false;
+        /// Streams the server may use to deliver simultaneous speakers.
+        std::size_t slots = 8;
+    };
+
+    struct Speaker {
+        std::uint32_t sessionId = 0;
+        JitterBuffer::Stats stats;
+    };
+
+    /// Receives finished RTP packets on the encoder thread.
+    using PacketSink = std::function<void(std::vector<std::byte>)>;
+
+    explicit AudioEngine(const Config& config);
+    ~AudioEngine();
+    AudioEngine(const AudioEngine&) = delete;
+    AudioEngine& operator=(const AudioEngine&) = delete;
+
+    /// Microphone samples. Never blocks.
+    void capture(std::span<const float> samples);
+    /// Produces the mix for the speakers.
+    void render(std::span<float> out);
+    /// A packet that arrived on receive stream `slot`.
+    void receive(std::size_t slot, std::span<const std::byte> rtp);
+
+    void setSink(PacketSink sink);
+    void setGate(const VoiceGate::Settings& settings);
+    void setPushToTalk(bool held);
+    void setMuted(bool muted);
+    void setDeafened(bool deafened);
+    void setMicrophoneGain(float gain);
+    void setOutputVolume(float volume);
+    void setUserVolume(std::uint32_t sessionId, float volume);
+
+    std::size_t slots() const;
+    std::uint32_t ssrc() const;
+    bool transmitting() const;
+    /// People heard within the last moments.
+    std::vector<Speaker> speakers() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace openspeak

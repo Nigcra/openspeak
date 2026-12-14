@@ -1,0 +1,75 @@
+#include <doctest/doctest.h>
+
+#include <array>
+
+#include "core/rtp.hpp"
+#include "core/sample_ring.hpp"
+
+using namespace openspeak;
+
+namespace {
+std::vector<std::byte> bytes(std::initializer_list<int> values) {
+    std::vector<std::byte> out;
+    for (const int v : values)
+        out.push_back(static_cast<std::byte>(v));
+    return out;
+}
+}  // namespace
+
+TEST_CASE("RTP survives a round trip") {
+    RtpPacket in;
+    in.sequence = 65535;
+    in.timestamp = 0xfedcba98;
+    in.ssrc = 0x12345678;
+    in.marker = true;
+    in.payload = {1, 2, 255};
+    const auto out = parseRtp(serializeRtp(in));
+    REQUIRE(out);
+    CHECK(out->sequence == in.sequence);
+    CHECK(out->timestamp == in.timestamp);
+    CHECK(out->ssrc == in.ssrc);
+    CHECK(out->marker);
+    CHECK_FALSE(out->speaker);
+    CHECK(out->payload == in.payload);
+}
+
+TEST_CASE("RTP optional parts are skipped") {
+    const auto packet = parseRtp(bytes({0xb1, 111, 0, 7, 0, 0, 0, 1, 0, 0, 0, 2,  // P, X, one CSRC
+                                        0, 0, 0, 42,                              // CSRC
+                                        0xbe, 0xde, 0, 1, 9, 9, 9, 9,             // extension
+                                        5, 6, 0, 2}));                            // payload, padding
+    REQUIRE(packet);
+    CHECK(packet->speaker == 42);
+    CHECK(packet->payload == std::vector<std::uint8_t>{5, 6});
+}
+
+TEST_CASE("malformed RTP is rejected") {
+    CHECK_FALSE(parseRtp({}));
+    CHECK_FALSE(parseRtp(bytes({0x80, 200, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1})));   // RTCP
+    CHECK_FALSE(parseRtp(bytes({0x8f, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1})));   // CSRCs missing
+    CHECK_FALSE(parseRtp(bytes({0x90, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1})));   // extension missing
+    CHECK_FALSE(parseRtp(bytes({0x90, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 1})));
+    CHECK_FALSE(parseRtp(bytes({0xa0, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 99})));  // padding
+}
+
+TEST_CASE("sequence numbers are unwrapped") {
+    SequenceUnwrapper u;
+    CHECK(u.unwrap(65534) == 65534);
+    CHECK(u.unwrap(1) == 65537);
+    CHECK(u.unwrap(65535) == 65535);
+    CHECK(u.unwrap(2) == 65538);
+}
+
+TEST_CASE("sample ring keeps order across the wrap and never reads partially") {
+    SampleRing ring{5};
+    std::array<float, 3> out{};
+    CHECK_FALSE(ring.read(out));
+    for (float base = 0; base < 30; base += 3) {
+        const std::array in{base, base + 1, base + 2};
+        REQUIRE(ring.write(in) == 3);
+        REQUIRE(ring.read(out));
+        CHECK(out == in);
+    }
+    const std::array<float, 7> tooMuch{};
+    CHECK(ring.write(tooMuch) == 5);
+}

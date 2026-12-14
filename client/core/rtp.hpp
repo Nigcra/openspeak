@@ -1,0 +1,38 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace openspeak {
+
+inline constexpr int kSampleRate = 48000;
+inline constexpr std::uint8_t kOpusPayloadType = 111;
+
+struct RtpPacket {
+    std::uint16_t sequence = 0;
+    std::uint32_t timestamp = 0;
+    std::uint32_t ssrc = 0;
+    bool marker = false;
+    /// First CSRC. The server puts the session id of the speaker here.
+    std::optional<std::uint32_t> speaker;
+    std::vector<std::uint8_t> payload;
+};
+
+/// Returns nothing for RTCP, other payload types and malformed data.
+std::optional<RtpPacket> parseRtp(std::span<const std::byte> data);
+
+std::vector<std::byte> serializeRtp(const RtpPacket& packet);
+
+/// Turns wrapping 16-bit sequence numbers into continuous 64-bit ones.
+class SequenceUnwrapper {
+public:
+    std::int64_t unwrap(std::uint16_t sequence);
+
+private:
+    std::optional<std::int64_t> last_;
+};
+
+}  // namespace openspeak

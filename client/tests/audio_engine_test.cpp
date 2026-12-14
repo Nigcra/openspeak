@@ -1,0 +1,166 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <mutex>
+#include <numbers>
+#include <thread>
+#include <utility>
+
+#include "core/audio_engine.hpp"
+#include "core/rtp.hpp"
+#include "core/voice_gate.hpp"
+
+using namespace openspeak;
+using namespace std::chrono_literals;
+
+namespace {
+
+constexpr std::size_t kBlock = 480;
+
+std::vector<float> tone(float amplitude, std::size_t offset = 0) {
+    std::vector<float> out(kBlock);
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = amplitude * std::sin(2 * std::numbers::pi_v<float> * 440.0f *
+                                      static_cast<float>(offset + i) / kSampleRate);
+    return out;
+}
+
+struct Recorder {
+    explicit Recorder(AudioEngine& engine) {
+        engine.setSink([this](std::vector<std::byte> packet) {
+            const std::lock_guard lock{mutex};
+            packets.push_back(std::move(packet));
+        });
+    }
+    /// Waits for the encoder thread to work off what it was given.
+    std::vector<std::vector<std::byte>> take() {
+        std::this_thread::sleep_for(100ms);
+        const std::lock_guard lock{mutex};
+        return std::exchange(packets, {});
+    }
+    std::mutex mutex;
+    std::vector<std::vector<std::byte>> packets;
+};
+
+/// Adds the speaker's id the way the server does.
+std::vector<std::byte> from(std::uint8_t speaker, std::vector<std::byte> rtp) {
+    rtp[0] = std::byte{0x81};
+    rtp.insert(rtp.begin() + 12, {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{speaker}});
+    return rtp;
+}
+
+}  // namespace
+
+TEST_CASE("the voice gate") {
+    VoiceGate gate;
+    VoiceGate::Settings settings;
+    const auto loud = tone(0.5f);
+    const std::vector<float> quiet(kBlock);
+
+    CHECK(levelDb(loud) == doctest::Approx(-9).epsilon(0.02));
+    CHECK_FALSE(gate.update(quiet, 10, settings, false));
+    CHECK(gate.update(loud, 10, settings, false));
+    for (int i = 0; i < 29; ++i)
+        CHECK(gate.update(quiet, 10, settings, false));
+    CHECK_FALSE(gate.update(quiet, 10, settings, false));
+
+    settings.mode = TransmitMode::PushToTalk;
+    CHECK_FALSE(gate.update(loud, 10, settings, false));
+    CHECK(gate.update(quiet, 10, settings, true));
+}
+
+TEST_CASE("push-to-talk transmits while held and ends cleanly") {
+    AudioEngine engine{{}};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::PushToTalk});
+    for (int i = 0; i < 10; ++i)
+        engine.capture(tone(0.5f));
+    CHECK(recorder.take().empty());
+
+    engine.setPushToTalk(true);
+    for (int i = 0; i < 10; ++i)
+        engine.capture(tone(0.5f));
+    const auto spoken = recorder.take();
+    REQUIRE(spoken.size() == 5);
+    CHECK(parseRtp(spoken[0])->marker);
+    CHECK_FALSE(parseRtp(spoken[1])->marker);
+
+    engine.setPushToTalk(false);
+    for (int i = 0; i < 10; ++i)
+        engine.capture(tone(0.5f));
+    CHECK(recorder.take().size() == 2);  // faded and silent frame
+}
+
+TEST_CASE("muting stops transmission in every mode") {
+    AudioEngine engine{{}};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::Continuous});
+    engine.setMuted(true);
+    for (int i = 0; i < 10; ++i)
+        engine.capture(tone(0.5f));
+    CHECK(recorder.take().empty());
+    CHECK_FALSE(engine.transmitting());
+}
+
+TEST_CASE("speakers are decoded, mixed and individually adjustable") {
+    AudioEngine sender{{}};
+    AudioEngine receiver{{}};
+    Recorder recorder{sender};
+    sender.setGate({.mode = TransmitMode::Continuous});
+    for (std::size_t i = 0; i < 20; ++i)
+        sender.capture(tone(0.25f, i * kBlock));
+    const auto packets = recorder.take();
+    REQUIRE(packets.size() == 10);
+
+    const auto loudness = [&] {
+        for (const auto& p : packets) {
+            receiver.receive(0, from(7, p));
+            receiver.receive(1, from(8, p));
+        }
+        std::this_thread::sleep_for(50ms);  // initial buffering
+        float loudest = -120;
+        std::vector<float> out(kBlock);
+        for (int i = 0; i < 12; ++i) {
+            receiver.render(out);
+            loudest = std::max(loudest, levelDb(out));
+        }
+        return loudest;
+    };
+
+    SUBCASE("both") { CHECK(loudness() == doctest::Approx(-9).epsilon(0.15)); }
+    SUBCASE("one turned off") {
+        receiver.setUserVolume(8, 0);
+        CHECK(loudness() == doctest::Approx(-15).epsilon(0.15));
+    }
+    SUBCASE("both turned off") {
+        receiver.setUserVolume(7, 0);
+        receiver.setUserVolume(8, 0);
+        CHECK(loudness() < -100);
+    }
+    SUBCASE("deafened") {
+        receiver.setDeafened(true);
+        CHECK(loudness() < -100);
+    }
+    CHECK(receiver.speakers().size() == 2);
+}
+
+TEST_CASE("garbage from the network is harmless") {
+    AudioEngine engine{{}};
+    std::vector<float> out(kBlock);
+    for (int i = 0; i < 50; ++i) {
+        RtpPacket p;
+        p.sequence = static_cast<std::uint16_t>(i);
+        p.timestamp = static_cast<std::uint32_t>(i) * 960;
+        p.payload = {0xff, static_cast<std::uint8_t>(i * 37), 0x03, 0xff};
+        engine.receive(static_cast<std::size_t>(i) % 10, serializeRtp(p));
+    }
+    std::this_thread::sleep_for(50ms);
+    bool finite = true;
+    for (int i = 0; i < 50; ++i) {
+        engine.render(out);
+        finite = finite && std::ranges::all_of(out, [](float s) { return std::isfinite(s); });
+    }
+    CHECK(finite);
+}
