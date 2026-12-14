@@ -179,6 +179,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 u.muted = data.at("muted");
                 u.deafened = data.at("deafened");
             });
+        } else if (type == "channel_message" || type == "private_message") {
+            TextMessage message{data.at("from"), std::nullopt, data.at("text")};
+            if (type == "private_message")
+                message.to = data.at("to").get<std::uint32_t>();
+            notify([&](auto& l) { l.onMessage(message); });
         } else if (type == "channel_created" || type == "channel_changed") {
             const auto& channel = data.at("channel");
             changeServer([&] { state.channels[channel.at("id")] = parseChannel(channel); });
@@ -317,6 +322,14 @@ void Session::setState(bool muted, bool deafened) {
     impl_->engine.setMuted(muted);
     impl_->engine.setDeafened(deafened);
     impl_->send("set_state", {{"muted", muted}, {"deafened", deafened}});
+}
+
+void Session::writeToChannel(std::uint32_t channelId, const std::string& text) {
+    impl_->send("send_channel_message", {{"channel_id", channelId}, {"text", text}});
+}
+
+void Session::writeToUser(std::uint32_t sessionId, const std::string& text) {
+    impl_->send("send_private_message", {{"session_id", sessionId}, {"text", text}});
 }
 
 void Session::createChannel(const std::string& name, bool temporary) {

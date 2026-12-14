@@ -6,6 +6,7 @@ import { errorText, t } from "./i18n";
 export const permissions = [
   "join",
   "speak",
+  "write",
   "manage_channels",
   "move_users",
   "create_temporary_channels",
@@ -17,7 +18,7 @@ export const permissions = [
 ] as const;
 export type Permission = (typeof permissions)[number];
 /// The others apply to the whole server only.
-export const channelPermissions: readonly Permission[] = permissions.slice(0, 4);
+export const channelPermissions: readonly Permission[] = permissions.slice(0, 5);
 
 export type Subject =
   | { kind: "everyone" }

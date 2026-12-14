@@ -2,6 +2,7 @@
 
 const MAX_NAME_CHARS: usize = 32;
 const MAX_REASON_CHARS: usize = 200;
+const MAX_MESSAGE_CHARS: usize = 2000;
 
 /// Names end up in terminals and user lists, so anything that could alter how
 /// surrounding text is displayed is refused.
@@ -22,6 +23,17 @@ pub fn clean_reason(reason: &str) -> String {
         .into()
 }
 
+/// Text messages may have several lines, and emoji that consist of joined characters.
+/// `None` if nothing is left or if it is too long.
+pub fn clean_message(text: &str) -> Option<String> {
+    let text: String = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t' | '\u{200C}'..='\u{200F}') || !invisible(*c))
+        .collect();
+    let text = text.trim();
+    (!text.is_empty() && text.chars().count() <= MAX_MESSAGE_CHARS).then(|| text.to_owned())
+}
+
 fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
@@ -39,6 +51,17 @@ mod tests {
         }
         for bad in ["", " a", "a\nb", "\u{1b}[31mred", "evil\u{202E}txt", &"x".repeat(33)] {
             assert!(!valid_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn messages() {
+        assert_eq!(clean_message(" a\r\nb\u{1b}[31m\u{202E} ").unwrap(), "a\nb[31m");
+        let family = "\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(clean_message(family).unwrap(), family);
+        assert_eq!(clean_message(&"ü".repeat(2000)).unwrap().chars().count(), 2000);
+        for bad in ["", " \n ", "\u{202E}", &"x".repeat(2001)] {
+            assert_eq!(clean_message(bad), None, "{bad:?}");
         }
     }
 

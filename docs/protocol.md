@@ -26,6 +26,8 @@ Losing the media connection ends the session as well.
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened` | Deafened implies not speaking |
 | `media_offer` | `sdp` | Once per connection |
+| `send_channel_message` | `channel_id`, `text` | Only to the channel one is in |
+| `send_private_message` | `session_id`, `text` | |
 | `create_channel` | `name`, `temporary` | The creator of a temporary channel joins it |
 | `delete_channel` | `channel_id` | |
 | `move_user` | `session_id`, `channel_id` | |
@@ -49,6 +51,8 @@ unique regardless of case.
 | `user_left` | `session_id` |
 | `user_moved` | `session_id`, `channel_id` |
 | `user_state` | `session_id`, `muted`, `deafened` |
+| `channel_message` | `from`: session id, `channel_id`, `text` |
+| `private_message` | `from`, `to`: session ids, `text` |
 | `channel_created`, `channel_changed` | `channel`: Channel |
 | `channel_removed` | `channel_id` |
 | `permissions` | `server` [name], `channels` [{`channel_id`, `permissions` [name]}] |
@@ -65,10 +69,22 @@ include the receiver. Changes are sent to everyone, including whoever caused the
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
 `invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`,
-`account_required` (the nickname belongs to an account), `too_many_attempts`, `kicked`, `banned`,
+`account_required` (the nickname belongs to an account), `too_many_attempts`, `too_many_messages`, `kicked`, `banned`,
 `permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
 their own. Their `message` is the reason given by the moderator and may be empty.
+
+## Text messages
+
+Senders receive their own messages as well, which confirms the delivery. The text is plain: clients
+must not interpret it as HTML or anything else. It has 1 to 2000 characters and may contain line
+breaks; the server removes other control characters and those that change the writing direction.
+
+`channel_id` protects against surprises: whoever is moved while writing gets `unknown_channel`,
+instead of telling it to the wrong people.
+
+Ten messages may follow each other directly, then one per second. Whatever is above that is not
+delivered and answered with `too_many_messages`. The server neither stores messages nor logs them.
 
 ## Media
 

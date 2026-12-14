@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -42,7 +43,9 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
                          automatic volume
 )";
 
-constexpr const char* kCommands = R"(  /channels              channels and who is in them
+constexpr const char* kCommands = R"(  <text>                 write to everyone in the channel
+  /msg <user id> <text>  write to one person
+  /channels              channels and who is in them
   /join <id>             switch to a channel
   /mute, /deafen         toggle microphone or all sound
   /create <name>         new channel that disappears when it is empty
@@ -137,13 +140,26 @@ public:
     void onWelcome(const ServerState& s) override {
         say("Connected to " + printable(s.serverName) + ". Type /help for commands.");
         describe(s);
+        for (const auto& [id, user] : s.users)
+            labels_[id] = label(user);
     }
     void onVoiceConnected() override { say("Voice is ready."); }
-    void onUserJoined(const User& u) override { say("+ " + label(u) + " connected"); }
-    void onUserLeft(const User& u) override { say("- " + label(u) + " left"); }
+    void onUserJoined(const User& u) override {
+        labels_[u.sessionId] = label(u);
+        say("+ " + label(u) + " connected");
+    }
+    void onUserLeft(const User& u) override {
+        labels_.erase(u.sessionId);
+        say("- " + label(u) + " left");
+    }
     void onUserChanged(const User& u) override {
         say("* " + label(u) + " is in channel " + std::to_string(u.channelId) +
             (u.deafened ? ", deafened" : u.muted ? ", muted" : ""));
+    }
+    void onMessage(const TextMessage& m) override {
+        auto text = m.text;
+        std::replace(text.begin(), text.end(), '\n', ' ');
+        say(labels_[m.from] + (m.to ? " to " + labels_[*m.to] : "") + ": " + printable(text));
     }
     void onError(const std::string&, const std::string& m) override { say("! " + printable(m)); }
     void onClosed(const Closed& closed) override {
@@ -164,6 +180,9 @@ public:
                         (user.deafened ? " deafened" : user.muted ? " muted" : ""));
         }
     }
+
+private:
+    std::map<std::uint32_t, std::string> labels_;
 };
 
 void listDevices(AudioDevices& devices) {
@@ -226,7 +245,14 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
         try {
             if (command.empty()) continue;
             if (command == "/quit") return;
-            if (command == "/help") say(kCommands);
+            if (!command.starts_with('/')) {
+                const auto state = session.state();
+                if (const auto self = state.users.find(state.ownSessionId); self != state.users.end())
+                    session.writeToChannel(self->second.channelId, line);
+            }
+            else if (command == "/msg")
+                session.writeToUser(number<std::uint32_t>(first), rest(line, 2));
+            else if (command == "/help") say(kCommands);
             else if (command == "/channels") Printer::describe(session.state());
             else if (command == "/join") session.join(number<std::uint32_t>(first));
             else if (command == "/mute") session.setState(muted = !muted, deafened);

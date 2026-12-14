@@ -22,6 +22,8 @@ pub type AccountId = u32;
 pub enum Permission {
     Join,
     Speak,
+    /// Text messages: in a channel, or to single people if it is server-wide.
+    Write,
     CreateTemporaryChannels,
     ManageChannels,
     MoveUsers,
@@ -33,9 +35,10 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Join,
         Self::Speak,
+        Self::Write,
         Self::CreateTemporaryChannels,
         Self::ManageChannels,
         Self::MoveUsers,
@@ -48,7 +51,10 @@ impl Permission {
 
     /// Whether rules for a single channel make sense. The others apply to the server.
     pub fn per_channel(self) -> bool {
-        matches!(self, Self::Join | Self::Speak | Self::ManageChannels | Self::MoveUsers)
+        matches!(
+            self,
+            Self::Join | Self::Speak | Self::Write | Self::ManageChannels | Self::MoveUsers
+        )
     }
 }
 
@@ -75,6 +81,16 @@ pub enum ClientMessage {
     SetState {
         muted: bool,
         deafened: bool,
+    },
+    /// Fails if the sender has just been moved elsewhere, so that nothing ends up in a
+    /// channel it was not meant for.
+    SendChannelMessage {
+        channel_id: ChannelId,
+        text: String,
+    },
+    SendPrivateMessage {
+        session_id: SessionId,
+        text: String,
     },
     /// Temporary channels disappear with their last user, and the creator joins at once.
     CreateChannel {
@@ -130,6 +146,18 @@ pub enum ServerMessage {
         session_id: SessionId,
         muted: bool,
         deafened: bool,
+    },
+    /// Goes to everyone in the channel, including the sender.
+    ChannelMessage {
+        from: SessionId,
+        channel_id: ChannelId,
+        text: String,
+    },
+    /// Goes to the receiver and, as a confirmation, to the sender.
+    PrivateMessage {
+        from: SessionId,
+        to: SessionId,
+        text: String,
     },
     ChannelCreated {
         channel: Channel,
@@ -194,6 +222,8 @@ pub enum ErrorCode {
     /// The nickname belongs to an account, whose password is needed.
     AccountRequired,
     TooManyAttempts,
+    /// Text messages came too quickly; this one was not delivered.
+    TooManyMessages,
     Kicked,
     Banned,
     PermissionDenied,

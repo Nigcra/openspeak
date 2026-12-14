@@ -34,8 +34,8 @@ QString ServerAddress::url() const {
 }
 
 bool ServerAddress::isLocal() const {
-    const auto host = parse(*this).host();
-    return host == QStringLiteral("localhost") || QHostAddress{host}.isLoopback();
+    const auto name = parse(*this).host();
+    return name == QStringLiteral("localhost") || QHostAddress{name}.isLoopback();
 }
 
 Settings Settings::load() {

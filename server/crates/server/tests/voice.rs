@@ -149,3 +149,81 @@ async fn guessing_passwords_is_limited() {
     assert_eq!(codes[9], ErrorCode::AuthenticationFailed);
     assert_eq!(codes[10], ErrorCode::TooManyAttempts);
 }
+
+/// The text messages that arrived before the server answered the last request.
+async fn texts(ws: &mut Signaling) -> Vec<(u32, String)> {
+    // Asking for something impossible: the error comes after everything sent before.
+    ws.send(&ClientMessage::Join { channel_id: 99 }).await;
+    let mut texts = vec![];
+    loop {
+        match ws.recv().await.expect("connection closed") {
+            ServerMessage::ChannelMessage { from, text, .. }
+            | ServerMessage::PrivateMessage { from, text, .. } => texts.push((from, text)),
+            ServerMessage::Error { code, .. } => {
+                assert_eq!(code, ErrorCode::UnknownChannel);
+                return texts;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn text_reaches_only_those_it_is_for() {
+    let server = start_server(None).await;
+    let mut people = vec![];
+    for name in ["a", "b", "c"] {
+        let mut ws = Signaling::open(server).await;
+        let ServerMessage::Welcome { session_id, .. } = ws.login(name, None).await else {
+            panic!("not let in");
+        };
+        people.push((session_id, ws));
+    }
+    let [(a_id, mut a), (b_id, mut b), (c_id, mut c)] = people.try_into().ok().unwrap();
+    c.send(&ClientMessage::Join { channel_id: TALK }).await;
+    c.recv_until(|m| matches!(m, ServerMessage::UserMoved { .. }).then_some(())).await;
+
+    let to_channel = |channel_id, text: &str| ClientMessage::SendChannelMessage {
+        channel_id,
+        text: text.into(),
+    };
+    let to_user = |session_id, text: &str| ClientMessage::SendPrivateMessage {
+        session_id,
+        text: text.into(),
+    };
+    a.send(&to_channel(LOBBY, " hello\u{202E}\r\nyou ")).await;
+    let hello = vec![(a_id, "hello\nyou".to_owned())];
+    assert_eq!(texts(&mut a).await, hello);
+    assert_eq!(texts(&mut b).await, hello);
+    assert_eq!(texts(&mut c).await, []);
+
+    a.send(&to_user(c_id, "psst")).await;
+    let psst = vec![(a_id, "psst".to_owned())];
+    assert_eq!(texts(&mut a).await, psst);
+    assert_eq!(texts(&mut b).await, []);
+    assert_eq!(texts(&mut c).await, psst);
+
+    let too_long = "x".repeat(2001);
+    for (message, code) in [
+        (to_channel(TALK, "from outside"), ErrorCode::UnknownChannel),
+        (to_channel(LOBBY, " \n "), ErrorCode::InvalidRequest),
+        (to_channel(LOBBY, &too_long), ErrorCode::InvalidRequest),
+        (to_user(a_id, "to myself"), ErrorCode::NotFound),
+        (to_user(99, "nobody"), ErrorCode::NotFound),
+    ] {
+        a.send(&message).await;
+        assert_eq!(a.error().await, code, "{message:?}");
+    }
+    assert_eq!(texts(&mut b).await, []);
+    assert_eq!(texts(&mut c).await, []);
+
+    // Flooding is stopped, and only for the one who does it.
+    for n in 0..15 {
+        b.send(&to_channel(LOBBY, &n.to_string())).await;
+    }
+    assert_eq!(b.error().await, ErrorCode::TooManyMessages);
+    let received = texts(&mut a).await;
+    assert!((10..15).contains(&received.len()), "{received:?}");
+    a.send(&to_user(b_id, "calm down")).await;
+    assert_eq!(texts(&mut a).await, [(a_id, "calm down".to_owned())]);
+}

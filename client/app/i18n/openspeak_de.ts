@@ -21,6 +21,41 @@
     </message>
 </context>
 <context>
+    <name>openspeak::app::Chat</name>
+    <message>
+        <source>Channel</source>
+        <translation>Channel</translation>
+    </message>
+    <message>
+        <source>Messages</source>
+        <translation>Nachrichten</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>Nachricht</translation>
+    </message>
+    <message>
+        <source>Message to everyone in %1</source>
+        <translation>Nachricht an alle in %1</translation>
+    </message>
+    <message>
+        <source>You cannot write in this channel</source>
+        <translation>In diesem Channel darfst du nicht schreiben</translation>
+    </message>
+    <message>
+        <source>%1 is not connected</source>
+        <translation>%1 ist nicht verbunden</translation>
+    </message>
+    <message>
+        <source>You are not allowed to write messages</source>
+        <translation>Du darfst keine Nachrichten schreiben</translation>
+    </message>
+    <message>
+        <source>Message to %1</source>
+        <translation>Nachricht an %1</translation>
+    </message>
+</context>
+<context>
     <name>openspeak::app::ConnectPage</name>
     <message>
         <source>Connect to a server</source>
@@ -132,6 +167,10 @@
     <message>
         <source>Too many failed attempts. Wait a minute.</source>
         <translation>Zu viele Fehlversuche. Warte eine Minute.</translation>
+    </message>
+    <message>
+        <source>You are writing too quickly. Your last message was not sent.</source>
+        <translation>Du schreibst zu schnell. Deine letzte Nachricht wurde nicht gesendet.</translation>
     </message>
     <message>
         <source>The server does not accept this nickname. Use 1 to 32 characters.</source>
@@ -254,10 +293,6 @@
         <translation>Channels und Personen</translation>
     </message>
     <message>
-        <source>Events</source>
-        <translation>Ereignisse</translation>
-    </message>
-    <message>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
@@ -373,6 +408,10 @@
     <message>
         <source>Volume: %1 %</source>
         <translation>Lautstärke: %1 %</translation>
+    </message>
+    <message>
+        <source>Write message</source>
+        <translation>Nachricht schreiben</translation>
     </message>
     <message>
         <source>Move to</source>

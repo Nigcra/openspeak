@@ -113,6 +113,12 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
             server.hub.set_state(id, muted, deafened);
             Ok(())
         }
+        ClientMessage::SendChannelMessage { channel_id, text } => {
+            server.hub.write_to_channel(id, channel_id, &text)
+        }
+        ClientMessage::SendPrivateMessage { session_id, text } => {
+            server.hub.write_to_user(id, session_id, &text)
+        }
         ClientMessage::CreateChannel { name, temporary } => {
             server.create_channel(id, &name, temporary).await
         }

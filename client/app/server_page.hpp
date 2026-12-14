@@ -7,12 +7,13 @@
 
 class QLabel;
 class QMenu;
-class QPlainTextEdit;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace openspeak::app {
+
+class Chat;
 
 /// Channels, people and what happens on the server we are connected to.
 class ServerPage : public QWidget {
@@ -51,7 +52,7 @@ private:
     QLabel* title_;
     QLabel* status_;
     QTreeWidget* tree_;
-    QPlainTextEdit* log_;
+    Chat* chat_;
     QLabel* hint_;
     QPushButton* microphone_;
     QPushButton* sound_;

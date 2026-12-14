@@ -12,7 +12,8 @@ import { type Page, expect, test } from "@playwright/test";
 
 const root = resolve(import.meta.dirname, "../..");
 const exe = process.platform === "win32" ? ".exe" : "";
-const program = join(root, `server/target/release/openspeak-server${exe}`);
+const program =
+  process.env.OPENSPEAK_SERVER ?? join(root, `server/target/release/openspeak-server${exe}`);
 const bundledPsql = join(root, ".tools/postgres/pgsql/bin/psql.exe");
 const psql = existsSync(bundledPsql) ? bundledPsql : "psql";
 const databaseServer = process.env.OPENSPEAK_TEST_DATABASE_URL ?? "";

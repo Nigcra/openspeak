@@ -15,7 +15,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QPlainTextEdit>
+#include <QTabWidget>
+#include <QTextBrowser>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -32,6 +33,7 @@
 #include <cstdio>
 
 #include "app/main_window.hpp"
+#include "app/chat.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
 
@@ -237,8 +239,74 @@ private Q_SLOTS:
 
         b.connection().close();
         QTRY_VERIFY(!a.tree().contains(QStringLiteral("Ben")));
-        QVERIFY(a.get<QPlainTextEdit>("log")->toPlainText().contains(QStringLiteral("<i>Ben</i>")));
+        QVERIFY(a.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("<i>Ben</i>")));
         QVERIFY(b.error().isEmpty());
+    }
+
+    void peopleWriteToEachOther() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("B&n"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
+        QTRY_VERIFY(a.item(QStringLiteral("B&n")));
+
+        const auto write = [](QLineEdit* input, const QString& text) {
+            QVERIFY(input && input->isEnabled());
+            input->setText(text);
+            QTest::keyClick(input, Qt::Key_Return);
+            QVERIFY(input->text().isEmpty());
+        };
+        const auto text = [](Window& w) { return w.get<QTextBrowser>("log")->toPlainText(); };
+        write(a.get<QLineEdit>("message"),
+              QStringLiteral("<b>hi</b>  see https://example.org/?a=1&b=2, \U0001F469\u200D\U0001F467"));
+        for (auto* w : {&a, &b})
+            QTRY_VERIFY2(text(*w).contains(QStringLiteral(
+                             "Anna: <b>hi</b>  see https://example.org/?a=1&b=2, \U0001F469\u200D\U0001F467")),
+                         qPrintable(text(*w)));
+        const auto html = b.get<QTextBrowser>("log")->toHtml();
+        QVERIFY(html.contains(QStringLiteral("href=\"https://example.org/?a=1&amp;b=2\"")));
+        // Script and file addresses stay text.
+        write(a.get<QLineEdit>("message"), QStringLiteral("javascript:x file:///c:/x"));
+        QTRY_VERIFY(text(b).contains(QStringLiteral("file:///")));
+        QCOMPARE(b.get<QTextBrowser>("log")->toHtml().count(QStringLiteral("href=")), 1);
+
+        // A private message opens a tab, without taking away the one in use.
+        auto* aTabs = a.get<QTabWidget>("conversations");
+        auto* bTabs = b.get<QTabWidget>("conversations");
+        a.get<QLineEdit>("message")->setText(QStringLiteral("half written"));
+        for (const auto& [id, user] : a.connection().server().users)
+            if (user.nickname == "B&n")
+                a.findChild<Chat*>()->openConversation(user);
+        QCOMPARE(aTabs->currentIndex(), 1);
+        write(aTabs->currentWidget()->findChild<QLineEdit*>(), QStringLiteral("psst"));
+        QTRY_COMPARE(bTabs->count(), 2);
+        QCOMPARE(bTabs->currentIndex(), 0);
+        QCOMPARE(bTabs->tabText(1), QStringLiteral("● Anna"));
+        bTabs->setCurrentIndex(1);
+        QCOMPARE(bTabs->tabText(1), QStringLiteral("Anna"));
+        write(bTabs->currentWidget()->findChild<QLineEdit*>(), QStringLiteral("what is it?"));
+        auto* aView = aTabs->widget(1)->findChild<QTextBrowser*>();
+        QTRY_VERIFY(aView->toPlainText().contains(QStringLiteral("B&n: what is it?")));
+        QVERIFY(aView->toPlainText().contains(QStringLiteral("Anna: psst")));
+        QVERIFY(!text(b).contains(QStringLiteral("psst")));
+        QCOMPARE(a.get<QLineEdit>("message")->text(), QStringLiteral("half written"));
+        QCOMPARE(aTabs->tabText(1), QStringLiteral("B&&n"));
+        picture(a, QStringLiteral("11-private"));
+        aTabs->setCurrentIndex(0);
+        picture(a, QStringLiteral("12-chat"));
+
+        // Somebody who is gone cannot be written to, nor can a guest who takes the name.
+        b.connection().close();
+        auto* input = aTabs->widget(1)->findChild<QLineEdit*>();
+        QTRY_VERIFY(!input->isEnabled());
+        Window c;
+        c.login(port_, QStringLiteral("B&n"));
+        QTRY_VERIFY(a.item(QStringLiteral("B&n")));
+        QVERIFY(!input->isEnabled());
+        Q_EMIT aTabs->tabCloseRequested(1);
+        Q_EMIT aTabs->tabCloseRequested(0);
+        QCOMPARE(aTabs->count(), 1);
     }
 
     void comesBackAfterAnInterruption() {
@@ -307,9 +375,9 @@ private Q_SLOTS:
 
         // Everybody is offered what they may do, and nothing else.
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
-        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 0);
+        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 1);
         QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 2);
-        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 3);
+        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 4);
         QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 3);
         QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 2);
 

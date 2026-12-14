@@ -29,6 +29,7 @@ struct Channel {
 namespace permission {
 inline constexpr const char* kJoin = "join";
 inline constexpr const char* kSpeak = "speak";
+inline constexpr const char* kWrite = "write";  ///< Server-wide it covers private messages.
 inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
 inline constexpr const char* kManageChannels = "manage_channels";
 inline constexpr const char* kMoveUsers = "move_users";
@@ -57,6 +58,12 @@ struct ServerState {
     Permissions permissions;
 };
 
+struct TextMessage {
+    std::uint32_t from = 0;
+    std::optional<std::uint32_t> to;  ///< Missing if it is for everyone in our channel.
+    std::string text;
+};
+
 enum class CloseReason {
     Refused,           ///< The server did not let us in or threw us out; `code` says why.
     Unreachable,
@@ -83,6 +90,8 @@ public:
     virtual void onUserJoined(const User&) {}
     virtual void onUserLeft(const User&) {}
     virtual void onUserChanged(const User&) {}
+    /// Includes what we have written ourselves.
+    virtual void onMessage(const TextMessage&) {}
     /// Channels or our permissions are different from before.
     virtual void onServerChanged(const ServerState&) {}
     /// Something we asked for did not work. `code` is empty for errors of our own.
@@ -116,6 +125,9 @@ public:
 
     void join(std::uint32_t channelId);
     void setState(bool muted, bool deafened);
+    /// Fails if we are not in that channel any more.
+    void writeToChannel(std::uint32_t channelId, const std::string& text);
+    void writeToUser(std::uint32_t sessionId, const std::string& text);
     void createChannel(const std::string& name, bool temporary);
     void deleteChannel(std::uint32_t channelId);
     void moveUser(std::uint32_t sessionId, std::uint32_t channelId);

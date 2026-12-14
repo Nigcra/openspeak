@@ -52,6 +52,8 @@ public:
     bool can(const char* permission, std::uint32_t channel) const {
         return server_.permissions.can(permission, channel);
     }
+    void writeToChannel(const QString& text);  ///< The one we are in.
+    void writeTo(std::uint32_t sessionId, const QString& text);
     void createChannel(const QString& name, bool temporary);
     void deleteChannel(std::uint32_t channelId);
     void move(const User& user, std::uint32_t channelId);
@@ -69,6 +71,7 @@ Q_SIGNALS:
     void userJoined(const openspeak::User& user);
     void userLeft(const openspeak::User& user);
     void userMoved(const openspeak::User& user, std::uint32_t fromChannel);
+    void messageReceived(const openspeak::TextMessage& message);
     void problem(const QString& message);
     /// The connection ended for good. `reason` is empty if the user wanted it.
     void closed(const QString& reason);

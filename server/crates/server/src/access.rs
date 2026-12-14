@@ -68,7 +68,12 @@ pub struct Ban {
 impl Access {
     /// For servers without a database: no accounts, and everyone may talk.
     pub fn open(channels: &[String]) -> Self {
-        let allowed = [Permission::Join, Permission::Speak, Permission::CreateTemporaryChannels];
+        let allowed = [
+            Permission::Join,
+            Permission::Speak,
+            Permission::Write,
+            Permission::CreateTemporaryChannels,
+        ];
         Self {
             channels: (1..)
                 .zip(channels)

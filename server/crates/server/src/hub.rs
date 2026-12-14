@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use openspeak_media::{MediaHandle, Route};
 use openspeak_protocol::{
@@ -13,12 +14,16 @@ use tokio::sync::mpsc;
 
 use crate::access::{Access, Ban};
 use crate::refusal::{DENIED, Refusal, refuse};
-use crate::text::valid_name;
+use crate::text::{clean_message, valid_name};
 
 /// Messages a client may have outstanding before it is considered stuck.
 pub const OUTBOX_CAPACITY: usize = 256;
 /// Ids from here on are temporary channels, smaller ones come from the database.
 const FIRST_TEMPORARY: ChannelId = 1 << 31;
+
+/// Text messages somebody may send at once, and how long until one more is possible.
+const MESSAGE_BURST: u32 = 10;
+const MESSAGE_INTERVAL: Duration = Duration::from_secs(1);
 
 const UNKNOWN_CHANNEL: Refusal = refuse(ErrorCode::UnknownChannel, "no such channel");
 const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not connected any more");
@@ -43,6 +48,8 @@ struct Session {
     ip: IpAddr,
     /// The last `Permissions` message, to send only changes.
     permissions: Option<ServerMessage>,
+    /// When all text messages sent so far are paid off, see `MESSAGE_INTERVAL`.
+    messages_until: Instant,
     /// Dropping this ends the connection.
     outbox: mpsc::Sender<ServerMessage>,
 }
@@ -142,7 +149,13 @@ impl Hub {
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
         self.media.set_route(id, route(&state.access, &user));
-        let session = Session { user, ip, permissions: None, outbox: outbox.clone() };
+        let session = Session {
+            user,
+            ip,
+            permissions: None,
+            messages_until: Instant::now(),
+            outbox: outbox.clone(),
+        };
         state.sessions.insert(id, session);
 
         let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
@@ -239,6 +252,37 @@ impl Hub {
         self.media.set_route(id, route(&state.access, &user));
         self.broadcast(&mut state, &ServerMessage::UserState { session_id: id, muted, deafened });
         self.settle(&mut state);
+    }
+
+    /// Text for everyone in the channel the sender is in. Nothing is stored or logged.
+    pub fn write_to_channel(
+        &self,
+        by: SessionId,
+        channel_id: ChannelId,
+        text: &str,
+    ) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        if state.sessions.get(&by).is_none_or(|s| s.user.channel_id != channel_id) {
+            return Err(refuse(ErrorCode::UnknownChannel, "you are not in this channel any more"));
+        }
+        let text = state.accept_message(by, Some(channel_id), text)?;
+        let message = ServerMessage::ChannelMessage { from: by, channel_id, text };
+        self.send(&mut state, &message, |user| user.channel_id == channel_id);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// Text for one person, wherever they are. The sender gets it back as a confirmation.
+    pub fn write_to_user(&self, by: SessionId, to: SessionId, text: &str) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        if by == to || !state.sessions.contains_key(&to) {
+            return Err(UNKNOWN_USER);
+        }
+        let text = state.accept_message(by, None, text)?;
+        let message = ServerMessage::PrivateMessage { from: by, to, text };
+        self.send(&mut state, &message, |user| [by, to].contains(&user.session_id));
+        self.settle(&mut state);
+        Ok(())
     }
 
     /// Safe to call more than once for the same session.
@@ -368,21 +412,27 @@ impl Hub {
         }
     }
 
-    /// A client that does not keep up is dropped instead of slowing everyone down.
     fn broadcast(&self, state: &mut State, message: &ServerMessage) {
-        let mut pending = vec![message.clone()];
-        while let Some(message) = pending.pop() {
-            let stuck: Vec<_> = state
-                .sessions
-                .iter()
-                .filter(|(_, s)| s.outbox.try_send(message.clone()).is_err())
-                .map(|(id, _)| *id)
-                .collect();
-            for session_id in stuck {
-                state.sessions.remove(&session_id);
-                self.media.disconnect(session_id);
-                pending.push(ServerMessage::UserLeft { session_id });
+        self.send(state, message, |_| true);
+    }
+
+    /// A client that does not keep up is dropped instead of slowing everyone down.
+    fn send(&self, state: &mut State, message: &ServerMessage, to: impl Fn(&User) -> bool) {
+        let mut stuck: Vec<_> = state
+            .sessions
+            .iter()
+            .filter(|(_, s)| to(&s.user) && s.outbox.try_send(message.clone()).is_err())
+            .map(|(id, _)| *id)
+            .collect();
+        while let Some(session_id) = stuck.pop() {
+            if state.sessions.remove(&session_id).is_none() {
+                continue;
             }
+            self.media.disconnect(session_id);
+            let left = ServerMessage::UserLeft { session_id };
+            let more =
+                state.sessions.iter().filter(|(_, s)| s.outbox.try_send(left.clone()).is_err());
+            stuck.extend(more.map(|(id, _)| *id));
         }
     }
 
@@ -407,6 +457,31 @@ impl State {
             .chain(temporary)
             .map(|(id, name, temporary)| Channel { id: *id, name: name.clone(), temporary })
             .collect()
+    }
+
+    /// Checks a text message and returns what to deliver. Without channel it is private.
+    fn accept_message(
+        &mut self,
+        by: SessionId,
+        channel: Option<ChannelId>,
+        text: &str,
+    ) -> Result<String, Refusal> {
+        if !self.can(by, Permission::Write, channel) {
+            return Err(DENIED);
+        }
+        let text = clean_message(text)
+            .ok_or(refuse(ErrorCode::InvalidRequest, "messages have 1 to 2000 characters"))?;
+        let session = self.sessions.get_mut(&by).ok_or(UNKNOWN_USER)?;
+        let now = Instant::now();
+        let until = session.messages_until.max(now) + MESSAGE_INTERVAL;
+        if until > now + MESSAGE_INTERVAL * MESSAGE_BURST {
+            return Err(refuse(
+                ErrorCode::TooManyMessages,
+                "you are writing too quickly, wait a moment",
+            ));
+        }
+        session.messages_until = until;
+        Ok(text)
     }
 
     fn can(&self, id: SessionId, permission: Permission, channel: Option<ChannelId>) -> bool {

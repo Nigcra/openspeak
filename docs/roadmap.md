@@ -13,13 +13,21 @@ The order puts technical risk first. Each step should leave something usable.
    wins, audit log, bans, permanent and temporary channels, HTTP API.
 5. **Administration** (mostly done): web interface (React) on top of the HTTP API, Docker
    image. Still open: an example dashboard for the Prometheus metrics.
-6. **Features**: whisper, private messages, file transfer, AFK detection, bot API.
+6. **Features**:
+   - text messages in channels and between two people (done)
+   - subchannels: channels inside channels, and how they take over permissions
+   - whisper
+   - AFK detection
+   - screen sharing: video next to voice in the media plane, with limits for bandwidth
+   - file transfer
+   - bot API
 
 ## Known limits of the current state
 
 - Only IPv4 has been tested, and the server advertises a single address.
 - Failed logins are limited, but not the number of connections or signaling messages.
 - Without a database, channels are fixed at startup, and nothing is stored.
+- Text messages are gone when the program is closed, and there is no way to ignore somebody.
 - People cannot register themselves. They change their password in the web interface.
 - The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
   card yet. It has no global push-to-talk.

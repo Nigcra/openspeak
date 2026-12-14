@@ -44,9 +44,13 @@ impl Database {
     }
 
     async fn open(&self) -> Store {
-        let (base, _) = self.server.rsplit_once('/').unwrap();
         let channels = ["Lobby".to_owned(), "Talk".to_owned()];
-        Store::open(&format!("{base}/{}", self.name), &channels).await.unwrap()
+        Store::open(&self.url(), &channels).await.unwrap()
+    }
+
+    fn url(&self) -> String {
+        let (base, _) = self.server.rsplit_once('/').unwrap();
+        format!("{base}/{}", self.name)
     }
 
     async fn drop(self) {
@@ -364,6 +368,40 @@ async fn nobody_can_raise_their_own_rights() {
         assert!(log.contains(action), "{action} is missing: {log}");
     }
     assert!(!log.contains("argon2") && !log.contains("another password"), "{log}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn existing_servers_let_those_write_who_may_speak() {
+    let Some(db) = Database::create().await else { return };
+    // The state before text messages existed.
+    let mut old = sqlx::migrate!();
+    old.migrations = old.migrations[..1].to_vec().into();
+    let pool = sqlx::PgPool::connect(&db.url()).await.unwrap();
+    old.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO channel (name, inherit) VALUES ('Lobby', true), ('Private', false);
+         INSERT INTO account (name, name_key, password_hash) VALUES ('Muted', 'muted', ''),
+             ('Member', 'member', '');
+         INSERT INTO permission_rule (account_id, channel_id, permission, allow)
+         VALUES (1, NULL, 'speak', false), (2, 2, 'speak', true)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let access = db.open().await.load().await.unwrap();
+    for (account, channel, allowed) in [
+        (None, None, true),
+        (None, Some(2), false),
+        (Some(1), None, false),
+        (Some(2), None, true),
+        (Some(2), Some(2), true),
+    ] {
+        let may_write = access.can(account, Permission::Write, channel);
+        assert_eq!(may_write, allowed, "{account:?} in {channel:?}");
+    }
     db.drop().await;
 }
 

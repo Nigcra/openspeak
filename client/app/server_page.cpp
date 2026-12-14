@@ -12,16 +12,15 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSet>
 #include <QSlider>
 #include <QSplitter>
-#include <QTime>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
+#include "app/chat.hpp"
 #include "app/icons.hpp"
 
 namespace openspeak::app {
@@ -71,17 +70,13 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree_->setIconSize({18, 18});
     tree_->setUniformRowHeights(true);
 
-    log_ = new QPlainTextEdit;
-    log_->setReadOnly(true);
-    log_->setMaximumBlockCount(1000);
-    log_->setAccessibleName(tr("Events"));
-    log_->setObjectName("log");
+    chat_ = new Chat{connection_};
 
     auto* splitter = new QSplitter{Qt::Vertical};
     splitter->addWidget(tree_);
-    splitter->addWidget(log_);
-    splitter->setStretchFactor(0, 4);
-    splitter->setStretchFactor(1, 1);
+    splitter->addWidget(chat_);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 2);
     splitter->setChildrenCollapsible(false);
 
     hint_ = new QLabel;
@@ -147,12 +142,11 @@ void ServerPage::setTransmitHint(const QString& hint) {
 }
 
 void ServerPage::log(const QString& text) {
-    // Plain text: names must not be able to add formatting.
-    log_->appendPlainText(QTime::currentTime().toString(QStringLiteral("HH:mm  ")) + text);
+    chat_->addEvent(text);
 }
 
 void ServerPage::clear() {
-    log_->clear();
+    chat_->clear();
 }
 
 void ServerPage::changeEvent(QEvent* event) {
@@ -283,8 +277,15 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, bool sp
 }
 
 void ServerPage::joinSelected(QTreeWidgetItem* item) {
-    if (item && item->type() == kChannel)
-        connection_.join(item->data(0, kIdRole).toUInt());
+    if (!item)
+        return;
+    const auto id = item->data(0, kIdRole).toUInt();
+    const auto& server = connection_.server();
+    if (item->type() == kChannel)
+        connection_.join(id);
+    else if (const auto user = server.users.find(id);
+             user != server.users.end() && id != server.ownSessionId)
+        chat_->openConversation(user->second);
 }
 
 void ServerPage::fillMenu(QMenu& menu, const QTreeWidgetItem* item) {
@@ -348,6 +349,10 @@ void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
     auto* volume = new QWidgetAction{&menu};
     volume->setDefaultWidget(panel);
     menu.addAction(volume);
+
+    auto* write = menu.addAction(tr("Write message"));
+    write->setEnabled(connection_.can(permission::kWrite));
+    connect(write, &QAction::triggered, this, [this, user] { chat_->openConversation(user); });
 
     if (connection_.can(permission::kMoveUsers, user.channelId)) {
         auto* targets = new QMenu{tr("Move to"), &menu};

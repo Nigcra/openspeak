@@ -66,6 +66,9 @@ struct Connection::Listener : SessionListener {
             Q_EMIT c.stateChanged();
         });
     }
+    void onMessage(const TextMessage& message) override {
+        post([message](Connection& c) { Q_EMIT c.messageReceived(message); });
+    }
     void onError(const std::string& code, const std::string& message) override {
         post([code, message](Connection& c) { Q_EMIT c.problem(c.describe(code, message)); });
     }
@@ -119,6 +122,16 @@ void Connection::join(std::uint32_t channelId) {
     wantedChannel_ = channelId;
     if (session_)
         session_->join(channelId);
+}
+
+void Connection::writeToChannel(const QString& text) {
+    if (const auto* user = self(); user && session_)
+        session_->writeToChannel(user->channelId, text.toStdString());
+}
+
+void Connection::writeTo(std::uint32_t sessionId, const QString& text) {
+    if (session_)
+        session_->writeToUser(sessionId, text.toStdString());
 }
 
 void Connection::createChannel(const QString& name, bool temporary) {
@@ -267,6 +280,8 @@ QString Connection::describe(const std::string& code, const std::string& message
         return tr("This name belongs to an account. If it is yours, log in with your account.");
     if (code == "too_many_attempts")
         return tr("Too many failed attempts. Wait a minute.");
+    if (code == "too_many_messages")
+        return tr("You are writing too quickly. Your last message was not sent.");
     if (code == "invalid_nickname")
         return tr("The server does not accept this nickname. Use 1 to 32 characters.");
     if (code == "nickname_in_use")

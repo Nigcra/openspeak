@@ -1,7 +1,7 @@
 # Accounts and permissions
 
 Accounts need a PostgreSQL database (`--database-url`). Without one, everybody is a guest who
-may join, speak and create temporary channels.
+may join, speak, write and create temporary channels.
 
 ## Who somebody is
 
@@ -18,6 +18,7 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 |---|---|---|
 | `join` | yes | Enter a channel |
 | `speak` | yes | Be heard |
+| `write` | yes | Write to everyone in a channel. Server-wide it also covers private messages |
 | `manage_channels` | yes | Create, rename and delete channels |
 | `move_users` | yes | Move others; needed in both channels |
 | `create_temporary_channels` | | Create channels that disappear when empty |
@@ -44,7 +45,7 @@ overruled.** This keeps the answer to "why can't they do this?" short: look for 
 for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
-*allow* rules no longer count there; then allow `join` and `speak` to those who should get in.
+*allow* rules no longer count there; then allow `join`, `speak` and `write` to those who should get in.
 Server-wide denies still count. This also applies to admins, who can add a rule for themselves.
 
 Example: members only in a channel, but Bob may not speak anywhere:
@@ -52,7 +53,7 @@ Example: members only in a channel, but Bob may not speak anywhere:
 | For | Where | Rule |
 |---|---|---|
 | *(channel with `inherit` off)* | | |
-| group Members | the channel | allow `join`, allow `speak` |
+| group Members | the channel | allow `join`, allow `speak`, allow `write` |
 | account Bob | server-wide | deny `speak` |
 
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
