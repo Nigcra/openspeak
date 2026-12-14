@@ -262,9 +262,11 @@ private Q_SLOTS:
 
     void accountsHaveRights() {
         const auto url = qEnvironmentVariable("OPENSPEAK_TEST_DATABASE_URL");
-        const auto psql = QStandardPaths::findExecutable(
+        auto psql = QStandardPaths::findExecutable(
             QStringLiteral("psql"),
             {QStringLiteral(OPENSPEAK_SOURCE_DIR "/../.tools/postgres/pgsql/bin")});
+        if (psql.isEmpty())
+            psql = QStandardPaths::findExecutable(QStringLiteral("psql"));
         if (url.isEmpty() || psql.isEmpty())
             QSKIP("no database");
         const auto name = QStringLiteral("openspeak_test_") + QUuid::createUuid().toString(QUuid::Id128);

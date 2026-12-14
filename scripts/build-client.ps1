@@ -1,4 +1,7 @@
 # Builds and tests the client on Windows. Fetches vcpkg and Qt into .tools on first use.
+#
+# With OPENSPEAK_TRIPLET=x64-windows-static-md-release, dependencies are built without their
+# debug variant, which takes half the time.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 
@@ -12,10 +15,14 @@ $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') +
     ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 
 $vcpkg = Join-Path $root '.tools\vcpkg'
+if (-not (Test-Path (Join-Path $vcpkg '.git'))) { Invoke-Checked git @('init', '--quiet', $vcpkg) }
+# One commit instead of the whole history: the one vcpkg.json asks for.
+$baseline = (Get-Content -Raw (Join-Path $root 'client\vcpkg.json') | ConvertFrom-Json).'builtin-baseline'
+if (($baseline | git -C $vcpkg cat-file --batch-check) -notlike '* commit *') {
+    Invoke-Checked git @('-C', $vcpkg, 'fetch', '--quiet', '--depth', '1', 'https://github.com/microsoft/vcpkg', $baseline)
+    Invoke-Checked git @('-C', $vcpkg, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
+}
 if (-not (Test-Path (Join-Path $vcpkg 'vcpkg.exe'))) {
-    if (-not (Test-Path $vcpkg)) {
-        Invoke-Checked git @('clone', 'https://github.com/microsoft/vcpkg', $vcpkg)
-    }
     Invoke-Checked (Join-Path $vcpkg 'bootstrap-vcpkg.bat') @('-disableMetrics')
 }
 
@@ -42,7 +49,9 @@ $env:VCPKG_ROOT = $vcpkg
 
 Push-Location (Join-Path $root 'client')
 try {
-    Invoke-Checked cmake @('--preset', 'windows')
+    $options = @('--preset', 'windows')
+    if ($env:OPENSPEAK_TRIPLET) { $options += "-DVCPKG_TARGET_TRIPLET=$env:OPENSPEAK_TRIPLET" }
+    Invoke-Checked cmake $options
     Invoke-Checked cmake @('--build', '--preset', 'windows')
     if (Test-Path (Join-Path $root '.tools\postgres\data\PG_VERSION')) {
         $env:OPENSPEAK_TEST_DATABASE_URL = & (Join-Path $PSScriptRoot 'postgres.ps1') start

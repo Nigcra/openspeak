@@ -7,12 +7,12 @@ The order puts technical risk first. Each step should leave something usable.
    time stretching, tests with simulated networks. Still open: listening tests with real
    voices and rooms, and latency measured including sound cards.
 3. **Desktop client** (done for Windows): Qt 6 on top of `openspeak_core`, settings,
-   reconnecting, German translation. Still open: Linux build with global push-to-talk,
-   continuous integration, installer.
+   reconnecting, German translation, automatic builds for Windows and Linux. Still open:
+   global push-to-talk on Linux, installer.
 4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
    wins, audit log, bans, permanent and temporary channels, HTTP API.
-5. **Administration** (mostly done): web interface (React) on top of the HTTP API. Still open:
-   Docker image, an example dashboard for the Prometheus metrics.
+5. **Administration** (mostly done): web interface (React) on top of the HTTP API, Docker
+   image. Still open: an example dashboard for the Prometheus metrics.
 6. **Features**: whisper, private messages, file transfer, AFK detection, bot API.
 
 ## Known limits of the current state
@@ -21,6 +21,7 @@ The order puts technical risk first. Each step should leave something usable.
 - Failed logins are limited, but not the number of connections or signaling messages.
 - Without a database, channels are fixed at startup, and nothing is stored.
 - People cannot register themselves. They change their password in the web interface.
-- The Linux client has not been built or tested yet.
+- The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
+  card yet. It has no global push-to-talk.
 - The device opened by default follows the system, but a device that is unplugged while
   selected explicitly is not replaced automatically.

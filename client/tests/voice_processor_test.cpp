@@ -33,7 +33,7 @@ TEST_CASE("echo of the speakers is removed") {
     // The room: 45 ms later, quieter and with two reflections.
     std::vector<float> microphone(far.size());
     for (std::size_t i = 0; i < far.size(); ++i)
-        for (const auto [delay, gain] : {std::pair{2160u, 0.3f}, {2700u, 0.12f}, {3900u, 0.05f}})
+        for (const auto& [delay, gain] : {std::pair{2160u, 0.3f}, {2700u, 0.12f}, {3900u, 0.05f}})
             if (i >= delay)
                 microphone[i] += gain * far[i - delay];
     const float before = level(microphone, 5 * kSecond);

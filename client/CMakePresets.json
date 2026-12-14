@@ -20,7 +20,10 @@
     {
       "name": "linux",
       "inherits": "base",
-      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-linux" },
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-linux",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../.tools/qt/6.10.3/gcc_64"
+      },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     }
   ],

@@ -13,6 +13,9 @@ vcpkg_from_gitlab(
 vcpkg_replace_string("${SOURCE_PATH}/meson.build" "  dependency('absl_bad_optional_access'),\n" "")
 vcpkg_replace_string("${SOURCE_PATH}/meson.build" "subdir('examples')" "")
 
+# GCC needs this include, other compilers get it by chance.
+vcpkg_replace_string("${SOURCE_PATH}/webrtc/rtc_base/trace_event.h" "#include <string>" "#include <cstdint>\n#include <string>")
+
 # absl::Nullable<X> and absl::Nonnull<X> were mere annotations for X. Newer Abseil
 # versions dropped them.
 file(GLOB_RECURSE sources "${SOURCE_PATH}/webrtc/*.h" "${SOURCE_PATH}/webrtc/*.cc")

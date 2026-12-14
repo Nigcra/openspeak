@@ -49,9 +49,14 @@ The first run downloads Qt, builds all other dependencies and takes a while:
 powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
 ```
 
-**Client on Linux**: the presets exist, but this has not been tested yet. Clone vcpkg to
-`.tools/vcpkg`, bootstrap it, install Qt 6.8 or newer, then run `cmake --preset linux` and
-`cmake --build --preset linux` in `client/`.
+**Client on Linux** (tested on Ubuntu 24.04; global push-to-talk does not work there yet). The
+first run downloads Qt and builds all other dependencies, too:
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config git curl zip unzip python3-venv \
+    libgl-dev libegl-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3
+scripts/build-client.sh
+```
 
 ## Try it
 
@@ -103,6 +108,9 @@ and right-click channels and people to manage them. Everything else, such as acc
 and permissions, is at `http://127.0.0.1:9870/` in the browser, or `https://` with TLS.
 [docs/permissions.md](docs/permissions.md) explains how permissions work.
 
+With Docker, [compose.yaml](compose.yaml) runs server and database together. The comment at its
+top says which settings it needs.
+
 To try this on Windows without installing PostgreSQL, `scripts\postgres.ps1` downloads one into
 `.tools`, starts it and prints its URL.
 
@@ -114,6 +122,9 @@ To try this on Windows without installing PostgreSQL, `scripts\postgres.ps1` dow
 cd server && cargo test                 # includes real WebRTC sessions
 ```
 
+[GitHub Actions](.github/workflows) runs these tests as well: server and web interface on Linux,
+the client on Linux and, for pull requests, version tags and on demand, on Windows.
+
 Tests with a database are skipped unless `OPENSPEAK_TEST_DATABASE_URL` is set, see
 `server/crates/server/tests/database.rs`.
 
@@ -121,7 +132,7 @@ Tests with a database are skipped unless `OPENSPEAK_TEST_DATABASE_URL` is set, s
 scripts\test-server.ps1                 # server tests, including those with a database
 scripts\build-web.ps1 -Test             # web interface in a real browser (Edge)
 scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
-scripts\e2e.ps1                         # C++ clients against the server, with and without TLS
+scripts\e2e.ps1                         # C++ clients against the server, with and without TLS (Linux: e2e.sh)
 ```
 
 ## Translate
