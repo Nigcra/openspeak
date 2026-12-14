@@ -1,11 +1,13 @@
 //! The HTTP API for administration, documented in `docs/api.md`.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, State};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
@@ -31,9 +33,11 @@ pub fn routes() -> Router<Arc<Server>> {
     Router::new()
         .route("/login", post(login).delete(logout))
         .route("/me", get(me))
+        .route("/status", get(status))
         .route("/me/password", put(change_own_password))
         .route("/accounts", get(accounts).post(create_account))
         .route("/accounts/{id}", patch(edit_account).delete(delete_account))
+        .route("/accounts/{id}/permissions", get(explain_permissions))
         .route("/accounts/{id}/groups/{group}", put(add_to_group).delete(remove_from_group))
         .route("/groups", get(groups).post(create_group))
         .route("/groups/{id}", patch(rename_group).delete(delete_group))
@@ -43,6 +47,11 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/bans", get(bans).post(ban))
         .route("/bans/{id}", delete(unban))
         .route("/audit", get(audit))
+        .layer(map_response(|mut answer: Response| async {
+            let never = HeaderValue::from_static("no-store");
+            answer.headers_mut().insert(header::CACHE_CONTROL, never);
+            answer
+        }))
 }
 
 impl IntoResponse for Refusal {
@@ -163,6 +172,47 @@ async fn me(State(server): Shared, User(id): User) -> Json<Value> {
             "channels": access.exceptions(Some(id)),
         })
     }))
+}
+
+/// What everyone connected to the voice server can see as well.
+async fn status(State(server): Shared, _: User) -> Json<Value> {
+    let (name, max_users, channels, users) = server.hub.overview();
+    let slowest = server.hub.media().stats().forward_micros_max.load(Relaxed);
+    Json(json!({
+        "name": name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptime": server.started.elapsed().as_secs(),
+        "max_users": max_users,
+        "channels": channels,
+        "users": users,
+        "slowest_forward_micros": slowest,
+    }))
+}
+
+#[derive(Deserialize)]
+struct Place {
+    channel_id: Option<ChannelId>,
+}
+
+/// Answers "why can they do this?" with the rule that decides, if there is one.
+async fn explain_permissions(
+    State(server): Shared,
+    user: User,
+    Path(account): Path<AccountId>,
+    Query(Place { channel_id }): Query<Place>,
+) -> Result<Json<Value>> {
+    user.read(&server, &[Permission::ManagePermissions], |access| {
+        if !access.accounts.contains_key(&account) {
+            return Err(NOT_FOUND);
+        }
+        let explain = |permission: Permission| {
+            let rule = access.decide(Some(account), permission, channel_id);
+            let allowed = rule.is_some_and(|r| r.allow);
+            json!({ "permission": permission, "allowed": allowed, "rule": rule })
+        };
+        let relevant = |p: &Permission| channel_id.is_none() || p.per_channel();
+        Ok(Json(Permission::ALL.into_iter().filter(relevant).map(explain).collect()))
+    })?
 }
 
 #[derive(Deserialize)]

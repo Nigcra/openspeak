@@ -1,0 +1,169 @@
+// Client for the HTTP API of the server, see docs/api.md.
+
+import { useCallback, useEffect, useState } from "react";
+import { errorText, t } from "./i18n";
+
+export const permissions = [
+  "join",
+  "speak",
+  "manage_channels",
+  "move_users",
+  "create_temporary_channels",
+  "kick",
+  "ban",
+  "manage_accounts",
+  "manage_permissions",
+  "view_audit_log",
+] as const;
+export type Permission = (typeof permissions)[number];
+/// The others apply to the whole server only.
+export const channelPermissions: readonly Permission[] = permissions.slice(0, 4);
+
+export type Subject =
+  | { kind: "everyone" }
+  | { kind: "group"; id: number }
+  | { kind: "account"; id: number };
+export interface Rule {
+  subject: Subject;
+  channel_id: number | null;
+  permission: Permission;
+  allow: boolean;
+}
+export interface Me {
+  id: number;
+  name: string;
+  permissions: Permission[];
+}
+export interface Account {
+  id: number;
+  name: string;
+  disabled: boolean;
+  groups: number[];
+}
+export interface Group {
+  id: number;
+  name: string;
+}
+export interface Channel {
+  id: number;
+  name: string;
+  inherit: boolean;
+}
+export interface Ban {
+  id: number;
+  name: string;
+  account_id: number | null;
+  ip: string | null;
+  reason: string;
+  expires_at: number | null;
+}
+export interface AuditEntry {
+  id: number;
+  at: number;
+  actor_id: number | null;
+  actor: string;
+  action: string;
+  target: string;
+  details: Record<string, unknown>;
+}
+export interface Status {
+  name: string;
+  version: string;
+  uptime: number;
+  max_users: number;
+  slowest_forward_micros: number;
+  channels: { id: number; name: string; temporary: boolean }[];
+  users: {
+    session_id: number;
+    nickname: string;
+    account_id: number | null;
+    channel_id: number;
+    muted: boolean;
+    deafened: boolean;
+  }[];
+}
+export interface Explanation {
+  permission: Permission;
+  allowed: boolean;
+  rule: Rule | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// Forgotten with the browser tab. The page loads no foreign code that could read it.
+const TOKEN = "openspeak-token";
+let onLogout = () => {};
+
+export const loggedIn = () => sessionStorage.getItem(TOKEN) !== null;
+export const whenLoggedOut = (handler: () => void) => {
+  onLogout = handler;
+};
+export const forgetLogin = () => {
+  sessionStorage.removeItem(TOKEN);
+  onLogout();
+};
+
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = sessionStorage.getItem(TOKEN);
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  let answer: Response;
+  try {
+    answer = await fetch(`/api/v1${path}`, { method, headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError("unreachable", t("The server cannot be reached."));
+  }
+  if (answer.ok) return answer.status === 204 ? (undefined as T) : ((await answer.json()) as T);
+  const { error } = (await answer.json().catch(() => ({}))) as {
+    error?: { code: string; message: string };
+  };
+  const code = error?.code ?? "unknown";
+  if (token && (code === "not_authenticated" || code === "banned")) forgetLogin();
+  throw new ApiError(code, errorText(code, error?.message ?? answer.statusText));
+}
+
+export async function login(name: string, password: string) {
+  sessionStorage.removeItem(TOKEN);
+  const { token } = await call<{ token: string }>("POST", "/login", { name, password });
+  sessionStorage.setItem(TOKEN, token);
+}
+
+export async function logout() {
+  await call("DELETE", "/login").catch(() => {});
+  forgetLogin();
+}
+
+/// Loads `path`, again when it changes, on `reload`, and every `seconds` if given.
+/// With `null`, nothing is loaded.
+export function useData<T>(path: string | null, seconds?: number) {
+  const [state, setState] = useState<{ path: string | null; data?: T; error?: string }>({ path });
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (path === null) return;
+    let current = true;
+    call<T>("GET", path).then(
+      (data) => current && setState({ path, data }),
+      (e: Error) => current && setState((s) => ({ ...s, path, error: e.message })),
+    );
+    return () => {
+      current = false;
+    };
+  }, [path, round]);
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = setInterval(() => document.hidden || setRound((r) => r + 1), seconds * 1000);
+    return () => clearInterval(timer);
+  }, [seconds]);
+  const reload = useCallback(() => setRound((r) => r + 1), []);
+  // Data of another path would be shown under the wrong heading.
+  const { data, error } = state.path === path ? state : { data: undefined, error: undefined };
+  return { data, error, reload };
+}

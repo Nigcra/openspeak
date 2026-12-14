@@ -37,6 +37,8 @@ person that are server-wide or for the channel in question:
 2. Otherwise, if any of them allows, the answer is yes.
 3. Otherwise the answer is no.
 
+The web interface shows the result for an account together with the rule that decides.
+
 The order of rules does not matter, and neither does how specific they are: **a deny cannot be
 overruled.** This keeps the answer to "why can't they do this?" short: look for a deny, then
 for a missing allow.

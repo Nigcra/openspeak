@@ -6,6 +6,10 @@
 /client/vcpkg_installed/
 /client/CMakeUserPresets.json
 
+# Web interface
+/web/node_modules/
+/web/dist/
+
 # Local tooling, secrets and recordings
 /.tools/
 *.pem

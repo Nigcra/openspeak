@@ -43,6 +43,17 @@ The specification planned a separate login over HTTPS. The voice client logs in 
 WebSocket instead, which uses the same TLS connection and saves a step; the HTTP API has its own
 login.
 
+## Web interface
+
+`web` is a React application that uses the HTTP API and nothing else, so it cannot do more than
+its user. The server build embeds the finished files (`build.rs`), which keeps the server a
+single program; Node.js is needed for building only. A content security policy allows no scripts
+but these files, and no other site can embed the page. The login is kept in the browser tab and
+is gone when it closes.
+
+Whether something is allowed, and which rule decides, is always computed by the server. The page
+does not repeat that logic.
+
 ## Media plane
 
 One task owns a single UDP socket and all WebRTC sessions (using

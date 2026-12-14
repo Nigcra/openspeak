@@ -11,8 +11,8 @@ The order puts technical risk first. Each step should leave something usable.
    continuous integration, installer.
 4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
    wins, audit log, bans, permanent and temporary channels, HTTP API.
-5. **Administration**: web interface (React) on top of the HTTP API, dashboards, Docker image.
-   Until then, groups and rules can only be changed through the API.
+5. **Administration** (mostly done): web interface (React) on top of the HTTP API. Still open:
+   Docker image, an example dashboard for the Prometheus metrics.
 6. **Features**: whisper, private messages, file transfer, AFK detection, bot API.
 
 ## Known limits of the current state
@@ -20,7 +20,7 @@ The order puts technical risk first. Each step should leave something usable.
 - Only IPv4 has been tested, and the server advertises a single address.
 - Failed logins are limited, but not the number of connections or signaling messages.
 - Without a database, channels are fixed at startup, and nothing is stored.
-- People cannot register themselves or change their password in the desktop client.
+- People cannot register themselves. They change their password in the web interface.
 - The Linux client has not been built or tested yet.
 - The device opened by default follows the system, but a device that is unplugged while
   selected explicitly is not replaced automatically.

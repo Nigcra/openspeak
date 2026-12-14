@@ -1,0 +1,249 @@
+// Operates the web interface of a real server in a real browser. Needs the server built in
+// release mode after the web interface, and a PostgreSQL in OPENSPEAK_TEST_DATABASE_URL;
+// `scripts/build-web.ps1 -Test` takes care of both. With OPENSPEAK_SCREENSHOTS=<folder>,
+// it also saves pictures.
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
+import { type Page, expect, test } from "@playwright/test";
+
+const root = resolve(import.meta.dirname, "../..");
+const exe = process.platform === "win32" ? ".exe" : "";
+const program = join(root, `server/target/release/openspeak-server${exe}`);
+const bundledPsql = join(root, ".tools/postgres/pgsql/bin/psql.exe");
+const psql = existsSync(bundledPsql) ? bundledPsql : "psql";
+const databaseServer = process.env.OPENSPEAK_TEST_DATABASE_URL ?? "";
+const database = `openspeak_test_${randomBytes(8).toString("hex")}`;
+const databaseUrl = databaseServer.replace(/\/[^/]*$/, `/${database}`);
+const password = "correct horse";
+
+let server: ChildProcess;
+let address: string;
+
+const sql = (url: string, text: string) => execFileSync(psql, [url, "-qc", text]);
+const account = (...args: string[]) =>
+  execFileSync(program, ["--database-url", databaseUrl, "account", "add", ...args], {
+    input: `${password}\n`,
+  });
+
+test.beforeAll(async () => {
+  if (!databaseServer) throw new Error("OPENSPEAK_TEST_DATABASE_URL is not set");
+  sql(databaseServer, `CREATE DATABASE ${database}`);
+  account("Chef", "--group", "Admin");
+  account("Mod", "--group", "Moderator");
+  const port = await new Promise<number>((done) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as { port: number };
+      probe.close(() => done(port));
+    });
+  });
+  address = `http://127.0.0.1:${port}/`;
+  const args = ["--listen", `127.0.0.1:${port}`, "--media-port", "0", "--name", "Test <b>server</b>"];
+  server = spawn(program, ["--database-url", databaseUrl, ...args], { stdio: "ignore" });
+  await expect.poll(() => fetch(`${address}healthz`).then((r) => r.ok, () => false)).toBe(true);
+});
+
+test.afterAll(() => {
+  server?.kill();
+  if (databaseServer) sql(databaseServer, `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+});
+
+// Anything the browser complains about is a bug, such as code the security policy refuses.
+test.beforeEach(({ page }) => {
+  page.on("pageerror", (e) => expect.soft(e.message, "error in the page").toBe(""));
+  page.on("console", (m) => {
+    // Refused requests are part of the tests.
+    if (m.type() === "error" && !m.text().startsWith("Failed to load resource"))
+      expect.soft(m.text(), "error in the console").toBe("");
+  });
+});
+
+async function picture(page: Page, name: string) {
+  const folder = process.env.OPENSPEAK_SCREENSHOTS;
+  if (folder) await page.screenshot({ path: join(folder, `${name}.png`), fullPage: true });
+}
+
+async function login(page: Page, name: string, secret = password) {
+  await page.goto(address);
+  await page.getByLabel("Account").fill(name);
+  await page.getByLabel("Password").fill(secret);
+  await page.getByRole("button", { name: "Log in" }).click();
+}
+
+const row = (page: Page, name: string) =>
+  page.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
+const open = (page: Page, name: string) =>
+  page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+const heading = (page: Page, name: string) =>
+  expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+
+test("an administrator sets up accounts, channels and permissions", async ({ page }) => {
+  await login(page, "Chef", "wrong password");
+  await expect(page.getByRole("alert")).toContainText("Wrong account name or password.");
+  await picture(page, "1-login");
+  await login(page, "Chef");
+  // Text of users is never treated as HTML.
+  await heading(page, "Test <b>server</b>");
+  await expect(page).toHaveTitle("Overview – OpenSpeak");
+
+  await open(page, "Groups");
+  await page.getByRole("button", { name: "New group" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Friends");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(row(page, "Friends")).toBeVisible();
+
+  await open(page, "Accounts");
+  await page.getByRole("button", { name: "New account" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("chef");
+  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("This name is already in use.");
+  await dialog.getByLabel("Name").fill("<img src=x onerror=alert(1)>");
+  await dialog.getByLabel("Friends").check();
+  await picture(page, "3-new-account");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(row(page, "<img src=x onerror=alert(1)>")).toContainText("Friends");
+
+  await page.getByRole("button", { name: "New account" }).click();
+  await dialog.getByLabel("Name").fill("Anna");
+  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await row(page, "Anna").getByRole("button", { name: "Change groups" }).click();
+  await dialog.getByLabel("Friends").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Anna")).toContainText("Friends");
+  await picture(page, "4-accounts");
+
+  // The last administrator cannot lock everybody out.
+  await row(page, "Chef").getByRole("button", { name: "Disable" }).click();
+  await expect(page.getByRole("alert")).toContainText("nobody could manage permissions");
+  await expect(row(page, "Chef")).toContainText("Active");
+
+  // A private channel, opened for a group.
+  await open(page, "Channels");
+  await row(page, "Talk").getByRole("button", { name: "Make private" }).click();
+  await dialog.getByRole("button", { name: "Make private" }).click();
+  await expect(row(page, "Talk")).toContainText("Private");
+  await picture(page, "5-channels");
+  await row(page, "Talk").getByRole("link", { name: "Permissions" }).click();
+  await expect(page.getByLabel("Where")).toHaveValue("2");
+  await page.getByLabel("Who").selectOption({ label: "Anna" });
+  const join = page.getByRole("table").first().getByRole("row", { name: "Join channels" });
+  await expect(join).toContainText("Not allowed");
+  await expect(join).toContainText("no rule allows it");
+  await page.getByLabel("Who").selectOption({ label: "Friends" });
+  await join.getByLabel("Allow", { exact: true }).click();
+  await expect(join.getByLabel("Allow", { exact: true })).toBeChecked();
+  await page.getByLabel("Who").selectOption({ label: "Anna" });
+  await expect(join).toContainText("through Friends, Talk");
+  await join.getByLabel("Deny").click();
+  await expect(join).toContainText("through Anna, Talk");
+  await expect(join).toContainText("Not allowed");
+  await picture(page, "6-permissions");
+
+  await open(page, "Accounts");
+  await row(page, "Anna").getByRole("button", { name: "Ban" }).click();
+  await dialog.getByLabel("Reason").fill("too loud");
+  await dialog.getByRole("button", { name: "Ban" }).click();
+  await open(page, "Bans");
+  await expect(row(page, "Anna")).toContainText("too loud");
+  await row(page, "Anna").getByRole("button", { name: "Lift ban" }).click();
+  await expect(page.getByText("Nobody is banned.")).toBeVisible();
+
+  await open(page, "Audit log");
+  const log = page.getByRole("row");
+  await expect(log.nth(1)).toContainText(/Chef.*Ban lifted.*Anna/);
+  await expect(log.filter({ hasText: "Permission denied" })).toContainText("Join channels");
+  await expect(log.filter({ hasText: "server console" })).toHaveCount(2);
+  await picture(page, "7-audit");
+
+  await open(page, "Accounts");
+  await row(page, "Anna").getByRole("button", { name: "Delete" }).click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(row(page, "Anna")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+});
+
+test("the overview shows who is there", async ({ page }) => {
+  await login(page, "Chef");
+  await expect(page.getByText("0 of 64")).toBeVisible();
+  const guest = new WebSocket(`${address.replace("http", "ws")}ws`);
+  const say = (type: string, data: object) => guest.send(JSON.stringify({ v: 1, type, data }));
+  await new Promise((done) => guest.addEventListener("open", done));
+  say("hello", { nickname: "<i>Guest</i>" });
+  say("set_state", { muted: true, deafened: false });
+  say("create_channel", { name: "Corner", temporary: true });
+  const corner = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Corner" }) });
+  await expect(corner).toContainText("<i>Guest</i>guestmicrophone off");
+  await expect(page.getByText("1 of 64")).toBeVisible();
+  await picture(page, "2-overview");
+  guest.close();
+  await expect(corner).toHaveCount(0);
+});
+
+test("others see only what they may use, and change their password", async ({ page }) => {
+  await login(page, "Mod");
+  const sections = page.getByRole("navigation").getByRole("link");
+  await expect(sections).toHaveText(["Overview", "Channels", "Bans", "Audit log", "My account"]);
+  // Addresses of hidden pages lead nowhere.
+  await page.goto(`${address}admin/#permissions`);
+  await heading(page, "Test <b>server</b>");
+
+  await open(page, "My account");
+  const change = async (old: string, next: string, again: string) => {
+    await page.getByLabel("Current password").fill(old);
+    await page.getByLabel("New password", { exact: true }).fill(next);
+    await page.getByLabel("Repeat new password").fill(again);
+    await page.getByRole("button", { name: "Change password" }).click();
+  };
+  await change(password, "battery staple", "battery stable");
+  await expect(page.getByRole("alert")).toContainText("different");
+  await change("wrong password", "battery staple", "battery staple");
+  await expect(page.getByRole("alert")).toContainText("Wrong account name or password.");
+  await picture(page, "8-me");
+  await change(password, "battery staple", "battery staple");
+  await expect(page.getByRole("status")).toContainText("Your password has been changed.");
+  await login(page, "Mod", "battery staple");
+  await heading(page, "Test <b>server</b>");
+});
+
+test("the server protects the page", async ({ request }) => {
+  const page = await request.get(`${address}admin/`);
+  const policy = page.headers()["content-security-policy"];
+  expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect((await request.get(`${address}admin/../../Cargo.toml`)).status()).toBe(404);
+  expect((await request.get(`${address}admin/nothing`)).status()).toBe(404);
+  const api = await request.get(`${address}api/v1/me`);
+  expect([api.status(), api.headers()["cache-control"]]).toEqual([401, "no-store"]);
+});
+
+test.describe("in German, on a phone, in the dark", () => {
+  test.use({ locale: "de-DE", colorScheme: "dark", viewport: { width: 390, height: 800 } });
+  test("everything fits", async ({ page }) => {
+    await page.goto(address);
+    await page.getByLabel("Konto").fill("Chef");
+    await page.getByLabel("Passwort").fill(password);
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    for (const name of ["Übersicht", "Konten", "Gruppen", "Channels", "Rechte", "Sperren", "Protokoll", "Mein Konto"]) {
+      await open(page, name);
+      await expect(page).toHaveTitle(`${name} – OpenSpeak`);
+      await expect(page.getByText("Wird geladen…")).toHaveCount(0);
+      const width = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(width, `${name} must not scroll sideways`).toBeLessThanOrEqual(390);
+      for (const button of await page.getByRole("button").all()) {
+        const box = (await button.boundingBox())!;
+        expect(box.x + box.width, `${name}: ${await button.textContent()}`).toBeLessThanOrEqual(390);
+      }
+      await picture(page, `9-${name}`);
+    }
+  });
+});

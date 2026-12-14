@@ -9,6 +9,7 @@ mod server;
 mod session;
 pub mod store;
 mod text;
+mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -50,6 +51,7 @@ pub async fn app(
         .route("/metrics", get(metrics))
         .route("/ws", get(upgrade))
         .nest("/api/v1", api::routes())
+        .merge(web::routes())
         .with_state(server))
 }
 

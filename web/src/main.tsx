@@ -1,0 +1,154 @@
+import { type ComponentType, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import { type Me, type Permission, loggedIn, login, logout, useData, whenLoggedOut } from "./api";
+import { type Text, t } from "./i18n";
+import { Accounts } from "./pages/accounts";
+import { Audit } from "./pages/audit";
+import { Bans } from "./pages/bans";
+import { Channels } from "./pages/channels";
+import { Groups } from "./pages/groups";
+import { MyAccount } from "./pages/me";
+import { Overview } from "./pages/overview";
+import { Rules } from "./pages/rules";
+import { ErrorNote, Field, Loaded, textOf, useAction } from "./ui";
+import "./style.css";
+
+/// Pages with their address, and the permissions of which one is needed to see them.
+const pages: Record<string, { title: Text; needs: Permission[]; page: ComponentType<{ me: Me }> }> = {
+  overview: { title: "Overview", needs: [], page: Overview },
+  accounts: { title: "Accounts", needs: ["manage_accounts", "manage_permissions"], page: Accounts },
+  groups: { title: "Groups", needs: ["manage_permissions"], page: Groups },
+  channels: { title: "Channels", needs: ["manage_channels", "manage_permissions"], page: Channels },
+  permissions: { title: "Permissions", needs: ["manage_permissions"], page: Rules },
+  bans: { title: "Bans", needs: ["ban"], page: Bans },
+  audit: { title: "Audit log", needs: ["view_audit_log"], page: Audit },
+  me: { title: "My account", needs: [], page: MyAccount },
+};
+
+function useHash() {
+  return useSyncExternalStore(
+    (changed) => {
+      addEventListener("hashchange", changed);
+      return () => removeEventListener("hashchange", changed);
+    },
+    () => location.hash.slice(1),
+  );
+}
+
+function Title({ text }: { text: string }) {
+  useEffect(() => {
+    document.title = text;
+    return () => {
+      document.title = "OpenSpeak";
+    };
+  }, [text]);
+  return null;
+}
+
+function Login(props: { notice?: string; onLogin: () => void }) {
+  const { busy, error, run } = useAction();
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  return (
+    <main className="login">
+      <h1>OpenSpeak</h1>
+      <p className="quiet">
+        {t("The voice server's administration. Log in with the same account as in the voice client.")}
+      </p>
+      {props.notice && <p role="status">{props.notice}</p>}
+      {location.protocol !== "https:" && !local && (
+        <p className="warning">
+          {t("This connection is not encrypted. Others on the network can read your password.")}
+        </p>
+      )}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          void run(async () => {
+            await login(textOf(form, "name"), textOf(form, "password"));
+            props.onLogin();
+          });
+        }}
+      >
+        <Field label={t("Account")}>
+          {(a) => <input {...a} name="name" required autoFocus autoComplete="username" />}
+        </Field>
+        <Field label={t("Password")}>
+          {(a) => (
+            <input {...a} name="password" type="password" required autoComplete="current-password" />
+          )}
+        </Field>
+        <ErrorNote>{error}</ErrorNote>
+        <button className="primary" disabled={busy}>
+          {t("Log in")}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+function Administration() {
+  const hash = useHash();
+  // Repeated, as permissions can change while the page is open.
+  const me = useData<Me>("/me", 15);
+  return (
+    <Loaded from={me}>
+      {(me) => {
+        const visible = Object.entries(pages).filter(
+          ([, { needs }]) => !needs.length || needs.some((p) => me.permissions.includes(p)),
+        );
+        const [current, { title, page: Page }] =
+          visible.find(([name]) => name === hash) ?? visible[0]!;
+        return (
+          <div className="frame">
+            <Title text={`${t(title)} – OpenSpeak`} />
+            <aside>
+              <p className="brand">OpenSpeak</p>
+              <nav aria-label={t("Sections")}>
+                {visible.map(([name, { title }]) => (
+                  <a key={name} href={`#${name}`} aria-current={name === current ? "page" : undefined}>
+                    {t(title)}
+                  </a>
+                ))}
+              </nav>
+              <div className="who">
+                <span>{me.name}</span>
+                <button onClick={() => void logout()}>{t("Log out")}</button>
+              </div>
+            </aside>
+            <main>
+              <Page key={current} me={me} />
+            </main>
+          </div>
+        );
+      }}
+    </Loaded>
+  );
+}
+
+function App() {
+  const [inside, setInside] = useState(loggedIn);
+  const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    whenLoggedOut(() => setInside(false));
+    const changed = () => setNotice(t("Your password has been changed. Log in again."));
+    addEventListener("password-changed", changed);
+    return () => removeEventListener("password-changed", changed);
+  }, []);
+  if (inside) return <Administration />;
+  return (
+    <Login
+      notice={notice}
+      onLogin={() => {
+        setNotice(undefined);
+        setInside(true);
+      }}
+    />
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

@@ -1,0 +1,242 @@
+// Texts are written in English where they are used. `t` only accepts texts that are
+// listed here, so a missing translation fails the build.
+
+const de = {
+  // Login and frame
+  "Log in": "Anmelden",
+  "Log out": "Abmelden",
+  Account: "Konto",
+  Password: "Passwort",
+  "The voice server's administration. Log in with the same account as in the voice client.":
+    "Die Verwaltung des Sprachservers. Melde dich mit demselben Konto an wie im Sprachprogramm.",
+  "This connection is not encrypted. Others on the network can read your password.":
+    "Diese Verbindung ist nicht verschlüsselt. Andere im Netzwerk können dein Passwort mitlesen.",
+  "Your password has been changed. Log in again.":
+    "Dein Passwort wurde geändert. Melde dich neu an.",
+  Sections: "Bereiche",
+  Overview: "Übersicht",
+  Accounts: "Konten",
+  Groups: "Gruppen",
+  Channels: "Channels",
+  Permissions: "Rechte",
+  Bans: "Sperren",
+  "Audit log": "Protokoll",
+  "My account": "Mein Konto",
+  "Loading…": "Wird geladen…",
+  // Common
+  Name: "Name",
+  Cancel: "Abbrechen",
+  Create: "Erstellen",
+  Rename: "Umbenennen",
+  Delete: "Löschen",
+  Save: "Speichern",
+  Close: "Schließen",
+  Actions: "Aktionen",
+  Reason: "Grund",
+  "The server cannot be reached.": "Der Server ist nicht erreichbar.",
+  // Overview
+  "People online": "Personen online",
+  "{count} of {max}": "{count} von {max}",
+  "Running for": "Läuft seit",
+  Version: "Version",
+  "Slowest voice packet": "Langsamstes Sprachpaket",
+  "Longest time the server needed to pass on a voice packet since it started":
+    "Längste Zeit seit dem Start, die der Server zum Weiterleiten eines Sprachpakets gebraucht hat",
+  "{count} d": "{count} T.",
+  "{count} h": "{count} Std.",
+  "{count} min": "{count} Min.",
+  "Nobody is here": "Niemand da",
+  temporary: "temporär",
+  guest: "Gast",
+  "microphone off": "Mikrofon aus",
+  "sound off": "Ton aus",
+  // Accounts
+  "New account": "Neues Konto",
+  "At least 8 characters. Pass it on, and let the person change it here.":
+    "Mindestens 8 Zeichen. Gib es weiter und lass die Person es hier ändern.",
+  Status: "Status",
+  Active: "Aktiv",
+  Disabled: "Deaktiviert",
+  Filter: "Filtern",
+  "No accounts match.": "Keine passenden Konten.",
+  "Change groups": "Gruppen ändern",
+  "Groups of {name}": "Gruppen von {name}",
+  "Reset password": "Passwort zurücksetzen",
+  "New password for {name}": "Neues Passwort für {name}",
+  "New password": "Neues Passwort",
+  "Anybody logged in to this page with the account is logged out.":
+    "Wer mit dem Konto auf dieser Seite angemeldet ist, wird abgemeldet.",
+  Disable: "Deaktivieren",
+  Enable: "Aktivieren",
+  Ban: "Sperren",
+  "Ban {name}": "{name} sperren",
+  "Delete the account {name}?": "Das Konto {name} löschen?",
+  "Its permissions are lost, and others can then use the name.":
+    "Seine Rechte gehen verloren, und andere können den Namen dann benutzen.",
+  // Groups
+  "New group": "Neue Gruppe",
+  Members: "Mitglieder",
+  "Rename {name}": "{name} umbenennen",
+  "Delete the group {name}?": "Die Gruppe {name} löschen?",
+  "Members lose the permissions they have through it. Denied permissions of the group are lifted as well.":
+    "Mitglieder verlieren die Rechte, die sie durch sie haben. Auch Verbote der Gruppe entfallen.",
+  // Channels
+  "New channel": "Neuer Channel",
+  Access: "Zugang",
+  "Server-wide permissions apply": "Serverweite Rechte gelten",
+  "Private: only its own permissions apply": "Privat: nur eigene Rechte gelten",
+  "Make private": "Privat machen",
+  "Make public": "Öffentlich machen",
+  "Users arrive here": "Hier kommen alle an",
+  "Make {name} private?": "{name} privat machen?",
+  "Afterwards only people with a permission for this channel can join, not even admins. Set it up under Permissions.":
+    "Danach kommen nur noch Personen mit einem Recht für diesen Channel hinein, auch Admins nicht ohne. Richte es unter Rechte ein.",
+  "Delete the channel {name}?": "Den Channel {name} löschen?",
+  "People in it are moved to the first channel. Its permissions are lost.":
+    "Wer darin ist, kommt in den ersten Channel. Seine Rechte gehen verloren.",
+  // Permissions
+  "Who and where": "Wer und wo",
+  Who: "Wer",
+  Where: "Wo",
+  Everyone: "Alle",
+  "Everyone, including guests": "Alle, auch Gäste",
+  "Whole server": "Ganzer Server",
+  "Deny always wins, wherever it is set. Without any rule, the answer is no.":
+    "Ein Verbot gewinnt immer, egal wo es steht. Ohne Regel ist es nicht erlaubt.",
+  "Only rules for this private channel and denied permissions of the whole server count here.":
+    "Hier zählen nur Regeln für diesen privaten Channel und serverweite Verbote.",
+  Permission: "Recht",
+  Rule: "Regel",
+  Allow: "Erlauben",
+  Deny: "Verbieten",
+  "No rule": "Keine Regel",
+  Result: "Ergebnis",
+  Allowed: "Erlaubt",
+  "Not allowed": "Nicht erlaubt",
+  "no rule allows it": "keine Regel erlaubt es",
+  "through {rule}": "durch {rule}",
+  "All rules": "Alle Regeln",
+  Edit: "Bearbeiten",
+  "Join channels": "Channels betreten",
+  "Speak in channels": "In Channels sprechen",
+  "Create, rename and delete channels": "Channels erstellen, umbenennen und löschen",
+  "Move people": "Personen verschieben",
+  "Create temporary channels": "Temporäre Channels erstellen",
+  "Remove people from the server": "Personen vom Server entfernen",
+  "Ban people": "Personen sperren",
+  "Manage accounts": "Konten verwalten",
+  "Manage groups and permissions": "Gruppen und Rechte verwalten",
+  "Read the audit log": "Protokoll lesen",
+  "Whoever has this can get every other permission.":
+    "Wer das hat, kann sich jedes andere Recht verschaffen.",
+  // Bans
+  "Nobody is banned.": "Niemand ist gesperrt.",
+  Applies: "Gilt für",
+  Until: "Bis",
+  Duration: "Dauer",
+  Forever: "Für immer",
+  "1 hour": "1 Stunde",
+  "1 day": "1 Tag",
+  "1 week": "1 Woche",
+  "Lift ban": "Aufheben",
+  "Optional, shown to the person": "Optional, wird der Person angezeigt",
+  "Guests can be banned in the voice client while they are connected.":
+    "Gäste lassen sich im Sprachprogramm sperren, während sie verbunden sind.",
+  // Audit log
+  When: "Wann",
+  "Who did it": "Von wem",
+  What: "Was",
+  Details: "Einzelheiten",
+  "Show older entries": "Ältere Einträge anzeigen",
+  "server console": "Serverkonsole",
+  "Account created": "Konto erstellt",
+  "Password changed": "Passwort geändert",
+  "Account disabled": "Konto deaktiviert",
+  "Account enabled": "Konto aktiviert",
+  "Account deleted": "Konto gelöscht",
+  "Added to group": "Zur Gruppe hinzugefügt",
+  "Removed from group": "Aus der Gruppe entfernt",
+  "Group created": "Gruppe erstellt",
+  "Group renamed": "Gruppe umbenannt",
+  "Group deleted": "Gruppe gelöscht",
+  "Channel created": "Channel erstellt",
+  "Channel renamed": "Channel umbenannt",
+  "Channel made private": "Channel privat gemacht",
+  "Channel made public": "Channel öffentlich gemacht",
+  "Channel deleted": "Channel gelöscht",
+  "Permission allowed": "Recht erlaubt",
+  "Permission denied": "Recht verboten",
+  "Rule removed": "Regel entfernt",
+  Banned: "Gesperrt",
+  "Ban lifted": "Sperre aufgehoben",
+  "Removed from the server": "Vom Server entfernt",
+  "new name: {name}": "neuer Name: {name}",
+  // My account
+  "Change password": "Passwort ändern",
+  "Current password": "Aktuelles Passwort",
+  "At least 8 characters.": "Mindestens 8 Zeichen.",
+  "Repeat new password": "Neues Passwort wiederholen",
+  "The new passwords are different.": "Die neuen Passwörter sind verschieden.",
+  "What you may do": "Was du darfst",
+  "This applies to the whole server. Single channels can differ.":
+    "Das gilt für den ganzen Server. Einzelne Channels können abweichen.",
+  // Errors of the server
+  "wrong account name or password": "Kontoname oder Passwort ist falsch.",
+  "too many failed logins, wait a minute": "Zu viele Fehlversuche. Warte eine Minute.",
+  "you are not allowed to do this": "Das darfst du nicht.",
+  "this does not exist any more": "Das gibt es nicht mehr.",
+  "this name is already in use": "Dieser Name ist schon vergeben.",
+  "log in first": "Die Anmeldung ist abgelaufen. Melde dich neu an.",
+  "this account is disabled": "Dieses Konto ist deaktiviert.",
+  "the database does not answer": "Die Datenbank antwortet nicht.",
+  "this server runs without a database and has no accounts":
+    "Dieser Server läuft ohne Datenbank und hat keine Konten.",
+  "passwords need at least 8 characters": "Passwörter brauchen mindestens 8 Zeichen.",
+  "names have 1 to 32 printable characters":
+    "Namen haben 1 bis 32 Zeichen, ohne Leerzeichen am Rand.",
+  "afterwards nobody could manage permissions any more":
+    "Danach könnte niemand mehr die Rechte verwalten.",
+  "users arrive in the first channel, so it cannot be deleted":
+    "Im ersten Channel kommen alle an, deshalb lässt er sich nicht löschen.",
+  "You are banned from this server.": "Du bist auf diesem Server gesperrt.",
+  "You are banned from this server: {reason}": "Du bist auf diesem Server gesperrt: {reason}",
+} as const;
+
+export type Text = keyof typeof de;
+
+export const german = navigator.language.toLowerCase().startsWith("de");
+export const locale = german ? "de" : "en";
+document.documentElement.lang = locale;
+
+export function t(text: Text, values: Record<string, string | number> = {}): string {
+  const template: string = german ? de[text] : text;
+  return template.replace(/\{(\w+)\}/g, (all, name: string) => String(values[name] ?? all));
+}
+
+export function errorText(code: string, message: string): string {
+  if (Object.hasOwn(de, message)) {
+    const text = t(message as Text);
+    return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
+  }
+  if (code === "banned")
+    return message
+      ? t("You are banned from this server: {reason}", { reason: message })
+      : t("You are banned from this server.");
+  return message;
+}
+
+/// The two largest units, without those that are zero: "1 d 2 h", "1 h", "0 min".
+export function durationText(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60) % 24;
+  const parts = [
+    days && t("{count} d", { count: days }),
+    hours && t("{count} h", { count: hours }),
+    !days && minutes % 60 && t("{count} min", { count: minutes % 60 }),
+  ].filter(Boolean);
+  return parts.join(" ") || t("{count} min", { count: 0 });
+}
+
+const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+export const dateText = (seconds: number) => dates.format(seconds * 1000);

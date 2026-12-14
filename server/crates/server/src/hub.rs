@@ -81,6 +81,14 @@ impl Hub {
         read(&self.lock().access)
     }
 
+    /// Name of the server, how many users fit, the channels and who is in them.
+    pub fn overview(&self) -> (&str, usize, Vec<Channel>, Vec<User>) {
+        let state = self.lock();
+        let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
+        users.sort_by_key(|u| u.session_id);
+        (&self.server_name, self.max_users, state.channels(), users)
+    }
+
     pub fn person(&self, id: SessionId) -> Result<Person, Refusal> {
         let state = self.lock();
         let session = state.sessions.get(&id).ok_or(UNKNOWN_USER)?;

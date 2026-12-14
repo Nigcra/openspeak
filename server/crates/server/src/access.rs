@@ -86,18 +86,28 @@ impl Access {
         }
     }
 
-    /// Looks at every rule that is for this user, in this channel or server-wide. One
-    /// that denies decides; otherwise at least one has to allow. Guests have no account.
     pub fn can(
         &self,
         account: Option<AccountId>,
         permission: Permission,
         channel: Option<ChannelId>,
     ) -> bool {
+        self.decide(account, permission, channel).is_some_and(|rule| rule.allow)
+    }
+
+    /// Finds the rule that settles whether something is allowed. Looks at every rule that
+    /// is for this user, in this channel or server-wide. One that denies decides;
+    /// otherwise at least one has to allow. Guests have no account.
+    pub fn decide(
+        &self,
+        account: Option<AccountId>,
+        permission: Permission,
+        channel: Option<ChannelId>,
+    ) -> Option<&Rule> {
         let groups = account.and_then(|id| self.accounts.get(&id)).map(|a| &a.groups);
         // Temporary channels are not in the list and inherit.
         let inherit = channel.and_then(|id| self.channels.get(&id)).is_none_or(|c| c.inherit);
-        let mut allowed = false;
+        let mut allowed = None;
         for rule in self.rules.iter().filter(|r| r.permission == permission) {
             let applies = match rule.subject {
                 Subject::Everyone => true,
@@ -108,9 +118,11 @@ impl Access {
                 continue;
             }
             if !rule.allow {
-                return false;
+                return Some(rule);
             }
-            allowed |= rule.channel_id.is_some() || inherit;
+            if rule.channel_id.is_some() || inherit {
+                allowed = allowed.or(Some(rule));
+            }
         }
         allowed
     }

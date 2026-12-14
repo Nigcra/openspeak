@@ -39,6 +39,7 @@ pub struct Config {
 pub struct Server {
     pub hub: Hub,
     pub trusted_proxy: Option<IpAddr>,
+    pub started: Instant,
     password: Option<String>,
     store: Option<Store>,
     /// Held while the hub takes over a new state, so that an older one cannot win.
@@ -69,6 +70,7 @@ impl Server {
         let server = Arc::new(Self {
             hub: Hub::new(config.name, config.max_users, access, media),
             trusted_proxy: config.trusted_proxy,
+            started: Instant::now(),
             password: config.password,
             store: config.store,
             updating: tokio::sync::Mutex::default(),

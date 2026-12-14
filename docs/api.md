@@ -1,7 +1,8 @@
 # HTTP API, version 1
 
-For administration, on the same port as the voice server's signaling and below `/api/v1`. It
-needs a database. What an account may do is described in [permissions.md](permissions.md).
+For administration; the web interface uses nothing else. It is on the same port as the voice
+server's signaling, below `/api/v1`, and needs a database. What an account may do is described in
+[permissions.md](permissions.md).
 
 Requests and answers are JSON. Log in to get a token, and send it with every other request:
 
@@ -18,11 +19,13 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `POST /login` | `name`, `password` | |
 | `DELETE /login` | | |
 | `GET /me` | | |
+| `GET /status` | | |
 | `PUT /me/password` | `old_password`, `password` | |
 | `GET /accounts` | | `manage_accounts` or `manage_permissions` |
 | `POST /accounts` | `name`, `password`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
 | `PATCH /accounts/{id}` | `password` or `disabled` | `manage_accounts` |
 | `DELETE /accounts/{id}` | | `manage_accounts` |
+| `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
 | `GET /groups` | | `manage_accounts` or `manage_permissions` |
 | `POST /groups` | `name` | `manage_permissions` |
@@ -44,7 +47,10 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 - A rule's `subject` is `{"kind": "everyone"}`, `{"kind": "group", "id": 1}` or
   `{"kind": "account", "id": 1}`. `channel_id` is null for server-wide rules. `allow` is true,
   false, or null to remove the rule. All fields have to be present.
-- Temporary channels exist only in the voice server and are not listed.
+- `/channels` does not list temporary channels, as they are not stored.
+- `/status` tells who is connected and in which channel, including temporary ones.
+- `/accounts/{id}/permissions` lists for every permission whether it is `allowed` and the `rule`
+  that decides, or null if there is none. Without `channel_id` it is about the whole server.
 - The audit log comes newest first, at most 200 entries at a time. Pass the last `id` as
   `before` to get older ones. Times are seconds since 1970.
 

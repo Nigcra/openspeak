@@ -4,7 +4,7 @@ An open-source, self-hosted voice chat platform: an alternative to TeamSpeak wit
 its own voice server and native clients.
 
 > **Status: early development.** Voice works end to end, with a desktop client for Windows.
-> Accounts and permissions exist, but the web interface to manage them does not yet.
+> Servers can be managed in the browser.
 
 ## What works today
 
@@ -12,7 +12,7 @@ its own voice server and native clients.
 - Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
 - Accounts, groups, permissions per server and channel, bans and an audit log, stored in
   PostgreSQL. Without a database, the server is a single program with guests only
-- HTTP API for administration
+- Web interface for administration, in English and German, and an HTTP API
 - Permanent and temporary channels; moving, removing and banning people
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
@@ -25,6 +25,15 @@ its own voice server and native clients.
 See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.
 
 ## Build
+
+**Web interface** (optional, before the server, which then contains it). On Windows, this
+downloads Node.js into `.tools`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-web.ps1
+```
+
+Elsewhere, run `npm ci --ignore-scripts && npm run build` in `web/` with Node.js 22.12 or newer.
 
 **Server** (Rust 1.94 or newer):
 
@@ -90,8 +99,9 @@ openspeak-server
 ```
 
 Tables are created on their own. Alice can now log in with "I have an account on this server"
-and right-click channels and people to manage them. Groups and rules are changed through the
-[HTTP API](docs/api.md); [docs/permissions.md](docs/permissions.md) explains how they work.
+and right-click channels and people to manage them. Everything else, such as accounts, groups
+and permissions, is at `http://127.0.0.1:9870/` in the browser, or `https://` with TLS.
+[docs/permissions.md](docs/permissions.md) explains how permissions work.
 
 To try this on Windows without installing PostgreSQL, `scripts\postgres.ps1` downloads one into
 `.tools`, starts it and prints its URL.
@@ -109,6 +119,7 @@ Tests with a database are skipped unless `OPENSPEAK_TEST_DATABASE_URL` is set, s
 
 ```powershell
 scripts\test-server.ps1                 # server tests, including those with a database
+scripts\build-web.ps1 -Test             # web interface in a real browser (Edge)
 scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
 scripts\e2e.ps1                         # C++ clients against the server, with and without TLS
 ```

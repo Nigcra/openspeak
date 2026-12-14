@@ -1,0 +1,117 @@
+import { useState } from "react";
+import { type AuditEntry, type Permission, call, useData } from "../api";
+import { type Text, dateText, durationText, t } from "../i18n";
+import { ErrorNote, Loaded, Page, useAction } from "../ui";
+import { permissionTexts } from "./rules";
+
+const PAGE = 50;
+
+function title({ action, details }: AuditEntry): string {
+  const simple: Record<string, Text> = {
+    create_account: "Account created",
+    set_password: "Password changed",
+    set_disabled: details.disabled ? "Account disabled" : "Account enabled",
+    delete_account: "Account deleted",
+    set_membership: details.member ? "Added to group" : "Removed from group",
+    create_group: "Group created",
+    rename_group: "Group renamed",
+    delete_group: "Group deleted",
+    create_channel: "Channel created",
+    rename_channel: "Channel renamed",
+    set_inherit: details.inherit ? "Channel made public" : "Channel made private",
+    delete_channel: "Channel deleted",
+    set_rule:
+      details.allow === null
+        ? "Rule removed"
+        : details.allow
+          ? "Permission allowed"
+          : "Permission denied",
+    ban: "Banned",
+    unban: "Ban lifted",
+    kick: "Removed from the server",
+  };
+  const text = simple[action];
+  return text ? t(text) : action; // Of a newer server.
+}
+
+function more({ action, details }: AuditEntry): string {
+  switch (action) {
+    case "set_rule": {
+      const text = permissionTexts[details.permission as Permission];
+      return text ? t(text) : String(details.permission);
+    }
+    case "rename_group":
+    case "rename_channel":
+      return t("new name: {name}", { name: String(details.name) });
+    case "ban": {
+      const minutes = details.minutes as number | null;
+      const until = minutes ? durationText(minutes * 60) : t("Forever");
+      return [until, details.ip, details.reason].filter(Boolean).join(", ");
+    }
+    case "kick":
+      return String(details.reason);
+    default:
+      return "";
+  }
+}
+
+export function Audit() {
+  const newest = useData<AuditEntry[]>(`/audit?limit=${PAGE}`);
+  const [older, setOlder] = useState<AuditEntry[]>([]);
+  const [complete, setComplete] = useState(false);
+  const { busy, error, run } = useAction();
+  return (
+    <Page title={t("Audit log")}>
+      <Loaded from={newest}>
+        {(newest) => {
+          const entries = [...newest, ...older];
+          const loadMore = () =>
+            run(async () => {
+              const before = entries.at(-1)!.id;
+              const next = await call<AuditEntry[]>("GET", `/audit?limit=${PAGE}&before=${before}`);
+              setOlder([...older, ...next]);
+              setComplete(next.length < PAGE);
+            });
+          return (
+            <>
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t("When")}</th>
+                      <th>{t("Who did it")}</th>
+                      <th>{t("What")}</th>
+                      <th>{t("Name")}</th>
+                      <th>{t("Details")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entries.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="nowrap">{dateText(entry.at)}</td>
+                        <td>
+                          {entry.actor_id === null && entry.actor === "server console"
+                            ? t("server console")
+                            : entry.actor}
+                        </td>
+                        <td>{title(entry)}</td>
+                        <td>{entry.target}</td>
+                        <td>{more(entry)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <ErrorNote>{error}</ErrorNote>
+              {!complete && newest.length === PAGE && (
+                <button disabled={busy} onClick={() => void loadMore()}>
+                  {t("Show older entries")}
+                </button>
+              )}
+            </>
+          );
+        }}
+      </Loaded>
+    </Page>
+  );
+}

@@ -257,6 +257,18 @@ async fn changed_permissions_take_effect_at_once() {
     guest.ws.send(&ClientMessage::Join { channel_id: TALK }).await;
     assert_eq!(guest.ws.error().await, ErrorCode::PermissionDenied);
 
+    // The HTTP API tells which rule decides.
+    let why = api.get(&format!("/accounts/{id}/permissions?channel_id={TALK}")).await;
+    assert_eq!(why[0]["permission"], "join");
+    assert_eq!(why[0]["rule"]["subject"], me);
+    assert_eq!(why[1], json!({ "permission": "speak", "allowed": false, "rule": null }));
+    let status = api.get("/status").await;
+    let nicknames: Vec<_> = status["users"].as_array().unwrap().iter().collect();
+    assert_eq!(
+        (&nicknames[0]["nickname"], &nicknames[0]["channel_id"]),
+        (&json!("Member"), &json!(TALK))
+    );
+
     // Taking the permission away also takes the member out.
     api.rule(me.clone(), Some(TALK), "join", Value::Null).await;
     let moved = |m| match m {
