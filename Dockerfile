@@ -1,0 +1,22 @@
+# The server with its web interface. See compose.yaml for how to run it.
+FROM node:26-trixie-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
+FROM rust:1.100-slim-trixie AS server
+WORKDIR /src
+COPY server server
+COPY --from=web /src/web/dist web/dist
+RUN cd server && cargo build --release --locked
+
+# No shell and no package manager; runs as an ordinary user.
+FROM gcr.io/distroless/cc-debian13:nonroot
+LABEL org.opencontainers.image.title="OpenSpeak server" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+COPY --from=server /src/server/target/release/openspeak-server /usr/local/bin/
+ENV OPENSPEAK_LISTEN=0.0.0.0:9870
+EXPOSE 9870/tcp 9871/udp
+ENTRYPOINT ["openspeak-server"]

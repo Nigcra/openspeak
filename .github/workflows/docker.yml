@@ -1,0 +1,58 @@
+# Docker image: built and started when its files change, published for version tags only.
+name: Docker
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: [Dockerfile, .dockerignore, compose.yaml, .github/workflows/docker.yml]
+  pull_request:
+    paths: [Dockerfile, .dockerignore, compose.yaml, .github/workflows/docker.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start with a database
+        env:
+          POSTGRES_PASSWORD: test
+          OPENSPEAK_ADVERTISE_IP: 127.0.0.1
+          OPENSPEAK_PASSWORD: test
+        run: |
+          docker compose up --detach --build
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9870/healthz
+          curl --fail --silent --show-error http://127.0.0.1:9870/admin/ | grep --quiet '<title>'
+          echo 'a long password' | docker compose exec --no-TTY server openspeak-server account add Alice --group Admin
+          curl --fail --silent --show-error --output /dev/null --json '{"name": "Alice", "password": "a long password"}' \
+              http://127.0.0.1:9870/api/v1/login
+      - name: Show the logs
+        if: failure()
+        env:
+          POSTGRES_PASSWORD: test
+          OPENSPEAK_ADVERTISE_IP: 127.0.0.1
+          OPENSPEAK_PASSWORD: test
+        run: docker compose logs
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "${GITHUB_REF_NAME#v}" latest; do
+              docker tag openspeak-server "$image:$tag"
+              docker push "$image:$tag"
+          done

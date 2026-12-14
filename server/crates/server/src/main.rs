@@ -116,6 +116,21 @@ fn ask_password() -> anyhow::Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
+/// Ctrl+C, or SIGTERM from a service manager or `docker stop`.
+async fn stop_requested() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -168,7 +183,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn({
         let handle = handle.clone();
         async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
+            if stop_requested().await.is_ok() {
                 info!("shutting down");
                 handle.shutdown();
             }

@@ -1,0 +1,49 @@
+# Runs the server with a database. Put the settings into a file named .env next to this one:
+#
+#   POSTGRES_PASSWORD=<letters and digits only>
+#   OPENSPEAK_ADVERTISE_IP=<address under which clients reach this machine>
+#   OPENSPEAK_PASSWORD=<password for guests>
+#
+# Then:
+#
+#   docker compose up -d --build
+#   docker compose exec server openspeak-server account add Alice --group Admin
+#
+# Use TLS outside of a trusted network: put cert.pem and key.pem, readable for user 65532,
+# into ./tls and remove the # from the lines below.
+name: openspeak
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "9870:9870/tcp"
+      - "9871:9871/udp"
+    environment:
+      OPENSPEAK_DATABASE_URL: postgres://openspeak:${POSTGRES_PASSWORD:?is missing in .env}@db/openspeak
+      OPENSPEAK_ADVERTISE_IP: ${OPENSPEAK_ADVERTISE_IP:?is missing in .env}
+      OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:?is missing in .env}
+      OPENSPEAK_NAME: ${OPENSPEAK_NAME:-OpenSpeak}
+      # OPENSPEAK_TLS_CERT: /tls/cert.pem
+      # OPENSPEAK_TLS_KEY: /tls/key.pem
+    # volumes:
+    #   - ./tls:/tls:ro
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openspeak
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing in .env}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "openspeak", "-h", "127.0.0.1"]
+      interval: 5s
+      retries: 12
+
+volumes:
+  database:
