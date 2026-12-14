@@ -98,12 +98,12 @@ TEST_CASE("the delay grows with jitter and shrinks again") {
         b.push(packet(n), n * kFrame + (n % 5 == 0 ? 60 : 0));
         b.pop(n * kFrame, kFrame);
     }
-    CHECK(b.stats().targetMs > 70);
+    CHECK(b.stats().targetMs > 50);
     for (int n = 200; n < 2500; ++n) {
         b.push(packet(n), n * kFrame);
         b.pop(n * kFrame, kFrame);
     }
-    CHECK(b.stats().targetMs < 40);
+    CHECK(b.stats().targetMs < 20);
 }
 
 TEST_CASE("a backlog is worked off instead of adding delay forever") {
@@ -111,15 +111,39 @@ TEST_CASE("a backlog is worked off instead of adding delay forever") {
     int n = 0;
     for (; n < 10; ++n)
         b.push(packet(n, n == 0), 0);
-    double now = 0;
     int behind = 0;
-    for (; n < 1000; ++n, now += kFrame) {
+    double saved = 0;  // by playing faster
+    for (; n < 500; ++n) {
+        const double now = (n - 9) * kFrame;
         b.push(packet(n), now);
-        if (const auto f = b.pop(now, kFrame); f.result == Result::Packet)
-            behind = static_cast<std::uint8_t>(n - f.payload[0]);
+        int frames = 1;
+        if (saved >= kFrame) {
+            saved -= kFrame;
+            ++frames;
+        }
+        for (; frames > 0; --frames) {
+            const auto f = b.pop(now + 5, kFrame);
+            if (f.result == Result::Packet)
+                behind = static_cast<std::uint8_t>(n - f.payload[0]);
+            saved += f.hurry ? 5 : 0;
+        }
     }
-    CHECK(b.stats().skipped > 0);
-    CHECK(behind <= 4);
+    CHECK(behind <= 2);
+    CHECK(b.stats().lost == 0);
+}
+
+TEST_CASE("a loss that was already bridged is not played again") {
+    JitterBuffer b;
+    for (int n = 0; n < 3; ++n)
+        b.push(packet(n, n == 0), n * kFrame);
+    double now = 45;
+    for (int n = 0; n < 3; ++n, now += kFrame)
+        CHECK(b.pop(now, kFrame).result == Result::Packet);
+    CHECK(b.pop(now, kFrame).result == Result::Lost);  // 3 never arrives
+    b.push(packet(4), 4 * kFrame);
+    const auto f = b.pop(now += kFrame, kFrame);
+    CHECK(f.result == Result::Packet);
+    CHECK(f.payload[0] == 4);
 }
 
 TEST_CASE("packets that come too late are counted and ignored") {

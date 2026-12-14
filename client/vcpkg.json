@@ -9,6 +9,7 @@
     { "name": "libdatachannel", "features": ["srtp"] },
     "miniaudio",
     "nlohmann-json",
-    "opus"
+    "opus",
+    "webrtc-audio-processing"
   ]
 }

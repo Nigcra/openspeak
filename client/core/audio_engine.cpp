@@ -17,6 +17,7 @@
 
 #include "core/rtp.hpp"
 #include "core/sample_ring.hpp"
+#include "core/time_stretch.hpp"
 
 namespace openspeak {
 namespace {
@@ -25,7 +26,7 @@ constexpr int kMaxFrameSamples = kSampleRate * 120 / 1000;
 constexpr std::size_t kMaxPacketBytes = 1275;
 constexpr double kSpeakerTimeoutMs = 250;
 
-double nowMs() {
+double steadyClockMs() {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
@@ -48,7 +49,8 @@ std::unique_ptr<OpusEncoder, EncoderDeleter> makeEncoder(const AudioEngine::Conf
                     opus_encoder_ctl(e, OPUS_SET_VBR(1)) == OPUS_OK &&
                     opus_encoder_ctl(e, OPUS_SET_DTX(config.dtx ? 1 : 0)) == OPUS_OK &&
                     opus_encoder_ctl(e, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE)) == OPUS_OK &&
-                    // Lets receivers rebuild a lost packet from the next one.
+                    // Lets receivers rebuild a lost packet from the next one. Opus leaves the
+                    // data out if the bitrate is too low; tests/network_test.cpp checks that.
                     opus_encoder_ctl(e, OPUS_SET_INBAND_FEC(1)) == OPUS_OK &&
                     opus_encoder_ctl(e, OPUS_SET_PACKET_LOSS_PERC(5)) == OPUS_OK;
     if (!ok)
@@ -66,9 +68,8 @@ public:
             throw std::runtime_error(opus_strerror(error));
     }
 
-    void push(RtpPacket packet, float volumeOfNewSpeaker) {
+    void push(RtpPacket packet, float volumeOfNewSpeaker, double now) {
         const std::lock_guard lock{mutex_};
-        const double now = nowMs();
         const auto speaker = packet.speaker.value_or(0);
         if (speaker != speaker_) {
             jitter_.reset();
@@ -86,16 +87,16 @@ public:
             volume_ = volume;
     }
 
-    std::optional<AudioEngine::Speaker> speaker() const {
+    std::optional<AudioEngine::Speaker> speaker(double now) const {
         const std::lock_guard lock{mutex_};
-        if (speaker_ == 0 || nowMs() - lastPacketMs_ > kSpeakerTimeoutMs)
+        if (speaker_ == 0 || now - lastPacketMs_ > kSpeakerTimeoutMs)
             return std::nullopt;
         return AudioEngine::Speaker{speaker_, jitter_.stats()};
     }
 
-    void mixInto(std::span<float> out) {
+    void mixInto(std::span<float> out, double now) {
         while (!out.empty()) {
-            if (position_ == available_ && !decodeNext())
+            if (position_ == available_ && !decodeNext(now))
                 return;
             const auto count = std::min(out.size(), available_ - position_);
             for (std::size_t i = 0; i < count; ++i)
@@ -106,12 +107,12 @@ public:
     }
 
 private:
-    bool decodeNext() {
+    bool decodeNext(double now) {
         JitterBuffer::Frame frame;
         bool stale = false;
         {
             const std::lock_guard lock{mutex_};
-            frame = jitter_.pop(nowMs(), frameSamples_ * 1000.0 / kSampleRate);
+            frame = jitter_.pop(now, frameSamples_ * 1000.0 / kSampleRate);
             stale = std::exchange(decoderStale_, false);
             frameVolume_ = volume_;
         }
@@ -134,6 +135,8 @@ private:
         frameSamples_ = samples;
         position_ = 0;
         available_ = static_cast<std::size_t>(samples);
+        if (frame.hurry)
+            available_ = shorten(std::span{pcm_}.first(available_));
         return true;
     }
 
@@ -160,9 +163,12 @@ struct AudioEngine::Impl {
         : config{c},
           frameSamples{static_cast<std::size_t>(kSampleRate / 1000 * c.frameMs)},
           encoder{makeEncoder(c)},
+          processor{c.processing},
           streams(c.slots) {
         if (c.frameMs != 10 && c.frameMs != 20)
             throw std::invalid_argument("the frame duration must be 10 or 20 ms");
+        if (!config.clock)
+            config.clock = steadyClockMs;
         std::random_device random;
         ssrc = random() | 1;
         sequence = static_cast<std::uint16_t>(random() & 0x7fff);
@@ -192,7 +198,11 @@ struct AudioEngine::Impl {
         }
         const float gain = microphoneGain;
         for (float& sample : frame)
-            sample = std::clamp(sample * gain, -1.0f, 1.0f);
+            sample *= gain;
+        for (std::size_t i = 0; i < frame.size(); i += VoiceProcessor::kBlock)
+            processor.capture(std::span{frame}.subspan(i).first<VoiceProcessor::kBlock>());
+        for (float& sample : frame)
+            sample = std::clamp(sample, -1.0f, 1.0f);
 
         const bool silenced = muted || deafened;
         const bool open = gate.update(frame, config.frameMs, settings, pushToTalk) && !silenced;
@@ -231,7 +241,7 @@ struct AudioEngine::Impl {
             sink(serializeRtp(packet));
     }
 
-    const Config config;
+    Config config;  // Not changed after construction.
     const std::size_t frameSamples;
 
     // Encoder thread only.
@@ -240,6 +250,11 @@ struct AudioEngine::Impl {
     int tail = 0;
     std::uint16_t sequence = 0;
     std::uint32_t timestamp = 0;
+
+    VoiceProcessor processor;
+    // Audio thread only: collects what is played until it fills a block.
+    std::array<float, VoiceProcessor::kBlock> played{};
+    std::size_t playedCount = 0;
 
     std::uint32_t ssrc = 0;
     SampleRing microphone{kSampleRate / 5};
@@ -274,12 +289,21 @@ void AudioEngine::capture(std::span<const float> samples) {
 
 void AudioEngine::render(std::span<float> out) {
     std::ranges::fill(out, 0.0f);
+    const double now = impl_->config.clock();
     for (auto& stream : impl_->streams)
-        stream.mixInto(out);
+        stream.mixInto(out, now);
     const float volume = impl_->deafened ? 0.0f : impl_->outputVolume.load();
     for (float& sample : out)
         sample *= volume;
     opus_pcm_soft_clip(out.data(), static_cast<int>(out.size()), 1, &impl_->softClipState);
+
+    for (const float sample : out) {
+        impl_->played[impl_->playedCount++] = sample;
+        if (impl_->playedCount == impl_->played.size()) {
+            impl_->processor.playback(impl_->played);
+            impl_->playedCount = 0;
+        }
+    }
 }
 
 void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
@@ -293,12 +317,16 @@ void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
             it != impl_->volumes.end())
             volume = it->second;
     }
-    impl_->streams[slot].push(std::move(*packet), volume);
+    impl_->streams[slot].push(std::move(*packet), volume, impl_->config.clock());
 }
 
 void AudioEngine::setSink(PacketSink sink) {
     const std::lock_guard lock{impl_->sinkMutex};
     impl_->sink = std::move(sink);
+}
+
+void AudioEngine::setProcessing(const VoiceProcessor::Settings& settings) {
+    impl_->processor.configure(settings);
 }
 
 void AudioEngine::setGate(const VoiceGate::Settings& settings) {
@@ -328,7 +356,7 @@ bool AudioEngine::transmitting() const { return impl_->transmitting; }
 std::vector<AudioEngine::Speaker> AudioEngine::speakers() const {
     std::vector<Speaker> result;
     for (const auto& stream : impl_->streams)
-        if (auto speaker = stream.speaker())
+        if (auto speaker = stream.speaker(impl_->config.clock()))
             result.push_back(*speaker);
     return result;
 }

@@ -19,6 +19,13 @@ namespace {
 
 constexpr std::size_t kBlock = 480;
 
+/// Test tones are exactly what noise suppression is meant to remove.
+AudioEngine::Config unprocessed() {
+    AudioEngine::Config config;
+    config.processing = {false, false, false};
+    return config;
+}
+
 std::vector<float> tone(float amplitude, std::size_t offset = 0) {
     std::vector<float> out(kBlock);
     for (std::size_t i = 0; i < out.size(); ++i)
@@ -72,7 +79,7 @@ TEST_CASE("the voice gate") {
 }
 
 TEST_CASE("push-to-talk transmits while held and ends cleanly") {
-    AudioEngine engine{{}};
+    AudioEngine engine{unprocessed()};
     Recorder recorder{engine};
     engine.setGate({.mode = TransmitMode::PushToTalk});
     for (int i = 0; i < 10; ++i)
@@ -94,7 +101,7 @@ TEST_CASE("push-to-talk transmits while held and ends cleanly") {
 }
 
 TEST_CASE("muting stops transmission in every mode") {
-    AudioEngine engine{{}};
+    AudioEngine engine{unprocessed()};
     Recorder recorder{engine};
     engine.setGate({.mode = TransmitMode::Continuous});
     engine.setMuted(true);
@@ -105,8 +112,8 @@ TEST_CASE("muting stops transmission in every mode") {
 }
 
 TEST_CASE("speakers are decoded, mixed and individually adjustable") {
-    AudioEngine sender{{}};
-    AudioEngine receiver{{}};
+    AudioEngine sender{unprocessed()};
+    AudioEngine receiver{unprocessed()};
     Recorder recorder{sender};
     sender.setGate({.mode = TransmitMode::Continuous});
     for (std::size_t i = 0; i < 20; ++i)
@@ -147,7 +154,7 @@ TEST_CASE("speakers are decoded, mixed and individually adjustable") {
 }
 
 TEST_CASE("garbage from the network is harmless") {
-    AudioEngine engine{{}};
+    AudioEngine engine{unprocessed()};
     std::vector<float> out(kBlock);
     for (int i = 0; i < 50; ++i) {
         RtpPacket p;

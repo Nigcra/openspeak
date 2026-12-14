@@ -1,0 +1,11 @@
+{
+  "name": "webrtc-audio-processing",
+  "version": "2.1",
+  "description": "Echo cancellation, noise suppression and gain control from the WebRTC project",
+  "homepage": "https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing",
+  "license": "BSD-3-Clause",
+  "dependencies": [
+    "abseil",
+    { "name": "vcpkg-tool-meson", "host": true }
+  ]
+}

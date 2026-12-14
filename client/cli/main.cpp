@@ -37,6 +37,9 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
   --frame <10|20>        Opus frame duration in ms, default 20
   --bitrate <bit/s>      default 32000
   --dtx                  send almost nothing during silence
+  --no-echo, --no-noise, --no-gain
+                         turn off echo cancellation, noise suppression or
+                         automatic volume
 )";
 
 constexpr const char* kCommands = R"(  /channels              channels and who is in them
@@ -44,6 +47,7 @@ constexpr const char* kCommands = R"(  /channels              channels and who i
   /mute, /deafen         toggle microphone or all sound
   /talk                  toggle transmitting in ptt mode
   /vol <user id> <%>     volume of one user
+  /echo, /noise, /gain   toggle echo cancellation, noise suppression, auto volume
   /mic <n>, /out <n>     switch devices (see /devices)
   /devices, /stats, /help, /quit)";
 
@@ -109,6 +113,9 @@ Options parse(int argc, char** argv) {
         else if (arg == "--frame") o.audio.frameMs = number<int>(value());
         else if (arg == "--bitrate") o.audio.bitrate = number<int>(value());
         else if (arg == "--dtx") o.audio.dtx = true;
+        else if (arg == "--no-echo") o.audio.processing.echoCancellation = false;
+        else if (arg == "--no-noise") o.audio.processing.noiseSuppression = false;
+        else if (arg == "--no-gain") o.audio.processing.automaticGain = false;
         else if (arg == "--list-devices") o.listDevices = true;
         else if (!arg.starts_with("-") && o.url.empty()) o.url = arg;
         else throw std::invalid_argument("unknown argument: " + arg);
@@ -224,7 +231,13 @@ void printStats(const AudioEngine& engine) {
             std::to_string(static_cast<int>(s.stats.targetMs)) + " ms");
 }
 
-void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices) {
+void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
+                 VoiceProcessor::Settings processing) {
+    const auto toggle = [&](bool& setting, const std::string& name) {
+        setting = !setting;
+        engine.setProcessing(processing);
+        say(name + (setting ? " on." : " off."));
+    };
     bool muted = false, deafened = false, talking = false;
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -247,6 +260,9 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices) {
                 const int percent = std::clamp(number<int>(second), 0, 400);
                 engine.setUserVolume(number<std::uint32_t>(first), static_cast<float>(percent) / 100);
             }
+            else if (command == "/echo") toggle(processing.echoCancellation, "Echo cancellation");
+            else if (command == "/noise") toggle(processing.noiseSuppression, "Noise suppression");
+            else if (command == "/gain") toggle(processing.automaticGain, "Automatic volume");
             else if (command == "/devices") listDevices(devices);
             else if (command == "/mic") devices.useMicrophone(number<std::size_t>(first));
             else if (command == "/out") devices.useSpeaker(number<std::size_t>(first));
@@ -280,7 +296,7 @@ int main(int argc, char** argv) {
 
         Printer printer;
         Session session{{options.url, options.name, options.password, options.ca}, engine, printer};
-        runCommands(session, engine, devices);
+        runCommands(session, engine, devices, options.audio.processing);
         return 0;
     } catch (const std::invalid_argument& e) {
         std::cerr << e.what() << "\n\n" << kUsage;

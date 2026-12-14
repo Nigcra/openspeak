@@ -13,6 +13,7 @@ its own voice server and native clients.
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
+- Echo cancellation, noise suppression and automatic volume
 - Prometheus metrics
 
 See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.
@@ -47,7 +48,8 @@ client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Alice
 client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Bob
 ```
 
-Use headphones: there is no echo cancellation yet.
+Two clients on one machine share a microphone and hear each other, so use headphones for
+this test. `/mute` one of them if it gets confusing.
 
 For other machines, listen on all interfaces and set a password:
 

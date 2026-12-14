@@ -129,21 +129,26 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(1s);
 
     const auto aId = a.session().state().ownSessionId;
-    std::vector<double> delays;
-    for (int i = 0; i < 20; ++i) {
-        delays.push_back(measureOnset(a, b));
-        if (i == 0) {
-            const auto speakers = b.engine().speakers();
-            check(speakers.size() == 1 && speakers[0].sessionId == aId, "the speaker is identified");
+    for (const bool processing : {false, true}) {
+        a.engine().setProcessing({processing, processing, processing});
+        std::vector<double> delays;
+        for (int i = 0; i < 20; ++i) {
+            delays.push_back(measureOnset(a, b));
+            if (i == 0) {
+                const auto speakers = b.engine().speakers();
+                check(speakers.size() == 1 && speakers[0].sessionId == aId,
+                      "the speaker is identified");
+            }
+            hush(a);
         }
-        hush(a);
+        std::ranges::sort(delays);
+        const double median = delays[delays.size() / 2];
+        check(delays.front() >= 0, "every tone is heard");
+        std::printf("        capture to playback without sound card, voice processing %s: "
+                    "median %.0f ms, max %.0f ms\n",
+                    processing ? "on" : "off", median, delays.back());
+        check(median >= 0 && median < 100, "median latency is below 100 ms");
     }
-    std::ranges::sort(delays);
-    const double median = delays[delays.size() / 2];
-    check(delays.front() >= 0, "every tone is heard");
-    std::printf("        capture to playback without sound card: median %.0f ms, max %.0f ms\n",
-                median, delays.back());
-    check(median >= 0 && median < 100, "median latency is below 100 ms");
 
     a.sing = true;
     std::this_thread::sleep_for(3s);

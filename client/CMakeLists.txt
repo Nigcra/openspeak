@@ -9,6 +9,7 @@ find_package(LibDataChannel CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(webrtc-audio-processing CONFIG REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 
 # Everything except user interfaces. The Qt client will link against this too.
@@ -18,12 +19,15 @@ add_library(openspeak_core STATIC
     core/jitter_buffer.cpp
     core/rtp.cpp
     core/session.cpp
-    core/voice_gate.cpp)
+    core/time_stretch.cpp
+    core/voice_gate.cpp
+    core/voice_processor.cpp)
 target_include_directories(openspeak_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(openspeak_core SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 target_link_libraries(openspeak_core
     PUBLIC Threads::Threads
-    PRIVATE LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json Opus::opus ${CMAKE_DL_LIBS})
+    PRIVATE LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json Opus::opus
+        webrtc-audio-processing::webrtc-audio-processing ${CMAKE_DL_LIBS})
 
 add_executable(openspeak-cli cli/main.cpp)
 if(MSVC)
@@ -33,8 +37,15 @@ target_link_libraries(openspeak-cli PRIVATE openspeak_core)
 
 enable_testing()
 find_package(doctest CONFIG REQUIRED)
-add_executable(openspeak-tests tests/audio_engine_test.cpp tests/jitter_buffer_test.cpp tests/main.cpp tests/rtp_test.cpp)
-target_link_libraries(openspeak-tests PRIVATE openspeak_core doctest::doctest)
+add_executable(openspeak-tests
+    tests/audio_engine_test.cpp
+    tests/jitter_buffer_test.cpp
+    tests/main.cpp
+    tests/network_test.cpp
+    tests/rtp_test.cpp
+    tests/time_stretch_test.cpp
+    tests/voice_processor_test.cpp)
+target_link_libraries(openspeak-tests PRIVATE openspeak_core doctest::doctest Opus::opus)
 add_test(NAME unit COMMAND openspeak-tests)
 
 # Needs a running server, so it is not part of ctest. See scripts/e2e.ps1.

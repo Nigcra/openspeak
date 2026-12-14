@@ -47,20 +47,40 @@ loss stays visible as a gap; packets withheld by the server do not.
 ## Audio path in the client
 
 1. The sound card delivers 10 ms blocks into a lock-free queue.
-2. The encoder thread applies gain and the voice gate, encodes with Opus and sends.
+2. The encoder thread removes echo and noise and evens out the volume (`VoiceProcessor`),
+   applies the voice gate, encodes with Opus and sends.
 3. Incoming packets go to the jitter buffer of their slot.
-4. The sound card asks for 10 ms; the engine decodes, mixes and limits.
+4. The sound card asks for 10 ms; the engine decodes, mixes and limits. The result is also
+   given to the echo canceller as the sound to remove from the microphone.
 
-The jitter buffer holds packets back by one frame plus the recently observed jitter (at most
-200 ms). Missing packets are rebuilt from the error correction data in the next one, or
-extrapolated. Surplus delay is removed by dropping single frames; time stretching would be
-less audible and is planned.
+**Jitter buffer.** Delays are measured against the fastest packet seen recently. The buffer
+aims to play each packet with the delay of the slowest recent one, plus 5 ms, plus one frame if
+packets get lost, because the repair data for a packet is in its successor. If playback lags
+behind that, frames are shortened by whole periods of the voice (`time_stretch`), which keeps
+the pitch; only a large backlog is dropped.
+
+`tests/network_test.cpp` plays 30 seconds of a speech-like signal through a simulated network.
+Added delay is compared to a perfect connection:
+
+| Network | Missing audio | Added delay |
+|---|---|---|
+| 5 % loss | 0 % | 30 ms |
+| 20 % loss | 0 % | 40 ms |
+| 40 ms jitter, reordering | 0 % | 40 ms |
+| One stall of 400 ms | only the stall | back to 30 ms |
+
+"Missing" means silence. Extrapolated sound counts as present, so this says nothing about how
+good it sounds; that needs listening tests with real voices.
+
+**Voice processing** uses webrtc-audio-processing. With synthetic signals it reduces echo by
+about 49 dB and constant noise by 17 dB while changing the voice by less than 1 dB. It is
+built by an overlay port in `client/vcpkg-overlay`, as vcpkg does not have it.
 
 ## Latency
 
 `scripts/e2e.ps1` measures from the microphone side of one engine to the speaker side of
-another, through a real server on the same machine: **39 ms median** with 20 ms frames. That
-excludes sound card buffers and the network. The server takes well under 1 ms per packet.
+another, through a real server on the same machine, with 20 ms frames: **49 ms median**, or 39 ms
+with voice processing turned off. That excludes sound card buffers and the network. The server takes well under 1 ms per packet.
 The target of 100 ms including sound cards and network has **not been measured yet**.
 
 ## Patched dependency

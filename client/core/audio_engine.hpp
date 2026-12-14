@@ -9,6 +9,7 @@
 
 #include "core/jitter_buffer.hpp"
 #include "core/voice_gate.hpp"
+#include "core/voice_processor.hpp"
 
 namespace openspeak {
 
@@ -26,6 +27,9 @@ public:
         bool dtx = false;
         /// Streams the server may use to deliver simultaneous speakers.
         std::size_t slots = 8;
+        VoiceProcessor::Settings processing;
+        /// Time in milliseconds, for tests that simulate it. Must be callable from any thread.
+        std::function<double()> clock;
     };
 
     struct Speaker {
@@ -49,6 +53,7 @@ public:
     void receive(std::size_t slot, std::span<const std::byte> rtp);
 
     void setSink(PacketSink sink);
+    void setProcessing(const VoiceProcessor::Settings& settings);
     void setGate(const VoiceGate::Settings& settings);
     void setPushToTalk(bool held);
     void setMuted(bool muted);
