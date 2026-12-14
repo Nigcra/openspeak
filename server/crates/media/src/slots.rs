@@ -1,0 +1,193 @@
+//! Maps any number of speakers onto a listener's fixed set of audio streams.
+//!
+//! A client negotiates a handful of receive streams ("slots") once. Whoever
+//! talks is given a free slot for the duration, so people joining, leaving or
+//! switching channels never require an SDP renegotiation.
+
+use std::time::{Duration, Instant};
+
+use openspeak_protocol::SessionId;
+
+/// A slot silent for this long may be handed to another speaker.
+const STEAL_AFTER: Duration = Duration::from_millis(300);
+/// After this much silence the sequence is closed up, so that packets withheld
+/// in the meantime (mute, channel change) do not look like network loss.
+const REBASE_AFTER: Duration = Duration::from_millis(1000);
+const RTP_CLOCK_PER_MS: u128 = 48;
+
+/// Outgoing RTP numbering for a forwarded packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rewritten {
+    pub slot: usize,
+    pub seq: u64,
+    pub timestamp: u32,
+    /// The stream was re-anchored, so this packet starts a new talkspurt.
+    pub restarted: bool,
+}
+
+#[derive(Debug, Default)]
+struct Slot {
+    source: Option<Source>,
+    /// Highest sequence number sent, and what went with it.
+    last: Option<Last>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Source {
+    speaker: SessionId,
+    seq_offset: i64,
+    ts_offset: u32,
+    /// Lowest sequence number belonging to this source.
+    first_seq: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Last {
+    seq: u64,
+    timestamp: u32,
+    at: Instant,
+}
+
+#[derive(Debug, Default)]
+pub struct SlotMap {
+    slots: Vec<Slot>,
+}
+
+impl SlotMap {
+    pub fn add_slot(&mut self) {
+        self.slots.push(Slot::default());
+    }
+
+    /// Returns `None` if the packet must be dropped: either every slot is busy
+    /// or the packet is older than the point where the stream was re-anchored.
+    pub fn rewrite(
+        &mut self,
+        speaker: SessionId,
+        seq: u64,
+        timestamp: u32,
+        now: Instant,
+    ) -> Option<Rewritten> {
+        let index = self.slot_for(speaker, now)?;
+        let slot = &mut self.slots[index];
+
+        let idle = slot.last.map(|l| now.saturating_duration_since(l.at));
+        let restarted = match slot.source {
+            Some(s) => s.speaker != speaker || idle.is_some_and(|d| d >= REBASE_AFTER),
+            None => true,
+        };
+        if restarted {
+            // Numbering starts low because receivers assume a rollover counter of 0.
+            let (first_seq, first_ts) = match slot.last {
+                Some(l) => {
+                    let elapsed = idle.unwrap_or_default().as_millis() * RTP_CLOCK_PER_MS;
+                    (l.seq + 1, l.timestamp.wrapping_add(elapsed as u32))
+                }
+                None => (1, timestamp),
+            };
+            slot.source = Some(Source {
+                speaker,
+                seq_offset: first_seq as i64 - seq as i64,
+                ts_offset: first_ts.wrapping_sub(timestamp),
+                first_seq,
+            });
+        }
+
+        let source = slot.source?;
+        let out_seq = u64::try_from(seq as i64 + source.seq_offset).ok()?;
+        if out_seq < source.first_seq {
+            return None;
+        }
+        let out_ts = timestamp.wrapping_add(source.ts_offset);
+        if slot.last.is_none_or(|l| out_seq > l.seq) {
+            slot.last = Some(Last { seq: out_seq, timestamp: out_ts, at: now });
+        }
+        Some(Rewritten { slot: index, seq: out_seq, timestamp: out_ts, restarted })
+    }
+
+    fn slot_for(&self, speaker: SessionId, now: Instant) -> Option<usize> {
+        let held = |s: &Slot| s.source.is_some_and(|src| src.speaker == speaker);
+        if let Some(i) = self.slots.iter().position(held) {
+            return Some(i);
+        }
+        if let Some(i) = self.slots.iter().position(|s| s.last.is_none()) {
+            return Some(i);
+        }
+        // Take the one that has been silent the longest.
+        let (i, at) = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.last.map(|l| (i, l.at)))
+            .min_by_key(|(_, at)| *at)?;
+        (now.saturating_duration_since(at) >= STEAL_AFTER).then_some(i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: Duration = Duration::from_millis(20);
+
+    fn map(slots: usize) -> SlotMap {
+        let mut m = SlotMap::default();
+        (0..slots).for_each(|_| m.add_slot());
+        m
+    }
+
+    #[test]
+    fn real_loss_stays_visible() {
+        let (mut m, t) = (map(1), Instant::now());
+        let a = m.rewrite(1, 5000, 960, t).unwrap();
+        let b = m.rewrite(1, 5002, 2880, t + 2 * FRAME).unwrap();
+        assert!(a.restarted && !b.restarted);
+        assert_eq!(b.seq - a.seq, 2);
+        assert_eq!(b.timestamp.wrapping_sub(a.timestamp), 1920);
+    }
+
+    #[test]
+    fn reordered_packets_keep_their_number() {
+        let (mut m, t) = (map(1), Instant::now());
+        let a = m.rewrite(1, 10, 0, t).unwrap();
+        let c = m.rewrite(1, 12, 1920, t).unwrap();
+        let b = m.rewrite(1, 11, 960, t).unwrap();
+        assert_eq!([b.seq - a.seq, c.seq - a.seq], [1, 2]);
+    }
+
+    #[test]
+    fn speakers_use_separate_slots_until_full() {
+        let (mut m, t) = (map(2), Instant::now());
+        let a = m.rewrite(1, 1, 0, t).unwrap();
+        let b = m.rewrite(2, 1, 0, t).unwrap();
+        assert_ne!(a.slot, b.slot);
+        assert_eq!(m.rewrite(3, 1, 0, t + FRAME), None);
+    }
+
+    #[test]
+    fn idle_slot_is_reused_without_repeating_numbers() {
+        let (mut m, t) = (map(1), Instant::now());
+        let a = m.rewrite(1, 60_000, 5_000_000, t).unwrap();
+        let b = m.rewrite(2, 7, 123, t + STEAL_AFTER).unwrap();
+        assert!(b.restarted);
+        assert_eq!(b.seq, a.seq + 1);
+        assert_eq!(b.timestamp.wrapping_sub(a.timestamp), 300 * 48);
+    }
+
+    #[test]
+    fn stale_packet_after_restart_is_dropped() {
+        let (mut m, t) = (map(1), Instant::now());
+        m.rewrite(1, 100, 0, t).unwrap();
+        let later = t + REBASE_AFTER;
+        assert!(m.rewrite(1, 200, 96_000, later).unwrap().restarted);
+        // Would collide with a sequence number that is already in use.
+        assert_eq!(m.rewrite(1, 199, 95_040, later), None);
+    }
+
+    #[test]
+    fn withheld_packets_do_not_look_like_loss() {
+        let (mut m, t) = (map(1), Instant::now());
+        let a = m.rewrite(1, 100, 0, t).unwrap();
+        let b = m.rewrite(1, 400, 288_000, t + Duration::from_secs(6)).unwrap();
+        assert_eq!(b.seq, a.seq + 1);
+    }
+}

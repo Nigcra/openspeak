@@ -1,0 +1,17 @@
+[package]
+name = "openspeak-media"
+description = "OpenSpeak media plane: a selective forwarding unit for Opus over WebRTC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+openspeak-protocol.workspace = true
+str0m.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

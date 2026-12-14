@@ -1,0 +1,19 @@
+# Rust
+/server/target/
+
+# C++ client
+/client/build/
+/client/vcpkg_installed/
+/client/CMakeUserPresets.json
+
+# Local tooling, secrets and recordings
+/.tools/
+*.pem
+*.key
+.env
+*.wav
+
+# Editors
+.vs/
+.vscode/
+.idea/

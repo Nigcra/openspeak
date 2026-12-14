@@ -1,0 +1,27 @@
+[package]
+name = "openspeak-server"
+description = "Self-hosted OpenSpeak voice server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+openspeak-protocol.workspace = true
+openspeak-media.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+axum-server.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+str0m.workspace = true
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,110 @@
+//! The media plane. A single task owns the UDP socket and every WebRTC session;
+//! the control plane talks to it through [`MediaHandle`].
+//!
+//! Audio is forwarded without decoding. A packet only ever reaches sessions whose
+//! [`Route`] is in the speaker's channel, and a session without a route neither
+//! sends nor receives.
+
+mod engine;
+mod slots;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use openspeak_protocol::{ChannelId, SessionId};
+use tokio::net::UdpSocket;
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route {
+    pub channel: ChannelId,
+    pub may_speak: bool,
+    pub may_hear: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MediaError {
+    #[error("invalid SDP offer: {0}")]
+    Offer(String),
+    #[error("the session already has a media connection")]
+    AlreadyConnected,
+    #[error("the media engine is not running")]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaEvent {
+    /// The media connection of this session ended or never came up.
+    Lost(SessionId),
+}
+
+#[derive(Debug, Default)]
+pub struct MediaStats {
+    pub packets_in: AtomicU64,
+    pub packets_out: AtomicU64,
+    /// Packets refused because a sender exceeded the rate or size limit.
+    pub packets_rejected: AtomicU64,
+    /// Packets not delivered to a listener because all its slots were busy.
+    pub packets_no_slot: AtomicU64,
+    /// Time from reading a voice packet to having sent every copy of it.
+    pub forward_micros_total: AtomicU64,
+    pub forward_micros_max: AtomicU64,
+}
+
+impl MediaStats {
+    fn forwarded(&self, micros: u64) {
+        self.forward_micros_total.fetch_add(micros, Relaxed);
+        self.forward_micros_max.fetch_max(micros, Relaxed);
+    }
+}
+
+enum Command {
+    Connect { session: SessionId, sdp: String, reply: oneshot::Sender<Result<String, MediaError>> },
+    SetRoute { session: SessionId, route: Route },
+    Disconnect { session: SessionId },
+}
+
+#[derive(Clone)]
+pub struct MediaHandle {
+    commands: mpsc::UnboundedSender<Command>,
+    stats: Arc<MediaStats>,
+}
+
+impl MediaHandle {
+    /// Starts the engine on the current Tokio runtime. `advertised` is the
+    /// address clients are told to send audio to.
+    pub fn start(
+        socket: UdpSocket,
+        advertised: SocketAddr,
+    ) -> (Self, mpsc::UnboundedReceiver<MediaEvent>) {
+        let (commands, command_rx) = mpsc::unbounded_channel();
+        let (event_tx, events) = mpsc::unbounded_channel();
+        let stats = Arc::new(MediaStats::default());
+        let engine = engine::Engine::new(socket, advertised, event_tx, stats.clone());
+        tokio::spawn(engine.run(command_rx));
+        (Self { commands, stats }, events)
+    }
+
+    /// Answers an SDP offer. Audio does not flow until [`Self::set_route`].
+    pub async fn connect(&self, session: SessionId, sdp: String) -> Result<String, MediaError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Connect { session, sdp, reply })
+            .map_err(|_| MediaError::Stopped)?;
+        answer.await.map_err(|_| MediaError::Stopped)?
+    }
+
+    /// Takes effect before any later call on this handle; may precede `connect`.
+    pub fn set_route(&self, session: SessionId, route: Route) {
+        let _ = self.commands.send(Command::SetRoute { session, route });
+    }
+
+    pub fn disconnect(&self, session: SessionId) {
+        let _ = self.commands.send(Command::Disconnect { session });
+    }
+
+    pub fn stats(&self) -> &MediaStats {
+        &self.stats
+    }
+}
