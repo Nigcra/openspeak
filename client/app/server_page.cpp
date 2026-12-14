@@ -132,6 +132,17 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
         if (!menu.isEmpty())
             menu.exec(tree_->viewport()->mapToGlobal(position));
     });
+    const auto remember = [this](const QTreeWidgetItem* item, bool collapsed) {
+        const auto id = item->data(0, kIdRole).toUInt();
+        if (collapsed)
+            collapsed_.insert(id);
+        else
+            collapsed_.remove(id);
+    };
+    connect(tree_, &QTreeWidget::itemCollapsed, this,
+            [remember](const QTreeWidgetItem* item) { remember(item, true); });
+    connect(tree_, &QTreeWidget::itemExpanded, this,
+            [remember](const QTreeWidgetItem* item) { remember(item, false); });
     connect(&speakingTimer_, &QTimer::timeout, this, &ServerPage::updateSpeaking);
     speakingTimer_.setInterval(60);
     updateState();
@@ -147,6 +158,7 @@ void ServerPage::log(const QString& text) {
 
 void ServerPage::clear() {
     chat_->clear();
+    collapsed_.clear();
 }
 
 void ServerPage::changeEvent(QEvent* event) {
@@ -203,8 +215,9 @@ void ServerPage::rebuildTree() {
 
     tree_->clear();
     userItems_.clear();
-    for (const auto& [id, info] : server.channels) {
-        auto* channel = new QTreeWidgetItem{tree_, kChannel};
+    const auto add = [&](const auto& self_, QTreeWidgetItem* parent, std::uint32_t id) -> void {
+        const auto& info = server.channels.at(id);
+        auto* channel = new QTreeWidgetItem{parent, kChannel};
         const bool open = connection_.state() != Connection::State::Online ||
                           connection_.can(permission::kJoin, id);
         channel->setText(0, QString::fromStdString(info.name));
@@ -237,8 +250,12 @@ void ServerPage::rebuildTree() {
             if (currentType == kUser && currentId == userId)
                 tree_->setCurrentItem(item);
         }
-        channel->setExpanded(true);
-    }
+        for (const auto inside : server.channelsIn(id))
+            self_(self_, channel, inside);
+        channel->setExpanded(!collapsed_.contains(id));
+    };
+    for (const auto id : server.channelsIn(std::nullopt))
+        add(add, tree_->invisibleRootItem(), id);
     updateSpeaking();
 }
 
@@ -299,24 +316,41 @@ void ServerPage::fillMenu(QMenu& menu, const QTreeWidgetItem* item) {
     }
     if (item)
         fillChannelMenu(menu, id);
-    if (connection_.can(permission::kCreateTemporaryChannels) ||
-        connection_.can(permission::kManageChannels))
+    if (mayCreatePermanent({}) || mayCreateTemporary({}))
         connect(menu.addAction(tr("Create channel…")), &QAction::triggered, this,
-                &ServerPage::askForChannel);
+                [this] { askForChannel({}); });
+}
+
+bool ServerPage::mayCreatePermanent(std::optional<std::uint32_t> parent) const {
+    return parent ? connection_.can(permission::kManageChannels, *parent)
+                  : connection_.can(permission::kManageChannels);
+}
+
+bool ServerPage::mayCreateTemporary(std::optional<std::uint32_t> parent) const {
+    return connection_.can(permission::kCreateTemporaryChannels) &&
+           (!parent || connection_.can(permission::kJoin, *parent));
 }
 
 void ServerPage::fillChannelMenu(QMenu& menu, std::uint32_t id) {
     auto* join = menu.addAction(tr("Join channel"));
     join->setEnabled(connection_.can(permission::kJoin, id));
     connect(join, &QAction::triggered, this, [this, id] { connection_.join(id); });
-    // Users arrive in the first channel, which therefore has to stay.
     const auto& channels = connection_.server().channels;
+    const auto channel = channels.find(id);
+    if (channel != channels.end() && !channel->second.temporary &&
+        (mayCreatePermanent(id) || mayCreateTemporary(id)))
+        connect(menu.addAction(tr("Create subchannel…")), &QAction::triggered, this,
+                [this, id] { askForChannel(id); });
+    // Users arrive in the first channel, which therefore has to stay.
     if (channels.empty() || channels.begin()->first == id ||
         !connection_.can(permission::kManageChannels, id))
         return;
     connect(menu.addAction(tr("Delete channel…")), &QAction::triggered, this, [this, id] {
         QMessageBox question{QMessageBox::Question, tr("Delete channel"),
-                             tr("Delete the channel “%1”? People in it are moved to the first channel.")
+                             (connection_.server().channelsIn(id).empty()
+                                  ? tr("Delete the channel “%1”? People in it are moved to the first channel.")
+                                  : tr("Delete the channel “%1” and all its subchannels? People in "
+                                       "them are moved to the first channel."))
                                  .arg(channelName(id)),
                              QMessageBox::Cancel, this};
         question.setTextFormat(Qt::PlainText);
@@ -360,7 +394,7 @@ void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
             if (id == user.channelId || !connection_.can(permission::kMoveUsers, id))
                 continue;
             // An ampersand would underline the next letter.
-            const auto name = QString::fromStdString(channel.name).replace(u'&', QStringLiteral("&&"));
+            const auto name = channelPath(id).replace(u'&', QStringLiteral("&&"));
             connect(targets->addAction(name), &QAction::triggered, this,
                     [this, user, id = id] { connection_.move(user, id); });
         }
@@ -375,13 +409,16 @@ void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
                 [this, user] { askToBan(user); });
 }
 
-void ServerPage::askForChannel() {
-    Question question{this, tr("Create channel"), tr("Create")};
+void ServerPage::askForChannel(std::optional<std::uint32_t> parent) {
+    Question question{this,
+                      parent ? tr("Create subchannel in %1").arg(channelName(*parent))
+                             : tr("Create channel"),
+                      tr("Create")};
     auto* name = new QLineEdit;
     name->setMaxLength(32);
     question.form->addRow(tr("Name"), name);
-    const bool mayKeep = connection_.can(permission::kManageChannels);
-    const bool mayPass = connection_.can(permission::kCreateTemporaryChannels);
+    const bool mayKeep = mayCreatePermanent(parent);
+    const bool mayPass = mayCreateTemporary(parent);
     auto* keep = new QCheckBox{tr("Keep it when nobody is in it")};
     keep->setChecked(!mayPass);
     question.form->addRow(QString{}, keep);
@@ -391,7 +428,7 @@ void ServerPage::askForChannel() {
         question.confirm->setEnabled(!text.trimmed().isEmpty());
     });
     if (question.exec() == QDialog::Accepted)
-        connection_.createChannel(name->text(), !keep->isChecked());
+        connection_.createChannel(name->text(), !keep->isChecked(), parent);
 }
 
 void ServerPage::askToKick(const User& user) {
@@ -432,6 +469,18 @@ void ServerPage::askToBan(const User& user) {
 QString ServerPage::channelName(std::uint32_t id) const {
     const auto it = connection_.server().channels.find(id);
     return it == connection_.server().channels.end() ? QString{} : QString::fromStdString(it->second.name);
+}
+
+QString ServerPage::channelPath(std::uint32_t id) const {
+    const auto& channels = connection_.server().channels;
+    auto path = channelName(id);
+    auto it = channels.find(id);
+    for (std::size_t steps = 0; it != channels.end() && it->second.parentId && steps < channels.size(); ++steps) {
+        it = channels.find(*it->second.parentId);
+        if (it != channels.end())
+            path.prepend(QString::fromStdString(it->second.name) + QStringLiteral(" / "));
+    }
+    return path;
 }
 
 }  // namespace openspeak::app

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QTimer>
 #include <QWidget>
 
@@ -41,11 +42,16 @@ private:
     void updateUserItem(QTreeWidgetItem* item, const User& user, bool speaking);
     void fillChannelMenu(QMenu& menu, std::uint32_t id);
     void fillUserMenu(QMenu& menu, const User& user);
-    void askForChannel();
+    void askForChannel(std::optional<std::uint32_t> parent);
+    /// Whether we may create channels of either kind in `parent` or on the top level.
+    bool mayCreatePermanent(std::optional<std::uint32_t> parent) const;
+    bool mayCreateTemporary(std::optional<std::uint32_t> parent) const;
     void askToKick(const User& user);
     void askToBan(const User& user);
     void joinSelected(QTreeWidgetItem* item);
     QString channelName(std::uint32_t id) const;
+    /// With the channels around it, to tell apart those of the same name.
+    QString channelPath(std::uint32_t id) const;
 
     Connection& connection_;
     Audio& audio_;
@@ -60,6 +66,7 @@ private:
     QPushButton* disconnect_;
     QTimer speakingTimer_;
     QHash<std::uint32_t, QTreeWidgetItem*> userItems_;
+    QSet<std::uint32_t> collapsed_;  ///< Channels somebody has closed in the tree.
 };
 
 }  // namespace openspeak::app

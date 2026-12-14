@@ -119,8 +119,8 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::SendPrivateMessage { session_id, text } => {
             server.hub.write_to_user(id, session_id, &text)
         }
-        ClientMessage::CreateChannel { name, temporary } => {
-            server.create_channel(id, &name, temporary).await
+        ClientMessage::CreateChannel { name, temporary, parent_id } => {
+            server.create_channel(id, &name, temporary, parent_id).await
         }
         ClientMessage::DeleteChannel { channel_id } => server.delete_channel(id, channel_id).await,
         ClientMessage::MoveUser { session_id, channel_id } => {

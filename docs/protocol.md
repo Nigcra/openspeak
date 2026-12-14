@@ -28,8 +28,8 @@ Losing the media connection ends the session as well.
 | `media_offer` | `sdp` | Once per connection |
 | `send_channel_message` | `channel_id`, `text` | Only to the channel one is in |
 | `send_private_message` | `session_id`, `text` | |
-| `create_channel` | `name`, `temporary` | The creator of a temporary channel joins it |
-| `delete_channel` | `channel_id` | |
+| `create_channel` | `name`, `temporary`, `parent_id` (optional) | The creator of a temporary channel joins it |
+| `delete_channel` | `channel_id` | Includes its subchannels |
 | `move_user` | `session_id`, `channel_id` | |
 | `kick` | `session_id`, `reason` (optional) | |
 | `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
@@ -58,7 +58,8 @@ unique regardless of case.
 | `permissions` | `server` [name], `channels` [{`channel_id`, `permissions` [name]}] |
 | `error` | `code`, `message` |
 
-Channel: `id`, `name`, `temporary`. Before a channel is removed, everybody in it is moved.
+Channel: `id`, `name`, `temporary`, `parent_id` (the channel it is in, null on the top level; that
+one may come later in the list or disappear first). Before a channel is removed, everybody in it is moved.
 
 `permissions` says what the receiver may do. It follows `welcome` and is repeated after changes.
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to

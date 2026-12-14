@@ -114,16 +114,23 @@ struct Window : MainWindow {
                 return action->trigger();
         qFatal("no menu entry %s", qPrintable(entry));
     }
-    /// "Lobby: a, b | Talk: c"
+    /// "Lobby: a, b | Talk: c | Talk/Inner: "
     QString tree() {
         QStringList channels;
-        auto* tree = get<QTreeWidget>("tree");
-        for (int c = 0; c < tree->topLevelItemCount(); ++c) {
-            QStringList users;
-            for (int u = 0; u < tree->topLevelItem(c)->childCount(); ++u)
-                users << tree->topLevelItem(c)->child(u)->text(0);
-            channels << tree->topLevelItem(c)->text(0) + QStringLiteral(": ") + users.join(QStringLiteral(", "));
-        }
+        const auto add = [&](const auto& self, const QTreeWidgetItem* parent, const QString& path) -> void {
+            for (int c = 0; c < parent->childCount(); ++c) {
+                const auto* channel = parent->child(c);
+                if (channel->type() != QTreeWidgetItem::UserType)
+                    continue;
+                QStringList users;
+                for (int u = 0; u < channel->childCount(); ++u)
+                    if (channel->child(u)->type() != QTreeWidgetItem::UserType)
+                        users << channel->child(u)->text(0);
+                channels << path + channel->text(0) + QStringLiteral(": ") + users.join(QStringLiteral(", "));
+                self(self, channel, path + channel->text(0) + QStringLiteral("/"));
+            }
+        };
+        add(add, get<QTreeWidget>("tree")->invisibleRootItem(), {});
         return channels.join(QStringLiteral(" | "));
     }
 };
@@ -376,10 +383,10 @@ private Q_SLOTS:
         // Everybody is offered what they may do, and nothing else.
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
         QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 1);
-        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 2);
+        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 3);
         QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 4);
-        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 3);
-        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 2);
+        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 4);
+        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 3);
 
         const auto create = QCoreApplication::translate("openspeak::app::ServerPage", "Create channel…");
         guest.choose(QStringLiteral("Lobby"), create, "8-create-channel", [](QDialog& dialog) {
@@ -391,6 +398,29 @@ private Q_SLOTS:
         chef.connection().move(who(chef, "Gast"), 2);
         QTRY_VERIFY(guest.connection().self()->channelId == 2);
         QTRY_VERIFY(!anna.tree().contains(QStringLiteral("Ecke & Co")));
+
+        // Subchannels, of both kinds and of the same name as others.
+        const auto inside = QCoreApplication::translate("openspeak::app::ServerPage", "Create subchannel…");
+        chef.choose(QStringLiteral("Spiele"), inside, "13-create-subchannel", [](QDialog& dialog) {
+            dialog.findChild<QLineEdit*>()->setText(QStringLiteral("Schach"));
+            dialog.findChild<QCheckBox*>()->setChecked(true);
+        });
+        QTRY_VERIFY(guest.tree().contains(QStringLiteral("Spiele/Schach: ")));
+        guest.choose(QStringLiteral("Schach"), inside, "14-create-temporary", [](QDialog& dialog) {
+            dialog.findChild<QLineEdit*>()->setText(QStringLiteral("Talk"));
+        });
+        QTRY_VERIFY(anna.tree().contains(QStringLiteral("Spiele/Schach/Talk: Gast")));
+        QCOMPARE(guest.menu(QStringLiteral("Schach")).size(), 3);
+        // Whatever somebody has closed stays closed.
+        anna.item(QStringLiteral("Schach"))->setExpanded(false);
+        chef.connection().join(2);
+        QTRY_VERIFY(anna.tree().contains(QStringLiteral("Talk: Chef")));
+        QVERIFY(!anna.item(QStringLiteral("Schach"))->isExpanded());
+        QVERIFY(anna.item(QStringLiteral("Spiele"))->isExpanded());
+        picture(anna, QStringLiteral("15-subchannels"));
+        picture(guest, QStringLiteral("16-subchannels"));
+        chef.connection().move(who(chef, "Gast"), 2);
+        QTRY_VERIFY(!anna.tree().contains(QStringLiteral("Schach/Talk")));
 
         // A channel only some may enter, and one where only some may speak.
         const auto sql = QStringLiteral(

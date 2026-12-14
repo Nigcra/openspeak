@@ -21,6 +21,8 @@ use crate::text::valid_name;
 const CHANGED: &str = "openspeak_changed";
 /// Any constant; makes changes wait for each other.
 const CHANGE_LOCK: i64 = 0x6f70_656e_7370_6b31;
+/// How many channels can be inside each other.
+const MAX_DEPTH: usize = 5;
 
 #[derive(Clone)]
 pub struct Store {
@@ -74,6 +76,7 @@ pub enum Change {
     },
     CreateChannel {
         name: String,
+        parent_id: Option<ChannelId>,
     },
     RenameChannel {
         channel_id: ChannelId,
@@ -83,6 +86,12 @@ pub enum Change {
         channel_id: ChannelId,
         inherit: bool,
     },
+    /// Makes it a subchannel of another one, or puts it on the top level.
+    SetParent {
+        channel_id: ChannelId,
+        parent_id: Option<ChannelId>,
+    },
+    /// Includes everything inside.
     DeleteChannel {
         channel_id: ChannelId,
     },
@@ -223,8 +232,10 @@ async fn lock(db: &mut PgConnection) -> Result<(), sqlx::Error> {
 }
 
 async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
-    let channels: Vec<(i32, String, bool)> =
-        sqlx::query_as("SELECT id, name, inherit FROM channel").fetch_all(&mut *db).await?;
+    let channels: Vec<(i32, String, bool, Option<i32>)> =
+        sqlx::query_as("SELECT id, name, inherit, parent_id FROM channel")
+            .fetch_all(&mut *db)
+            .await?;
     let groups: Vec<(i32, String)> =
         sqlx::query_as("SELECT id, name FROM user_group").fetch_all(&mut *db).await?;
     let accounts: Vec<(i32, String, bool, i32, Vec<i32>)> = sqlx::query_as(
@@ -252,7 +263,10 @@ async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
     Ok(Access {
         channels: channels
             .into_iter()
-            .map(|(id, name, inherit)| (id.cast_unsigned(), StoredChannel { name, inherit }))
+            .map(|(id, name, inherit, parent)| {
+                let parent = parent.map(i32::cast_unsigned);
+                (id.cast_unsigned(), StoredChannel { name, inherit, parent })
+            })
             .collect(),
         groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
         accounts: accounts
@@ -300,7 +314,7 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         Change::CreateAccount { name, .. }
         | Change::CreateGroup { name }
         | Change::RenameGroup { name, .. }
-        | Change::CreateChannel { name }
+        | Change::CreateChannel { name, .. }
         | Change::RenameChannel { name, .. }
             if !valid_name(name) =>
         {
@@ -311,11 +325,38 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         {
             invalid("users arrive in the first channel, so it cannot be deleted")
         }
+        Change::CreateChannel { parent_id: Some(parent), .. } => nest(access, *parent, 1),
+        Change::SetParent { channel_id, .. }
+            if access.channels.keys().next() == Some(channel_id) =>
+        {
+            invalid("users arrive in the first channel, so it stays on the top level")
+        }
+        Change::SetParent { channel_id, parent_id: Some(parent) } => {
+            if access.path(*parent).contains(channel_id) {
+                return invalid("a channel cannot be inside itself");
+            }
+            let depth = |id: &ChannelId| access.path(*id).len();
+            let inside = access.subtree(*channel_id);
+            let levels = inside.iter().map(depth).max().unwrap_or(0) + 1 - depth(channel_id);
+            nest(access, *parent, levels)
+        }
         Change::SetRule { channel_id: Some(_), permission, .. } if !permission.per_channel() => {
             invalid("this permission applies to the whole server, not to a channel")
         }
         _ => Ok(()),
     }
+}
+
+/// Whether `levels` more levels of channels fit into `parent`.
+fn nest(access: &Access, parent: ChannelId, levels: usize) -> Result<(), Refusal> {
+    if !access.channels.contains_key(&parent) {
+        return Err(NOT_FOUND);
+    }
+    if access.path(parent).len() + levels > MAX_DEPTH {
+        let message = "channels can be at most 5 levels deep";
+        return Err(refuse(ErrorCode::InvalidRequest, message));
+    }
+    Ok(())
 }
 
 fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
@@ -341,15 +382,23 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::SetDisabled { account_id, .. } | Change::DeleteAccount { account_id } => {
             can(ManageAccounts) && outranks(Some(*account_id))
         }
-        Change::CreateChannel { .. } => can(ManageChannels),
-        Change::RenameChannel { channel_id, .. } | Change::DeleteChannel { channel_id } => {
+        Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
+        Change::RenameChannel { channel_id, .. } => {
             access.can(account, ManageChannels, Some(*channel_id))
+        }
+        Change::DeleteChannel { channel_id } => {
+            // Something private inside may be none of their business.
+            let inside = access.subtree(*channel_id);
+            let may = |id| access.can(account, ManageChannels, Some(id));
+            may(*channel_id) && inside.into_iter().all(may)
         }
         Change::SetMembership { .. }
         | Change::CreateGroup { .. }
         | Change::RenameGroup { .. }
         | Change::DeleteGroup { .. }
         | Change::SetInherit { .. }
+        // Changes who can get in, as other permissions apply afterwards.
+        | Change::SetParent { .. }
         | Change::SetRule { .. } => can(ManagePermissions),
         Change::Ban { account_id, .. } => can(Ban) && outranks(*account_id),
         Change::Unban { .. } => can(Ban),
@@ -389,11 +438,14 @@ async fn apply(db: &mut PgConnection, change: &Change) -> Result<Option<u32>, Re
             .await?;
             return created(id);
         }
-        Change::CreateChannel { name } => {
-            let id = sqlx::query_scalar("INSERT INTO channel (name) VALUES ($1) RETURNING id")
-                .bind(name)
-                .fetch_one(db)
-                .await?;
+        Change::CreateChannel { name, parent_id } => {
+            let id = sqlx::query_scalar(
+                "INSERT INTO channel (name, parent_id) VALUES ($1, $2) RETURNING id",
+            )
+            .bind(name)
+            .bind(parent_id.map(u32::cast_signed))
+            .fetch_one(db)
+            .await?;
             return created(id);
         }
         Change::Ban { name, account_id, ip, reason, minutes } => {
@@ -455,6 +507,11 @@ async fn apply(db: &mut PgConnection, change: &Change) -> Result<Option<u32>, Re
             sqlx::query("UPDATE channel SET inherit = $2 WHERE id = $1")
                 .bind(channel_id.cast_signed())
                 .bind(inherit)
+        }
+        Change::SetParent { channel_id, parent_id } => {
+            sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(parent_id.map(u32::cast_signed))
         }
         Change::DeleteChannel { channel_id } => {
             sqlx::query("DELETE FROM channel WHERE id = $1").bind(channel_id.cast_signed())
@@ -530,7 +587,7 @@ fn target(change: &Change, access: &Access) -> String {
     match change {
         Change::CreateAccount { name, .. }
         | Change::CreateGroup { name }
-        | Change::CreateChannel { name }
+        | Change::CreateChannel { name, .. }
         | Change::Ban { name, .. }
         | Change::Kick { name, .. } => name.clone(),
         Change::SetPassword { account_id, .. }
@@ -542,7 +599,11 @@ fn target(change: &Change, access: &Access) -> String {
         Change::RenameGroup { group_id, .. } | Change::DeleteGroup { group_id } => group(group_id),
         Change::RenameChannel { channel_id, .. }
         | Change::SetInherit { channel_id, .. }
-        | Change::DeleteChannel { channel_id } => channel(channel_id),
+        | Change::SetParent { channel_id, .. } => channel(channel_id),
+        Change::DeleteChannel { channel_id } => {
+            let names: Vec<_> = access.subtree(*channel_id).iter().map(channel).collect();
+            names.join(", ")
+        }
         Change::SetRule { subject, channel_id, .. } => {
             let subject = match subject {
                 Subject::Everyone => "everyone".to_owned(),

@@ -134,9 +134,10 @@ void Connection::writeTo(std::uint32_t sessionId, const QString& text) {
         session_->writeToUser(sessionId, text.toStdString());
 }
 
-void Connection::createChannel(const QString& name, bool temporary) {
+void Connection::createChannel(const QString& name, bool temporary,
+                               std::optional<std::uint32_t> parent) {
     if (session_)
-        session_->createChannel(name.trimmed().toStdString(), temporary);
+        session_->createChannel(name.trimmed().toStdString(), temporary, parent);
 }
 
 void Connection::deleteChannel(std::uint32_t channelId) {

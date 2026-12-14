@@ -96,7 +96,11 @@ pub enum ClientMessage {
     CreateChannel {
         name: String,
         temporary: bool,
+        /// Top level if missing.
+        #[serde(default)]
+        parent_id: Option<ChannelId>,
     },
+    /// Includes all subchannels.
     DeleteChannel {
         channel_id: ChannelId,
     },
@@ -187,6 +191,9 @@ pub struct Channel {
     pub name: String,
     #[serde(default)]
     pub temporary: bool,
+    /// The channel this one is in, if it is a subchannel. May come later in a list.
+    #[serde(default)]
+    pub parent_id: Option<ChannelId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

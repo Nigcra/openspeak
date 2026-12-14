@@ -226,11 +226,12 @@ impl Server {
         by: SessionId,
         name: &str,
         temporary: bool,
+        parent_id: Option<ChannelId>,
     ) -> Result<(), Refusal> {
         if temporary {
-            return self.hub.create_temporary_channel(by, name);
+            return self.hub.create_temporary_channel(by, name, parent_id);
         }
-        let change = Change::CreateChannel { name: name.trim().to_owned() };
+        let change = Change::CreateChannel { name: name.trim().to_owned(), parent_id };
         self.moderate(self.actor(by)?, change).await
     }
 

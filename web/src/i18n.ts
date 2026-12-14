@@ -82,6 +82,16 @@ const de = {
     "Mitglieder verlieren die Rechte, die sie durch sie haben. Auch Verbote der Gruppe entfallen.",
   // Channels
   "New channel": "Neuer Channel",
+  "New subchannel": "Neuer Subchannel",
+  "New subchannel in {name}": "Neuer Subchannel in {name}",
+  Move: "Verschieben",
+  "Move {name}": "{name} verschieben",
+  Into: "Wohin",
+  "Top level": "Oberste Ebene",
+  "Afterwards the permissions of its new place count.": "Danach gelten die Rechte des neuen Orts.",
+  "Permissions of {name} apply": "Rechte von {name} gelten",
+  "All its subchannels are deleted as well. People in them are moved to the first channel, and their permissions are lost.":
+    "Auch alle Subchannels werden gelöscht. Wer darin ist, kommt in den ersten Channel, und ihre Rechte gehen verloren.",
   Access: "Zugang",
   "Server-wide permissions apply": "Serverweite Rechte gelten",
   "Private: only its own permissions apply": "Privat: nur eigene Rechte gelten",
@@ -103,8 +113,9 @@ const de = {
   "Whole server": "Ganzer Server",
   "Deny always wins, wherever it is set. Without any rule, the answer is no.":
     "Ein Verbot gewinnt immer, egal wo es steht. Ohne Regel ist es nicht erlaubt.",
-  "Only rules for this private channel and denied permissions of the whole server count here.":
-    "Hier zählen nur Regeln für diesen privaten Channel und serverweite Verbote.",
+  "This channel is private: what is allowed elsewhere does not count here, only what is denied.":
+    "Dieser Channel ist privat: Was anderswo erlaubt ist, zählt hier nicht, Verbote schon.",
+  "The rules for {name} count here as well.": "Die Regeln für {name} gelten auch hier.",
   Permission: "Recht",
   Rule: "Regel",
   Allow: "Erlauben",
@@ -164,6 +175,7 @@ const de = {
   "Channel renamed": "Channel umbenannt",
   "Channel made private": "Channel privat gemacht",
   "Channel made public": "Channel öffentlich gemacht",
+  "Channel moved": "Channel verschoben",
   "Channel deleted": "Channel gelöscht",
   "Permission allowed": "Recht erlaubt",
   "Permission denied": "Recht verboten",
@@ -197,6 +209,8 @@ const de = {
     "Namen haben 1 bis 32 Zeichen, ohne Leerzeichen am Rand.",
   "afterwards nobody could manage permissions any more":
     "Danach könnte niemand mehr die Rechte verwalten.",
+  "a channel cannot be inside itself": "Ein Channel kann nicht in sich selbst liegen.",
+  "channels can be at most 5 levels deep": "Channels können höchstens 5 Ebenen tief liegen.",
   "users arrive in the first channel, so it cannot be deleted":
     "Im ersten Channel kommen alle an, deshalb lässt er sich nicht löschen.",
   "You are banned from this server.": "Du bist auf diesem Server gesperrt.",

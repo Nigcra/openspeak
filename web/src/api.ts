@@ -49,6 +49,9 @@ export interface Channel {
   id: number;
   name: string;
   inherit: boolean;
+  parent_id: number | null;
+  /// Whether we may rename it, delete it and create channels in it.
+  manageable: boolean;
 }
 export interface Ban {
   id: number;
@@ -73,7 +76,7 @@ export interface Status {
   uptime: number;
   max_users: number;
   slowest_forward_micros: number;
-  channels: { id: number; name: string; temporary: boolean }[];
+  channels: { id: number; name: string; temporary: boolean; parent_id: number | null }[];
   users: {
     session_id: number;
     nickname: string;

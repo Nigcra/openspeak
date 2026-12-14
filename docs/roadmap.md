@@ -15,7 +15,7 @@ The order puts technical risk first. Each step should leave something usable.
    image. Still open: an example dashboard for the Prometheus metrics.
 6. **Features**:
    - text messages in channels and between two people (done)
-   - subchannels: channels inside channels, and how they take over permissions
+   - subchannels, which take over the permissions of the channel around them (done)
    - whisper
    - AFK detection
    - screen sharing: video next to voice in the media plane, with limits for bandwidth

@@ -13,7 +13,7 @@ its own voice server and native clients.
 - Accounts, groups, permissions per server and channel, bans and an audit log, stored in
   PostgreSQL. Without a database, the server is a single program with guests only
 - Web interface for administration, in English and German, and an HTTP API
-- Permanent and temporary channels; moving, removing and banning people
+- Permanent and temporary channels, also inside each other; moving, removing and banning people
 - Text messages in channels and between two people; the server keeps none of them
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost

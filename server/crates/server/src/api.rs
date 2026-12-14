@@ -364,17 +364,34 @@ async fn delete_group(
 }
 
 /// Everyone connected sees the channels, so every account may list them.
-async fn channels(State(server): Shared, _: User) -> Json<Value> {
-    let info = |(id, c): (&ChannelId, &StoredChannel)| json!({ "id": id, "name": c.name, "inherit": c.inherit });
-    Json(server.hub.with_access(|access| access.channels.iter().map(info).collect()))
+async fn channels(State(server): Shared, user: User) -> Json<Value> {
+    Json(server.hub.with_access(|access| {
+        let info = |(id, c): (&ChannelId, &StoredChannel)| {
+            json!({
+                "id": id,
+                "name": c.name,
+                "inherit": c.inherit,
+                "parent_id": c.parent,
+                "manageable": access.can(Some(user.0), Permission::ManageChannels, Some(*id)),
+            })
+        };
+        access.channels.iter().map(info).collect()
+    }))
+}
+
+#[derive(Deserialize)]
+struct NewChannel {
+    name: String,
+    #[serde(default)]
+    parent_id: Option<ChannelId>,
 }
 
 async fn create_channel(
     State(server): Shared,
     user: User,
-    Body(Name { name }): Body<Name>,
+    Body(NewChannel { name, parent_id }): Body<NewChannel>,
 ) -> Result<Created> {
-    user.create(&server, Change::CreateChannel { name }).await
+    user.create(&server, Change::CreateChannel { name, parent_id }).await
 }
 
 /// Exactly one of them, as for accounts.
@@ -383,6 +400,8 @@ async fn create_channel(
 enum EditChannel {
     Name(String),
     Inherit(bool),
+    /// Null for the top level.
+    ParentId(Option<ChannelId>),
 }
 
 async fn edit_channel(
@@ -394,6 +413,7 @@ async fn edit_channel(
     let change = match body {
         EditChannel::Name(name) => Change::RenameChannel { channel_id, name },
         EditChannel::Inherit(inherit) => Change::SetInherit { channel_id, inherit },
+        EditChannel::ParentId(parent_id) => Change::SetParent { channel_id, parent_id },
     };
     user.change(&server, change).await
 }

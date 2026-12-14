@@ -99,7 +99,8 @@ async fn temporary_channels_live_as_long_as_somebody_is_in_them() {
     let mut a = Client::connect(server, "a").await;
     let mut b = Client::connect(server, "b").await;
 
-    let create = ClientMessage::CreateChannel { name: "Den".into(), temporary: true };
+    let create =
+        ClientMessage::CreateChannel { name: "Den".into(), temporary: true, parent_id: None };
     a.ws.send(&create).await;
     let den =
         b.ws.recv_until(|m| match m {
@@ -124,7 +125,7 @@ async fn temporary_channels_live_as_long_as_somebody_is_in_them() {
 
     // Everything that is stored needs rights that nobody has without a database.
     for message in [
-        ClientMessage::CreateChannel { name: "Den".into(), temporary: false },
+        ClientMessage::CreateChannel { name: "Den".into(), temporary: false, parent_id: None },
         ClientMessage::DeleteChannel { channel_id: TALK },
         ClientMessage::Kick { session_id: b.id, reason: String::new() },
         ClientMessage::Ban { session_id: b.id, reason: String::new(), minutes: None },

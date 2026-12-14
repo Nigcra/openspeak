@@ -386,6 +386,10 @@
         <translation>Channel betreten</translation>
     </message>
     <message>
+        <source>Create subchannel…</source>
+        <translation>Subchannel erstellen…</translation>
+    </message>
+    <message>
         <source>Delete channel…</source>
         <translation>Channel löschen…</translation>
     </message>
@@ -396,6 +400,10 @@
     <message>
         <source>Delete the channel “%1”? People in it are moved to the first channel.</source>
         <translation>Den Channel „%1“ löschen? Wer darin ist, kommt in den ersten Channel.</translation>
+    </message>
+    <message>
+        <source>Delete the channel “%1” and all its subchannels? People in them are moved to the first channel.</source>
+        <translation>Den Channel „%1“ mit allen Subchannels löschen? Wer darin ist, kommt in den ersten Channel.</translation>
     </message>
     <message>
         <source>Delete</source>
@@ -424,6 +432,10 @@
     <message>
         <source>Ban…</source>
         <translation>Sperren…</translation>
+    </message>
+    <message>
+        <source>Create subchannel in %1</source>
+        <translation>Subchannel in %1 erstellen</translation>
     </message>
     <message>
         <source>Create channel</source>

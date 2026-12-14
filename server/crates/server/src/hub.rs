@@ -37,10 +37,17 @@ pub struct Hub {
 
 struct State {
     access: Access,
-    temporary: BTreeMap<ChannelId, String>,
+    temporary: BTreeMap<ChannelId, Temporary>,
     next_temporary: ChannelId,
     last_session: SessionId,
     sessions: HashMap<SessionId, Session>,
+}
+
+#[derive(Clone)]
+struct Temporary {
+    name: String,
+    /// The stored channel it is in, whose permissions it has. Server-wide ones if missing.
+    parent: Option<ChannelId>,
 }
 
 struct Session {
@@ -148,7 +155,7 @@ impl Hub {
             deafened: false,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
-        self.media.set_route(id, route(&state.access, &user));
+        self.media.set_route(id, state.route(&user));
         let session = Session {
             user,
             ip,
@@ -205,9 +212,26 @@ impl Hub {
     }
 
     /// The creator moves into the channel, which exists until the last user leaves.
-    pub fn create_temporary_channel(&self, by: SessionId, name: &str) -> Result<(), Refusal> {
+    /// In a `parent` they have to be allowed to join.
+    pub fn create_temporary_channel(
+        &self,
+        by: SessionId,
+        name: &str,
+        parent: Option<ChannelId>,
+    ) -> Result<(), Refusal> {
         let mut state = self.lock();
-        if !state.can(by, Permission::CreateTemporaryChannels, None) {
+        if let Some(parent) = parent {
+            if state.temporary.contains_key(&parent) {
+                let message = "temporary channels cannot have subchannels";
+                return Err(refuse(ErrorCode::InvalidRequest, message));
+            }
+            if !state.has_channel(parent) {
+                return Err(UNKNOWN_CHANNEL);
+            }
+        }
+        if !state.can(by, Permission::CreateTemporaryChannels, None)
+            || parent.is_some() && !state.can(by, Permission::Join, parent)
+        {
             return Err(DENIED);
         }
         let name = name.trim();
@@ -219,8 +243,8 @@ impl Hub {
         }
         let id = state.next_temporary;
         state.next_temporary = id.checked_add(1).unwrap_or(FIRST_TEMPORARY);
-        state.temporary.insert(id, name.to_owned());
-        let channel = Channel { id, name: name.to_owned(), temporary: true };
+        state.temporary.insert(id, Temporary { name: name.to_owned(), parent });
+        let channel = Channel { id, name: name.to_owned(), temporary: true, parent_id: parent };
         self.broadcast(&mut state, &ServerMessage::ChannelCreated { channel });
         self.place(&mut state, by, id);
         self.settle(&mut state);
@@ -249,7 +273,7 @@ impl Hub {
         }
         (session.user.muted, session.user.deafened) = (muted, deafened);
         let user = session.user.clone();
-        self.media.set_route(id, route(&state.access, &user));
+        self.media.set_route(id, state.route(&user));
         self.broadcast(&mut state, &ServerMessage::UserState { session_id: id, muted, deafened });
         self.settle(&mut state);
     }
@@ -311,10 +335,15 @@ impl Hub {
 
         for (id, channel) in &access.channels {
             let before = old.channels.get(id);
-            if before.is_some_and(|c| c.name == channel.name) {
+            if before.is_some_and(|c| (&c.name, c.parent) == (&channel.name, channel.parent)) {
                 continue;
             }
-            let channel = Channel { id: *id, name: channel.name.clone(), temporary: false };
+            let channel = Channel {
+                id: *id,
+                name: channel.name.clone(),
+                temporary: false,
+                parent_id: channel.parent,
+            };
             let message = match before {
                 Some(_) => ServerMessage::ChannelChanged { channel },
                 None => ServerMessage::ChannelCreated { channel },
@@ -331,17 +360,19 @@ impl Hub {
         }
         // Whoever was moved somewhere without being allowed to join may stay. Only a
         // permission that has just been taken away has consequences.
+        let temporary = state.temporary.clone();
         self.evacuate(&mut state, |user| {
-            let join = |a: &Access| a.can(user.account_id, Permission::Join, Some(user.channel_id));
-            let stored = user.channel_id < FIRST_TEMPORARY;
-            let gone = stored && !access.channels.contains_key(&user.channel_id);
+            let place = place_of(&temporary, user.channel_id);
+            let join = |a: &Access| a.can(user.account_id, Permission::Join, place);
+            let gone = place.is_some_and(|id| !access.channels.contains_key(&id));
             gone || join(&old) && !join(&access)
         });
-        for id in old.channels.keys().filter(|id| !access.channels.contains_key(id)) {
+        // Newer ones first, which usually means from the inside to the outside.
+        for id in old.channels.keys().rev().filter(|id| !access.channels.contains_key(id)) {
             self.broadcast(&mut state, &ServerMessage::ChannelRemoved { channel_id: *id });
         }
         for (id, session) in &state.sessions {
-            self.media.set_route(*id, route(&access, &session.user));
+            self.media.set_route(*id, state.route(&session.user));
         }
         self.settle(&mut state);
     }
@@ -363,7 +394,7 @@ impl Hub {
         }
         session.user.channel_id = channel_id;
         let user = session.user.clone();
-        self.media.set_route(id, route(&state.access, &user));
+        self.media.set_route(id, state.route(&user));
         self.broadcast(state, &ServerMessage::UserMoved { session_id: id, channel_id });
     }
 
@@ -402,7 +433,13 @@ impl Hub {
             let account = session.user.account_id;
             let message = ServerMessage::Permissions {
                 server: access.permissions(account, None),
-                channels: access.exceptions(account),
+                channels: access
+                    .exceptions(account)
+                    .into_iter()
+                    .chain(state.temporary.iter().filter_map(|(id, temporary)| {
+                        access.exception(account, *id, temporary.parent?)
+                    }))
+                    .collect(),
             };
             if session.permissions.as_ref() != Some(&message) {
                 // If the queue is full, the next broadcast drops the client.
@@ -451,11 +488,16 @@ impl State {
     }
 
     fn channels(&self) -> Vec<Channel> {
-        let stored = self.access.channels.iter().map(|(id, c)| (id, &c.name, false));
-        let temporary = self.temporary.iter().map(|(id, name)| (id, name, true));
+        let stored = self.access.channels.iter().map(|(id, c)| (id, &c.name, false, c.parent));
+        let temporary = self.temporary.iter().map(|(id, c)| (id, &c.name, true, c.parent));
         stored
             .chain(temporary)
-            .map(|(id, name, temporary)| Channel { id: *id, name: name.clone(), temporary })
+            .map(|(id, name, temporary, parent_id)| Channel {
+                id: *id,
+                name: name.clone(),
+                temporary,
+                parent_id,
+            })
             .collect()
     }
 
@@ -485,10 +527,27 @@ impl State {
     }
 
     fn can(&self, id: SessionId, permission: Permission, channel: Option<ChannelId>) -> bool {
+        let place = channel.and_then(|id| place_of(&self.temporary, id));
         self.sessions
             .get(&id)
-            .is_some_and(|s| self.access.can(s.user.account_id, permission, channel))
+            .is_some_and(|s| self.access.can(s.user.account_id, permission, place))
     }
+
+    fn route(&self, user: &User) -> Route {
+        let place = place_of(&self.temporary, user.channel_id);
+        let may_speak = self.access.can(user.account_id, Permission::Speak, place);
+        Route {
+            channel: user.channel_id,
+            may_speak: may_speak && !user.muted && !user.deafened,
+            may_hear: !user.deafened,
+        }
+    }
+}
+
+/// Where the permissions of a channel come from: itself if it is stored, otherwise the
+/// channel it is in, or the whole server.
+fn place_of(temporary: &BTreeMap<ChannelId, Temporary>, channel: ChannelId) -> Option<ChannelId> {
+    temporary.get(&channel).map_or(Some(channel), |t| t.parent)
 }
 
 /// Why this account or address must not be on the server, if there is a reason.
@@ -503,13 +562,4 @@ fn unwelcome(access: &Access, account: Option<AccountId>, ip: IpAddr) -> Option<
 
 pub fn banned(ban: &Ban) -> Refusal {
     Refusal { code: ErrorCode::Banned, message: ban.reason.clone().into() }
-}
-
-fn route(access: &Access, user: &User) -> Route {
-    let may_speak = access.can(user.account_id, Permission::Speak, Some(user.channel_id));
-    Route {
-        channel: user.channel_id,
-        may_speak: may_speak && !user.muted && !user.deafened,
-        may_hear: !user.deafened,
-    }
 }

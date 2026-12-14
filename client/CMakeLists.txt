@@ -44,6 +44,7 @@ add_executable(openspeak-tests
     tests/main.cpp
     tests/network_test.cpp
     tests/rtp_test.cpp
+    tests/server_state_test.cpp
     tests/time_stretch_test.cpp
     tests/voice_processor_test.cpp)
 target_link_libraries(openspeak-tests PRIVATE openspeak_core doctest::doctest Opus::opus)

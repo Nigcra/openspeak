@@ -54,7 +54,8 @@ public:
     }
     void writeToChannel(const QString& text);  ///< The one we are in.
     void writeTo(std::uint32_t sessionId, const QString& text);
-    void createChannel(const QString& name, bool temporary);
+    void createChannel(const QString& name, bool temporary,
+                       std::optional<std::uint32_t> parent = std::nullopt);
     void deleteChannel(std::uint32_t channelId);
     void move(const User& user, std::uint32_t channelId);
     void kick(const User& user, const QString& reason);

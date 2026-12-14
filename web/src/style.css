@@ -342,6 +342,14 @@ tbody th {
   border-top: 1px solid var(--line);
 }
 
+/* What is in another channel; --depth says how deep. */
+th.nested {
+  padding-left: calc(0.9rem + var(--depth) * 1.4rem);
+}
+.channels > li.nested {
+  padding-left: calc(1rem + var(--depth) * 1.4rem);
+}
+
 @media (max-width: 760px) {
   .frame {
     grid-template-columns: minmax(0, 1fr);
@@ -390,6 +398,9 @@ tbody th {
   tbody th,
   td {
     padding: 0.1rem 0;
+  }
+  th.nested {
+    padding-left: calc(var(--depth) * 1.4rem);
   }
   td:empty {
     display: none;

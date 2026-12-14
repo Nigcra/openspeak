@@ -406,6 +406,128 @@ async fn existing_servers_let_those_write_who_may_speak() {
 }
 
 #[tokio::test]
+async fn subchannels_belong_to_the_channel_around_them() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let id = account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let member_api = Api::login(server, "Member").await;
+    let mut member = enter(server, "Member").await;
+    let mut guest = Client::connect(server, "guest").await;
+
+    let create = async |name: &str, parent: u32| {
+        let body = json!({ "name": name, "parent_id": parent });
+        u32::try_from(api.ok("POST", "/channels", body).await["id"].as_u64().unwrap()).unwrap()
+    };
+    let patch = async |channel: u32, body: Value| {
+        api.ok("PATCH", &format!("/channels/{channel}"), body).await;
+    };
+    let games = create("Games", TALK).await;
+    let chess = create("Chess", games).await;
+    let created = |m| match m {
+        ServerMessage::ChannelCreated { channel } if channel.id == chess => channel.parent_id,
+        _ => None,
+    };
+    assert_eq!(guest.ws.recv_until(created).await, games);
+
+    // Talk becomes private, and so does everything in it. One rule opens all of it.
+    let me = json!({ "kind": "account", "id": id });
+    patch(TALK, json!({ "inherit": false })).await;
+    for permission in ["join", "speak"] {
+        api.rule(me.clone(), Some(TALK), permission, json!(true)).await;
+    }
+    guest.ws.send(&ClientMessage::Join { channel_id: chess }).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::PermissionDenied);
+    member.join(chess).await;
+    let why = api.get(&format!("/accounts/{id}/permissions?channel_id={chess}")).await;
+    assert_eq!((&why[0]["allowed"], &why[0]["rule"]["channel_id"]), (&json!(true), &json!(TALK)));
+
+    // The same goes for temporary channels in it, for those who can get in.
+    let den =
+        |parent_id| ClientMessage::CreateChannel { name: "Den".into(), temporary: true, parent_id };
+    guest.ws.send(&den(Some(chess))).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::PermissionDenied);
+    member.ws.send(&den(Some(chess))).await;
+    let den_id = guest
+        .ws
+        .recv_until(|m| match m {
+            ServerMessage::ChannelCreated { channel } if channel.temporary => {
+                assert_eq!(channel.parent_id, Some(chess));
+                Some(channel.id)
+            }
+            _ => None,
+        })
+        .await;
+    guest.ws.send(&ClientMessage::Join { channel_id: den_id }).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::PermissionDenied);
+    guest.ws.send(&den(Some(den_id))).await;
+    assert_eq!(guest.ws.error().await, ErrorCode::InvalidRequest);
+
+    // Forbidding something further up counts for whoever is inside.
+    let moved = |m| match m {
+        ServerMessage::UserMoved { session_id, channel_id } => Some((session_id, channel_id)),
+        _ => None,
+    };
+    while member.ws.recv_until(moved).await != (member.id, den_id) {}
+    api.rule(me.clone(), Some(TALK), "join", json!(false)).await;
+    assert_eq!(member.ws.recv_until(moved).await, (member.id, LOBBY));
+    api.rule(me.clone(), Some(TALK), "join", json!(true)).await;
+
+    // Outside of Talk, its restrictions are gone.
+    patch(games, json!({ "parent_id": null })).await;
+    guest.join(chess).await;
+    for (channel, parent, wanted) in [
+        (games, json!(games), "invalid_request"),
+        (games, json!(chess), "invalid_request"),
+        (games, json!(99), "not_found"),
+        (LOBBY, json!(games), "invalid_request"),
+    ] {
+        let path = format!("/channels/{channel}");
+        let code = api.err("PATCH", &path, json!({ "parent_id": parent })).await;
+        assert_eq!(code, wanted, "{channel} into {parent}");
+    }
+    let mut deepest = chess;
+    for level in 3..=5 {
+        deepest = create(&format!("Level {level}"), deepest).await;
+    }
+    let too_deep = json!({ "name": "Level 6", "parent_id": deepest });
+    assert_eq!(api.err("POST", "/channels", too_deep).await, "invalid_request");
+    let too_deep = json!({ "parent_id": TALK });
+    let code = api.err("PATCH", &format!("/channels/{games}"), too_deep).await;
+    assert_eq!(code, "invalid_request", "what is inside counts, too");
+
+    // Managing a channel includes what is in it, except for private channels.
+    let path = format!("/channels/{games}");
+    assert_eq!(member_api.err("DELETE", &path, Value::Null).await, "permission_denied");
+    api.rule(me, Some(games), "manage_channels", json!(true)).await;
+    let body = json!({ "name": "By member", "parent_id": chess });
+    member_api.ok("POST", "/channels", body.clone()).await;
+    let body = json!({ "name": "By member", "parent_id": TALK });
+    assert_eq!(member_api.err("POST", "/channels", body).await, "permission_denied");
+    let body = json!({ "parent_id": null });
+    let code = member_api.err("PATCH", &format!("/channels/{chess}"), body).await;
+    assert_eq!(code, "permission_denied", "moving changes who can get in");
+    patch(chess, json!({ "inherit": false })).await;
+    assert_eq!(member_api.err("DELETE", &path, Value::Null).await, "permission_denied");
+    patch(chess, json!({ "inherit": true })).await;
+
+    // Deleting takes everything inside with it, and moves people out first.
+    guest.join(LOBBY).await;
+    guest.join(chess).await;
+    member_api.ok("DELETE", &path, Value::Null).await;
+    assert_eq!(guest.ws.recv_until(moved).await, (guest.id, LOBBY));
+    let left = api.get("/channels").await;
+    let names: Vec<_> = left.as_array().unwrap().iter().map(|c| &c["name"]).collect();
+    assert_eq!(names, ["Lobby", "Talk"]);
+    let log = api.get("/audit?limit=1").await;
+    let target = "Games, Chess, Level 3, Level 4, Level 5, By member";
+    assert_eq!(log[0]["target"], target);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn channels_survive_a_restart() {
     let Some(db) = Database::create().await else { return };
     let store = db.open().await;
@@ -414,7 +536,8 @@ async fn channels_survive_a_restart() {
     let mut moderator = enter(server, "Mod").await;
     let mut guest = Client::connect(server, "guest").await;
 
-    let create = ClientMessage::CreateChannel { name: "Games".into(), temporary: false };
+    let create =
+        ClientMessage::CreateChannel { name: "Games".into(), temporary: false, parent_id: None };
     moderator.ws.send(&create).await;
     let created = |m| match m {
         ServerMessage::ChannelCreated { channel } => Some(channel),
@@ -461,7 +584,7 @@ async fn changes_by_the_command_line_reach_a_running_server() {
     guest.login("guest", None).await;
 
     let other_process = db.open().await;
-    let change = Change::CreateChannel { name: "News".into() };
+    let change = Change::CreateChannel { name: "News".into(), parent_id: None };
     other_process.change(Actor::Console, &change).await.unwrap();
     let created = |m| match m {
         ServerMessage::ChannelCreated { channel } => Some(channel.name),

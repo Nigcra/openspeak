@@ -124,12 +124,34 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await expect(page.getByRole("alert")).toContainText("nobody could manage permissions");
   await expect(row(page, "Chef")).toContainText("Active");
 
-  // A private channel, opened for a group.
+  // Subchannels take over what applies to the channel around them, here a private one that
+  // is opened for a group.
   await open(page, "Channels");
+  await row(page, "Talk").getByRole("button", { name: "New subchannel" }).click();
+  await dialog.getByLabel("Name").fill("Inner");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(row(page, "Inner")).toContainText("Permissions of Talk apply");
+  await page.getByRole("button", { name: "New channel" }).click();
+  await dialog.getByLabel("Name").fill("Loose");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await row(page, "Loose").getByRole("button", { name: "Move" }).click();
+  await dialog.getByLabel("Into").selectOption({ label: "\u2003Inner" });
+  await picture(page, "5-move");
+  await dialog.getByRole("button", { name: "Move" }).click();
+  await expect(row(page, "Loose")).toContainText("Permissions of Talk / Inner apply");
+  await row(page, "Talk").getByRole("button", { name: "Move" }).click();
+  await expect(dialog.getByLabel("Into").getByRole("option")).toHaveText(["Top level", "Lobby", "AFK"]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await picture(page, "5-channels");
+  await row(page, "Loose").getByRole("button", { name: "Delete" }).click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(row(page, "Loose")).toHaveCount(0);
   await row(page, "Talk").getByRole("button", { name: "Make private" }).click();
   await dialog.getByRole("button", { name: "Make private" }).click();
   await expect(row(page, "Talk")).toContainText("Private");
-  await picture(page, "5-channels");
+  // Not even administrators can change it now, and are not offered to.
+  for (const name of ["Talk", "Inner"])
+    await expect(row(page, name).getByRole("button", { name: "Rename" })).toHaveCount(0);
   await row(page, "Talk").getByRole("link", { name: "Permissions" }).click();
   await expect(page.getByLabel("Where")).toHaveValue("2");
   await page.getByLabel("Who").selectOption({ label: "Anna" });

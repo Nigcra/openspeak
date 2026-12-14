@@ -24,8 +24,11 @@ pub struct Access {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredChannel {
     pub name: String,
-    /// Whether server-wide allow rules count here. Deny rules always do.
+    /// Whether allow rules from further up count here: those of the parent and whatever it
+    /// inherits, or server-wide ones at the top level. Deny rules always count.
     pub inherit: bool,
+    /// Top level if missing.
+    pub parent: Option<ChannelId>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,7 +80,9 @@ impl Access {
         Self {
             channels: (1..)
                 .zip(channels)
-                .map(|(id, name)| (id, StoredChannel { name: name.clone(), inherit: true }))
+                .map(|(id, name)| {
+                    (id, StoredChannel { name: name.clone(), inherit: true, parent: None })
+                })
                 .collect(),
             rules: allowed
                 .map(|permission| Rule {
@@ -100,9 +105,21 @@ impl Access {
         self.decide(account, permission, channel).is_some_and(|rule| rule.allow)
     }
 
+    /// The channel and those around it, from the inside to the outside.
+    pub fn path(&self, channel: ChannelId) -> Vec<ChannelId> {
+        let parent = |id: &ChannelId| self.channels.get(id).and_then(|c| c.parent);
+        // The limit only matters if somebody put a loop into the database by hand.
+        std::iter::successors(Some(channel), parent).take(self.channels.len() + 1).collect()
+    }
+
+    /// The channel and everything inside it.
+    pub fn subtree(&self, channel: ChannelId) -> Vec<ChannelId> {
+        self.channels.keys().copied().filter(|id| self.path(*id).contains(&channel)).collect()
+    }
+
     /// Finds the rule that settles whether something is allowed. Looks at every rule that
-    /// is for this user, in this channel or server-wide. One that denies decides;
-    /// otherwise at least one has to allow. Guests have no account.
+    /// is for this user, server-wide, in this channel or in one around it. One that denies
+    /// decides; otherwise at least one has to allow. Guests have no account.
     pub fn decide(
         &self,
         account: Option<AccountId>,
@@ -110,22 +127,26 @@ impl Access {
         channel: Option<ChannelId>,
     ) -> Option<&Rule> {
         let groups = account.and_then(|id| self.accounts.get(&id)).map(|a| &a.groups);
-        // Temporary channels are not in the list and inherit.
-        let inherit = channel.and_then(|id| self.channels.get(&id)).is_none_or(|c| c.inherit);
+        let path = channel.map(|id| self.path(id)).unwrap_or_default();
+        // A private channel keeps out whatever is allowed further up.
+        let private = path.iter().position(|id| self.channels.get(id).is_some_and(|c| !c.inherit));
         let mut allowed = None;
         for rule in self.rules.iter().filter(|r| r.permission == permission) {
             let applies = match rule.subject {
                 Subject::Everyone => true,
                 Subject::Group(id) => groups.is_some_and(|g| g.contains(&id)),
                 Subject::Account(id) => account == Some(id),
-            } && (rule.channel_id.is_none() || rule.channel_id == channel);
-            if !applies {
-                continue;
-            }
+            };
+            // How far away the rule was made; server-wide is the furthest.
+            let distance = match rule.channel_id {
+                Some(id) => path.iter().position(|c| *c == id),
+                None => Some(path.len()),
+            };
+            let Some(distance) = distance.filter(|_| applies) else { continue };
             if !rule.allow {
                 return Some(rule);
             }
-            if rule.channel_id.is_some() || inherit {
+            if private.is_none_or(|limit| distance <= limit) {
                 allowed = allowed.or(Some(rule));
             }
         }
@@ -146,16 +167,20 @@ impl Access {
 
     /// Permissions in channels where they are not the server-wide ones.
     pub fn exceptions(&self, account: Option<AccountId>) -> Vec<ChannelPermissions> {
+        self.channels.keys().filter_map(|id| self.exception(account, *id, *id)).collect()
+    }
+
+    /// The same for a single channel which has the permissions of `like`.
+    pub fn exception(
+        &self,
+        account: Option<AccountId>,
+        channel_id: ChannelId,
+        like: ChannelId,
+    ) -> Option<ChannelPermissions> {
         let mut server = self.permissions(account, None);
         server.retain(|p| p.per_channel());
-        self.channels
-            .keys()
-            .map(|id| ChannelPermissions {
-                channel_id: *id,
-                permissions: self.permissions(account, Some(*id)),
-            })
-            .filter(|c| c.permissions != server)
-            .collect()
+        let permissions = self.permissions(account, Some(like));
+        (permissions != server).then_some(ChannelPermissions { channel_id, permissions })
     }
 
     /// Whether `actor` may throw out `target`: not if that person has server-wide rights
@@ -315,6 +340,53 @@ mod tests {
             access_with.exceptions(Some(MEMBER)),
             [ChannelPermissions { channel_id: PRIVATE, permissions: vec![Join] }]
         );
+    }
+
+    #[test]
+    fn subchannels_follow_the_channels_around_them() {
+        const OUTER: ChannelId = 3;
+        const INNER: ChannelId = 4;
+        let nested = |rules: &[Rule], outer_inherits, inner_inherits| {
+            let mut access = access(rules);
+            let channel = |inherit, parent| StoredChannel { name: "x".into(), inherit, parent };
+            access.channels.insert(OUTER, channel(outer_inherits, Some(LOBBY)));
+            access.channels.insert(INNER, channel(inner_inherits, Some(OUTER)));
+            access
+        };
+        let member = Subject::Account(MEMBER);
+        // Where a permission is allowed, and whether it reaches INNER.
+        for (place, outer_inherits, inner_inherits, reaches) in [
+            (None, true, true, true),
+            (None, false, true, false),
+            (None, true, false, false),
+            (Some(LOBBY), true, true, true),
+            (Some(LOBBY), false, true, false),
+            (Some(OUTER), false, true, true),
+            (Some(OUTER), true, false, false),
+            (Some(INNER), false, false, true),
+            (Some(PRIVATE), true, true, false),
+        ] {
+            let case = (place, outer_inherits, inner_inherits);
+            let allow = rule(member, place, Kick, true);
+            let access = nested(&[allow], outer_inherits, inner_inherits);
+            assert_eq!(access.can(Some(MEMBER), Kick, Some(INNER)), reaches, "{case:?}");
+
+            // Deny always comes through, unless it is in a channel next door.
+            let rules = [rule(member, place, Kick, false), rule(member, Some(INNER), Kick, true)];
+            let access = nested(&rules, outer_inherits, inner_inherits);
+            let allowed = access.can(Some(MEMBER), Kick, Some(INNER));
+            assert_eq!(allowed, place == Some(PRIVATE), "{case:?}");
+        }
+
+        let mut access = nested(&[], true, true);
+        assert_eq!(access.path(INNER), [INNER, OUTER, LOBBY]);
+        assert_eq!(access.subtree(LOBBY), [LOBBY, OUTER, INNER]);
+        // Rules inside do not count outside.
+        access.rules.push(rule(member, Some(INNER), Kick, true));
+        assert!(!access.can(Some(MEMBER), Kick, Some(OUTER)));
+        // A loop must not hang the server.
+        access.channels.get_mut(&OUTER).unwrap().parent = Some(INNER);
+        assert!(access.can(Some(MEMBER), Speak, Some(INNER)));
     }
 
     #[test]

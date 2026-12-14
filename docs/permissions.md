@@ -31,8 +31,8 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 ## How rules are combined
 
 A rule allows or denies one permission. It is **for** everyone, a group or a single account, and
-it is either **server-wide** or for one channel. To decide, the server takes all rules for the
-person that are server-wide or for the channel in question:
+it is either **server-wide** or for one channel and its subchannels. To decide, the server takes
+all rules for the person that are server-wide, for the channel in question or for one around it:
 
 1. If any of them denies, the answer is no.
 2. Otherwise, if any of them allows, the answer is yes.
@@ -46,7 +46,18 @@ for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
 *allow* rules no longer count there; then allow `join`, `speak` and `write` to those who should get in.
-Server-wide denies still count. This also applies to admins, who can add a rule for themselves.
+Denies still count. This also applies to admins, who can add a rule for themselves.
+
+**Subchannels** have the permissions of the channel around them, and rules of their own in
+addition. Whoever may join a private channel may therefore join what is in it, and a deny for a
+channel counts in all of its subchannels. A subchannel can be private itself: then nothing that is
+allowed further up counts in it. Temporary channels have no rules of their own.
+
+- Creating a channel inside another one needs `manage_channels` there, for a temporary one
+  `create_temporary_channels` and `join`.
+- Deleting a channel deletes its subchannels and needs `manage_channels` in all of them.
+- Moving a channel changes who can get in, and therefore needs `manage_permissions`.
+- Channels can be 5 levels deep. The first channel, where users arrive, stays on the top level.
 
 Example: members only in a channel, but Bob may not speak anywhere:
 

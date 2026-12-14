@@ -12,6 +12,7 @@ import {
   permissions,
   useData,
 } from "../api";
+import { nested, pathOf } from "../channels";
 import { type Text, t } from "../i18n";
 import { ErrorNote, Field, Loaded, Page, useAction } from "../ui";
 
@@ -89,7 +90,7 @@ export function Rules() {
   );
 
   const placeName = (id: number | null) =>
-    id === null ? t("Whole server") : (channels.data?.find((c) => c.id === id)?.name ?? "");
+    id === null ? t("Whole server") : pathOf(channels.data ?? [], id);
   const describe = (rule: Rule) =>
     `${names.get(encode(rule.subject)) ?? ""}, ${placeName(rule.channel_id)}`;
 
@@ -138,8 +139,10 @@ export function Rules() {
                   <select {...a} value={place} onChange={(e) => setPlace(e.target.value)}>
                     <option value="">{t("Whole server")}</option>
                     <optgroup label={t("Channels")}>
-                      {channels.data?.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
+                      {nested(channels.data ?? []).map(({ channel, depth }) => (
+                        <option key={channel.id} value={channel.id}>
+                          {"\u2003".repeat(depth) + channel.name}
+                        </option>
                       ))}
                     </optgroup>
                   </select>
@@ -148,7 +151,12 @@ export function Rules() {
             </fieldset>
             {channel && !channel.inherit && (
               <p>
-                {t("Only rules for this private channel and denied permissions of the whole server count here.")}
+                {t("This channel is private: what is allowed elsewhere does not count here, only what is denied.")}
+              </p>
+            )}
+            {channel?.inherit && channel.parent_id !== null && (
+              <p>
+                {t("The rules for {name} count here as well.", { name: placeName(channel.parent_id) })}
               </p>
             )}
             <div className="scroll">

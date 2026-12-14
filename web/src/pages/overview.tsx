@@ -1,4 +1,5 @@
 import { type Status, useData } from "../api";
+import { indent, nested } from "../channels";
 import { durationText, locale, t } from "../i18n";
 import { Loaded, Page } from "../ui";
 
@@ -33,10 +34,10 @@ export function Overview() {
             </div>
           </dl>
           <ul className="channels">
-            {status.channels.map((channel) => {
+            {nested(status.channels).map(({ channel, depth }) => {
               const users = status.users.filter((u) => u.channel_id === channel.id);
               return (
-                <li key={channel.id}>
+                <li key={channel.id} className="nested" style={indent(depth)}>
                   <h2>
                     {channel.name}
                     {channel.temporary && <span className="tag">{t("temporary")}</span>}

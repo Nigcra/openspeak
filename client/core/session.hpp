@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace openspeak {
 
@@ -23,6 +24,7 @@ struct User {
 struct Channel {
     std::string name;
     bool temporary = false;  ///< Disappears with the last user in it.
+    std::optional<std::uint32_t> parentId;  ///< The channel it is in, unless on the top level.
 };
 
 /// Names of the protocol for what a user may do.
@@ -56,6 +58,10 @@ struct ServerState {
     std::map<std::uint32_t, Channel> channels;
     std::map<std::uint32_t, User> users;
     Permissions permissions;
+
+    /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
+    /// place, even if its parent is not known.
+    std::vector<std::uint32_t> channelsIn(std::optional<std::uint32_t> parent) const;
 };
 
 struct TextMessage {
@@ -128,7 +134,9 @@ public:
     /// Fails if we are not in that channel any more.
     void writeToChannel(std::uint32_t channelId, const std::string& text);
     void writeToUser(std::uint32_t sessionId, const std::string& text);
-    void createChannel(const std::string& name, bool temporary);
+    void createChannel(const std::string& name, bool temporary,
+                       std::optional<std::uint32_t> parent = std::nullopt);
+    /// Includes its subchannels.
     void deleteChannel(std::uint32_t channelId);
     void moveUser(std::uint32_t sessionId, std::uint32_t channelId);
     void kick(std::uint32_t sessionId, const std::string& reason);

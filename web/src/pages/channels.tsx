@@ -1,6 +1,7 @@
 import { type Channel, type Me, call, useData } from "../api";
+import { indent, nested, pathOf, subtree } from "../channels";
 import { t } from "../i18n";
-import { Dialog, ErrorNote, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
 
 export function Channels({ me }: { me: Me }) {
   const channels = useData<Channel[]>("/channels");
@@ -10,23 +11,67 @@ export function Channels({ me }: { me: Me }) {
   const mayRule = me.permissions.includes("manage_permissions");
   const { reload } = channels;
 
-  const edit = (channel?: Channel) =>
+  const create = (parent?: Channel) =>
     show(
       <Dialog
-        title={channel ? t("Rename {name}", { name: channel.name }) : t("New channel")}
-        action={channel ? t("Rename") : t("Create")}
+        title={parent ? t("New subchannel in {name}", { name: parent.name }) : t("New channel")}
+        action={t("Create")}
         onClose={close}
         onSubmit={async (form) => {
-          const body = { name: textOf(form, "name").trim() };
-          await (channel
-            ? call("PATCH", `/channels/${channel.id}`, body)
-            : call("POST", "/channels", body));
+          const name = textOf(form, "name").trim();
+          await call("POST", "/channels", { name, parent_id: parent?.id ?? null });
           reload();
         }}
       >
-        <NameField value={channel?.name} />
+        <NameField />
       </Dialog>,
     );
+
+  const rename = (channel: Channel) =>
+    show(
+      <Dialog
+        title={t("Rename {name}", { name: channel.name })}
+        action={t("Rename")}
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("PATCH", `/channels/${channel.id}`, { name: textOf(form, "name").trim() });
+          reload();
+        }}
+      >
+        <NameField value={channel.name} />
+      </Dialog>,
+    );
+
+  const move = (all: Channel[], channel: Channel) => {
+    const inside = subtree(all, channel.id);
+    show(
+      <Dialog
+        title={t("Move {name}", { name: channel.name })}
+        action={t("Move")}
+        onClose={close}
+        onSubmit={async (form) => {
+          const parent = textOf(form, "parent");
+          await call("PATCH", `/channels/${channel.id}`, { parent_id: parent ? Number(parent) : null });
+          reload();
+        }}
+      >
+        <Field label={t("Into")} hint={t("Afterwards the permissions of its new place count.")}>
+          {(a) => (
+            <select {...a} name="parent" defaultValue={channel.parent_id ?? ""} autoFocus>
+              <option value="">{t("Top level")}</option>
+              {nested(all)
+                .filter(({ channel }) => !inside.includes(channel.id))
+                .map(({ channel, depth }) => (
+                  <option key={channel.id} value={channel.id}>
+                    {"\u2003".repeat(depth) + channel.name}
+                  </option>
+                ))}
+            </select>
+          )}
+        </Field>
+      </Dialog>,
+    );
+  };
 
   const setInherit = async (channel: Channel, inherit: boolean) => {
     await call("PATCH", `/channels/${channel.id}`, { inherit });
@@ -47,7 +92,7 @@ export function Channels({ me }: { me: Me }) {
       </Dialog>,
     );
 
-  const remove = (channel: Channel) =>
+  const remove = (channel: Channel, inside: boolean) =>
     show(
       <Dialog
         title={t("Delete the channel {name}?", { name: channel.name })}
@@ -59,7 +104,11 @@ export function Channels({ me }: { me: Me }) {
           reload();
         }}
       >
-        <p>{t("People in it are moved to the first channel. Its permissions are lost.")}</p>
+        <p>
+          {inside
+            ? t("All its subchannels are deleted as well. People in them are moved to the first channel, and their permissions are lost.")
+            : t("People in it are moved to the first channel. Its permissions are lost.")}
+        </p>
       </Dialog>,
     );
 
@@ -68,7 +117,7 @@ export function Channels({ me }: { me: Me }) {
       title={t("Channels")}
       action={
         mayManage && (
-          <button className="primary" onClick={() => edit()}>
+          <button className="primary" onClick={() => create()}>
             {t("New channel")}
           </button>
         )
@@ -88,16 +137,20 @@ export function Channels({ me }: { me: Me }) {
                 </tr>
               </thead>
               <tbody>
-                {channels.map((channel, index) => (
+                {nested(channels).map(({ channel, depth }) => (
                   <tr key={channel.id}>
-                    <th scope="row">
+                    <th scope="row" className="nested" style={indent(depth)}>
                       {channel.name}
-                      {index === 0 && <span className="tag">{t("Users arrive here")}</span>}
+                      {channel === channels[0] && <span className="tag">{t("Users arrive here")}</span>}
                     </th>
                     <td>
-                      {channel.inherit
-                        ? t("Server-wide permissions apply")
-                        : t("Private: only its own permissions apply")}
+                      {!channel.inherit
+                        ? t("Private: only its own permissions apply")
+                        : channel.parent_id === null
+                          ? t("Server-wide permissions apply")
+                          : t("Permissions of {name} apply", {
+                              name: pathOf(channels, channel.parent_id),
+                            })}
                     </td>
                     <td className="actions">
                       {mayRule && (
@@ -116,11 +169,19 @@ export function Channels({ me }: { me: Me }) {
                           )}
                         </>
                       )}
-                      {mayManage && (
+                      {mayRule && channel !== channels[0] && (
+                        <button onClick={() => move(channels, channel)}>{t("Move")}</button>
+                      )}
+                      {channel.manageable && (
                         <>
-                          <button onClick={() => edit(channel)}>{t("Rename")}</button>
-                          {index > 0 && (
-                            <button onClick={() => remove(channel)}>{t("Delete")}</button>
+                          <button onClick={() => create(channel)}>{t("New subchannel")}</button>
+                          <button onClick={() => rename(channel)}>{t("Rename")}</button>
+                          {channel !== channels[0] && (
+                            <button
+                              onClick={() => remove(channel, subtree(channels, channel.id).length > 1)}
+                            >
+                              {t("Delete")}
+                            </button>
                           )}
                         </>
                       )}

@@ -49,7 +49,8 @@ constexpr const char* kCommands = R"(  <text>                 write to everyone 
   /join <id>             switch to a channel
   /mute, /deafen         toggle microphone or all sound
   /create <name>         new channel that disappears when it is empty
-  /delete <channel id>   delete a channel
+  /sub <channel id> <name>   the same inside of another channel
+  /delete <channel id>   delete a channel and its subchannels
   /move <user id> <channel id>
   /kick <user id> [reason]
   /ban <user id> <minutes> [reason]   0 minutes: forever
@@ -171,13 +172,15 @@ public:
     static std::string label(const User& u) {
         return printable(u.nickname) + " [" + std::to_string(u.sessionId) + "]";
     }
-    static void describe(const ServerState& s) {
-        for (const auto& [id, channel] : s.channels) {
-            say("  " + std::to_string(id) + "  " + printable(channel.name));
+    static void describe(const ServerState& s, std::optional<std::uint32_t> parent = std::nullopt,
+                         const std::string& indent = "  ") {
+        for (const auto id : s.channelsIn(parent)) {
+            say(indent + std::to_string(id) + "  " + printable(s.channels.at(id).name));
             for (const auto& [_, user] : s.users)
                 if (user.channelId == id)
-                    say("       " + label(user) + (user.sessionId == s.ownSessionId ? " (you)" : "") +
+                    say(indent + "     " + label(user) + (user.sessionId == s.ownSessionId ? " (you)" : "") +
                         (user.deafened ? " deafened" : user.muted ? " muted" : ""));
+            describe(s, id, indent + "   ");
         }
     }
 
@@ -258,6 +261,8 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
             else if (command == "/mute") session.setState(muted = !muted, deafened);
             else if (command == "/deafen") session.setState(muted, deafened = !deafened);
             else if (command == "/create") session.createChannel(rest(line, 1), true);
+            else if (command == "/sub")
+                session.createChannel(rest(line, 2), true, number<std::uint32_t>(first));
             else if (command == "/delete") session.deleteChannel(number<std::uint32_t>(first));
             else if (command == "/move")
                 session.moveUser(number<std::uint32_t>(first), number<std::uint32_t>(second));

@@ -31,12 +31,38 @@ User parseUser(const json& j) {
     return user;
 }
 
-Channel parseChannel(const json& j) { return {j.at("name"), j.value("temporary", false)}; }
+Channel parseChannel(const json& j) {
+    Channel channel{j.at("name"), j.value("temporary", false), std::nullopt};
+    if (const auto parent = j.find("parent_id"); parent != j.end() && !parent->is_null())
+        channel.parentId = parent->get<std::uint32_t>();
+    return channel;
+}
 
 /// Errors that end a connection which had been accepted.
 bool isFinal(const std::string& code) { return code == "kicked" || code == "banned"; }
 
 }  // namespace
+
+std::vector<std::uint32_t> ServerState::channelsIn(std::optional<std::uint32_t> parent) const {
+    // Whoever does not reach the top, because something is missing or in a loop, is there.
+    const auto parentOf = [this](const Channel& channel) -> std::optional<std::uint32_t> {
+        const auto* current = &channel;
+        for (std::size_t steps = 0; steps <= channels.size(); ++steps) {
+            if (!current->parentId)
+                return channel.parentId;
+            const auto it = channels.find(*current->parentId);
+            if (it == channels.end())
+                return current == &channel ? std::nullopt : channel.parentId;
+            current = &it->second;
+        }
+        return std::nullopt;
+    };
+    std::vector<std::uint32_t> found;
+    for (const auto& [id, channel] : channels)
+        if (parentOf(channel) == parent)
+            found.push_back(id);
+    return found;
+}
 
 struct Session::Impl : std::enable_shared_from_this<Impl> {
     Impl(Config c, AudioEngine& e, SessionListener& l)
@@ -332,8 +358,11 @@ void Session::writeToUser(std::uint32_t sessionId, const std::string& text) {
     impl_->send("send_private_message", {{"session_id", sessionId}, {"text", text}});
 }
 
-void Session::createChannel(const std::string& name, bool temporary) {
-    impl_->send("create_channel", {{"name", name}, {"temporary", temporary}});
+void Session::createChannel(const std::string& name, bool temporary,
+                            std::optional<std::uint32_t> parent) {
+    impl_->send("create_channel", {{"name", name},
+                                   {"temporary", temporary},
+                                   {"parent_id", parent ? json(*parent) : json{}}});
 }
 
 void Session::deleteChannel(std::uint32_t channelId) {

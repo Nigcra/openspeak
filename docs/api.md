@@ -32,10 +32,11 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `PATCH /groups/{id}` | `name` | `manage_permissions` |
 | `DELETE /groups/{id}` | | `manage_permissions` |
 | `GET /channels` | | |
-| `POST /channels` | `name` | `manage_channels` |
+| `POST /channels` | `name`, `parent_id` (optional) | `manage_channels`, for a subchannel in the one around it |
 | `PATCH /channels/{id}` | `name` | `manage_channels` in the channel |
 | `PATCH /channels/{id}` | `inherit` | `manage_permissions` |
-| `DELETE /channels/{id}` | | `manage_channels` in the channel |
+| `PATCH /channels/{id}` | `parent_id`, null for the top level | `manage_permissions` |
+| `DELETE /channels/{id}` | | `manage_channels` in the channel and all of its subchannels |
 | `GET /rules` | | `manage_permissions` |
 | `PUT /rules` | `subject`, `channel_id`, `permission`, `allow` | `manage_permissions` |
 | `GET /bans` | | `ban` |
@@ -47,7 +48,8 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 - A rule's `subject` is `{"kind": "everyone"}`, `{"kind": "group", "id": 1}` or
   `{"kind": "account", "id": 1}`. `channel_id` is null for server-wide rules. `allow` is true,
   false, or null to remove the rule. All fields have to be present.
-- `/channels` does not list temporary channels, as they are not stored.
+- `/channels` does not list temporary channels, as they are not stored. `manageable` tells whether
+  one has `manage_channels` there.
 - `/status` tells who is connected and in which channel, including temporary ones.
 - `/accounts/{id}/permissions` lists for every permission whether it is `allowed` and the `rule`
   that decides, or null if there is none. Without `channel_id` it is about the whole server.
