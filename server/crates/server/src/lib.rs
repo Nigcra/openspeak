@@ -36,7 +36,7 @@ pub async fn app(
     socket: UdpSocket,
     advertised: SocketAddr,
 ) -> anyhow::Result<Router> {
-    let (media, mut events) = MediaHandle::start(socket, advertised);
+    let (media, mut events) = MediaHandle::start(socket, advertised, config.max_screen_kbps);
     let server = Server::start(config, media).await?;
 
     let on_event = server.clone();
@@ -100,6 +100,13 @@ async fn metrics(State(server): State<Arc<Server>>) -> String {
     add("voice_packets_sent_total", "counter", s.packets_out.load(Relaxed).to_string());
     add("voice_packets_rejected_total", "counter", s.packets_rejected.load(Relaxed).to_string());
     add("voice_packets_no_slot_total", "counter", s.packets_no_slot.load(Relaxed).to_string());
+    add("screen_bytes_received_total", "counter", s.screen_bytes_in.load(Relaxed).to_string());
+    add("screen_bytes_sent_total", "counter", s.screen_bytes_out.load(Relaxed).to_string());
+    add(
+        "screen_packets_rejected_total",
+        "counter",
+        s.screen_packets_rejected.load(Relaxed).to_string(),
+    );
     add("voice_forward_seconds_total", "counter", seconds(s.forward_micros_total.load(Relaxed)));
     add("voice_forward_seconds_max", "gauge", seconds(s.forward_micros_max.load(Relaxed)));
     out

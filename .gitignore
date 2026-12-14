@@ -21,3 +21,6 @@
 .vs/
 .vscode/
 .idea/
+
+# Written by aqtinstall while fetching Qt
+aqtinstall.log

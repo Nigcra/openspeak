@@ -27,6 +27,8 @@ Losing the media connection ends the session as well.
 | `set_state` | `muted`, `deafened` | Deafened implies not speaking |
 | `media_offer` | `sdp` | Once per connection |
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
+| `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
+| `watch` | `session_id` (null for nobody) | Whose screen to receive, at most one |
 | `send_channel_message` | `channel_id`, `text` | Only to the channel one is in |
 | `send_private_message` | `session_id`, `text` | |
 | `create_channel` | `name`, `temporary`, `parent_id` (optional) | The creator of a temporary channel joins it |
@@ -46,12 +48,14 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User] |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared) |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
 | `user_moved` | `session_id`, `channel_id` |
 | `user_state` | `session_id`, `muted`, `deafened` |
+| `user_sharing` | `session_id`, `sharing` |
+| `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
 | `channel_message` | `from`: session id, `channel_id`, `text` |
 | `private_message` | `from`, `to`: session ids, `text` |
 | `channel_created`, `channel_changed` | `channel`: Channel |
@@ -66,7 +70,7 @@ one may come later in the list or disappear first). Before a channel is removed,
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`. The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`, `sharing`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
@@ -101,6 +105,17 @@ Clients should therefore use a new `id` whenever they choose other people.
 `set_whisper` replaces the previous choice, also when it is refused, and is not confirmed. With
 empty lists it only ends the previous one. Somebody who is not connected any more is ignored.
 
+## Screens
+
+Whoever has `share_screen` in their channel offers their screen with `set_sharing`, and everybody sees
+that in `user_sharing`. Nothing is sent to anybody yet: those who want to see it ask with `watch`,
+which only works for somebody in the same channel who is sharing. The sharer learns in `watchers` who
+is watching, and should send video only while that is not empty.
+
+Sharing ends when the sharer changes the channel, is moved, or loses the permission. Watching ends
+when the sharing does, or when the watcher goes elsewhere. The server announces the end of sharing but does
+not confirm the end of watching, as it follows from `user_sharing`, `user_moved` and `user_left`.
+
 ## Media
 
 The client offers one `sendonly` audio section for the microphone and up to 32 `recvonly` ones
@@ -113,3 +128,14 @@ The client offers one `sendonly` audio section for the microphone and up to 32 `
 - A second CSRC, always 1, means that the packet was whispered
 - The marker bit starts a talkspurt
 - Clients announce their SSRC in the offer, the server those of all slots in the answer
+
+For screens, the client adds one `sendonly` video section for its own and one `recvonly` section for
+the one it is watching, if `max_screen_kbps` is not 0:
+
+- VP9 profile 0 with payload type **98**, repairs (RFC 4588) with **99**, payload descriptor of
+  RFC 9628 without layers, picture ids or flexible mode
+- At most 1300 bytes of payload per packet, and no more than `max_screen_kbps` on average. The server
+  tolerates half as much again for repairs and large frames, and discards what is above that
+- The first CSRC of packets to clients is the `session_id` of the sharer. Each begins with a keyframe
+- Lost packets are requested with NACK and keyframes with PLI. The server asks the sharer for at most
+  one keyframe per second, on behalf of everybody who needs one

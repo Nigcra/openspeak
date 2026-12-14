@@ -1,15 +1,18 @@
 #pragma once
 
 #include <QHash>
+#include <QImage>
 #include <QObject>
 #include <QTimer>
 
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 
 #include "app/audio.hpp"
 #include "app/settings.hpp"
+#include "core/screen_engine.hpp"
 #include "core/session.hpp"
 
 namespace openspeak::app {
@@ -60,6 +63,22 @@ public:
     void setWhisperToUser(std::uint32_t sessionId, bool chosen);
     void setWhisperToChannel(std::uint32_t channelId, bool chosen);
     void clearWhisper();
+
+    /// Where to submit pictures while sharing().
+    ScreenEngine& screen() { return screen_; }
+    bool screensSupported() const { return server_.maxScreenKbps > 0; }
+    bool mayShare() const;
+    /// Lets the others in our channel watch. Ends when we change the channel, are not allowed
+    /// to any more, or lose the connection.
+    void startSharing(const ScreenEngine::Quality& quality);
+    void stopSharing();
+    bool sharing() const { return wantsToShare_; }
+    const std::set<std::uint32_t>& watchers() const { return watchers_; }
+    bool mayWatch(const User& user) const;
+    /// Whose screen to show. Ends by itself when it is not there any more.
+    void watch(std::optional<std::uint32_t> sessionId);
+    std::optional<std::uint32_t> watching() const { return watching_; }
+
     void writeToChannel(const QString& text);  ///< The one we are in.
     void writeTo(std::uint32_t sessionId, const QString& text);
     void createChannel(const QString& name, bool temporary,
@@ -78,6 +97,12 @@ Q_SIGNALS:
     /// Users or channels are different from before.
     void serverChanged();
     void whisperChanged();
+    /// Sharing has started or ended, or somebody else is watching.
+    void sharingChanged();
+    void watchingChanged();
+    void pictureArrived(const QImage& picture);
+    /// Somebody else in our channel has begun to.
+    void screenShared(const openspeak::User& user);
     void userJoined(const openspeak::User& user);
     void userLeft(const openspeak::User& user);
     void userMoved(const openspeak::User& user, std::uint32_t fromChannel);
@@ -95,6 +120,10 @@ private:
     void sendState();
     void sendWhisper();
     void checkWhisper();
+    void checkWatching();
+    void endSharing();
+    void endScreens();
+    void onPicture(std::uint32_t sharer, const VideoFrame& frame);
     void onWelcome(const ServerState& server);
     void onClosed(const Closed& closed);
     QString explain(const Closed& closed) const;
@@ -113,9 +142,22 @@ private:
     std::set<std::uint32_t> whisperUsers_;
     std::set<std::uint32_t> whisperChannels_;
 
+    bool wantsToShare_ = false;
+    bool shareRequested_ = false;  ///< But not confirmed by the server yet.
+    ScreenEngine::Quality quality_;
+    std::set<std::uint32_t> watchers_;
+    std::optional<std::uint32_t> watching_;
+    struct Picture {
+        std::uint32_t sharer = 0;
+        QImage image;
+    };
+    std::mutex pictureMutex_;
+    std::optional<Picture> picture_;  ///< On its way to the user interface.
+
     QTimer retry_;
     int attempts_ = 0;
 
+    ScreenEngine screen_;
     std::unique_ptr<Listener> listener_;
     std::unique_ptr<Session> session_;  // After the listener: it must go first.
     std::optional<Audio::Use> audioUse_;

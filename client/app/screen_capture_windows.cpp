@@ -1,0 +1,280 @@
+// Windows.Graphics.Capture, used directly. Qt Multimedia would add FFmpeg, gives up without
+// telling if no graphics card has the screen, and uses one from two threads at once.
+
+#include <windows.h>
+
+#include <d3d11_4.h>
+#include <dwmapi.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.Capture.h>
+#include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "app/screen_capture.hpp"
+
+namespace openspeak::app {
+namespace {
+
+namespace capture = winrt::Windows::Graphics::Capture;
+namespace direct3d = winrt::Windows::Graphics::DirectX::Direct3D11;
+using Clock = std::chrono::steady_clock;
+
+constexpr auto kPixels = winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized;
+/// One is being copied while the next arrives.
+constexpr int kBuffers = 2;
+/// A picture that has not changed is passed on this often, for those who begin to watch.
+constexpr std::chrono::milliseconds kRepeat{250};
+
+bool canBeShown(HWND window) {
+    if (!IsWindowVisible(window) || window == GetShellWindow() ||
+        (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
+        return false;
+    // Suspended apps and those on other desktops claim to be visible.
+    DWORD cloaked = 0;
+    return FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || !cloaked;
+}
+
+winrt::com_ptr<ID3D11Device> createDevice() {
+    winrt::com_ptr<ID3D11Device> device;
+    // The second one works without a graphics card.
+    for (const auto type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+        const auto result = D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr,
+                                              0, D3D11_SDK_VERSION, device.put(), nullptr, nullptr);
+        if (SUCCEEDED(result))
+            break;
+        if (type == D3D_DRIVER_TYPE_WARP)
+            winrt::throw_hresult(result);
+    }
+    // Pictures arrive on threads of the system.
+    device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
+    return device;
+}
+
+/// Delivers what a window or a screen looks like, including the pointer.
+class Grabber {
+public:
+    Grabber(HWND window, HMONITOR monitor) : latest_{std::make_shared<Latest>()} {
+        const auto interop =
+            winrt::get_activation_factory<capture::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        capture::GraphicsCaptureItem item{nullptr};
+        const auto type = winrt::guid_of<capture::GraphicsCaptureItem>();
+        winrt::check_hresult(window ? interop->CreateForWindow(window, type, winrt::put_abi(item))
+                                    : interop->CreateForMonitor(monitor, type, winrt::put_abi(item)));
+
+        latest_->device = createDevice();
+        latest_->device->GetImmediateContext(latest_->context.put());
+        winrt::com_ptr<::IInspectable> inspectable;
+        winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(latest_->device.as<IDXGIDevice>().get(),
+                                                                  inspectable.put()));
+        const auto device = inspectable.as<direct3d::IDirect3DDevice>();
+        latest_->poolSize = item.Size();
+        pool_ = capture::Direct3D11CaptureFramePool::CreateFreeThreaded(device, kPixels, kBuffers,
+                                                                        latest_->poolSize);
+        // Taken at once: while all buffers are full, changes are lost. A call may still be
+        // running when this object is gone, so it must not use it.
+        pool_.FrameArrived([latest = latest_, device](const auto& pool, const auto&) {
+            const std::lock_guard lock{latest->mutex};
+            try {
+                latest->take(pool, device);
+            } catch (const winrt::hresult_error& e) {
+                if (e.code() != RO_E_CLOSED)
+                    latest->error = e.message();
+            }
+        });
+        session_ = pool_.CreateCaptureSession(item);
+        // The program itself shows that something is shared. Windows 10 always has a border.
+        try {
+            if (const auto session = session_.try_as<capture::IGraphicsCaptureSession3>())
+                session.IsBorderRequired(false);
+        } catch (const winrt::hresult_error&) {
+            // Then with a border.
+        }
+        session_.StartCapture();
+    }
+
+    ~Grabber() {
+        session_.Close();
+        pool_.Close();
+    }
+
+    Grabber(const Grabber&) = delete;
+    Grabber& operator=(const Grabber&) = delete;
+
+    /// Fetches the latest picture from the graphics card. False if it is still the same.
+    bool update() {
+        const std::lock_guard lock{latest_->mutex};
+        if (!latest_->error.empty())
+            throw winrt::hresult_error{E_FAIL, latest_->error};
+        if (!std::exchange(latest_->fresh, false))
+            return false;
+        auto wanted = describe(latest_->texture.get());
+        if (!readable_ || wanted.Width != size_.Width || wanted.Height != size_.Height) {
+            size_ = wanted;
+            wanted.Usage = D3D11_USAGE_STAGING;
+            wanted.BindFlags = 0;
+            wanted.MiscFlags = 0;
+            wanted.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            readable_ = nullptr;
+            winrt::check_hresult(latest_->device->CreateTexture2D(&wanted, nullptr, readable_.put()));
+        }
+        latest_->context->CopyResource(readable_.get(), latest_->texture.get());
+        return true;
+    }
+
+    /// Does nothing before the first picture.
+    void submitTo(ScreenEngine& engine) {
+        if (!readable_)
+            return;
+        D3D11_MAPPED_SUBRESOURCE pixels{};
+        winrt::check_hresult(latest_->context->Map(readable_.get(), 0, D3D11_MAP_READ, 0, &pixels));
+        engine.submit(static_cast<const std::uint8_t*>(pixels.pData), pixels.RowPitch,
+                      static_cast<int>(size_.Width), static_cast<int>(size_.Height));
+        latest_->context->Unmap(readable_.get(), 0);
+    }
+
+private:
+    static D3D11_TEXTURE2D_DESC describe(ID3D11Texture2D* texture) {
+        D3D11_TEXTURE2D_DESC result{};
+        texture->GetDesc(&result);
+        return result;
+    }
+
+    struct Latest {
+        void take(const capture::Direct3D11CaptureFramePool& pool, const direct3d::IDirect3DDevice& target) {
+            const auto frame = pool.TryGetNextFrame();
+            if (!frame)
+                return;
+            const auto access =
+                frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+            winrt::com_ptr<ID3D11Texture2D> source;
+            winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(source.put())));
+            const auto buffer = describe(source.get());
+            const auto content = frame.ContentSize();
+            // While a window becomes smaller, only a part of the buffer is used.
+            const auto width = std::min(buffer.Width, static_cast<UINT>(std::max(content.Width, 0)));
+            const auto height = std::min(buffer.Height, static_cast<UINT>(std::max(content.Height, 0)));
+            if (width > 0 && height > 0) {
+                if (!texture || describe(texture.get()).Width != width || describe(texture.get()).Height != height) {
+                    D3D11_TEXTURE2D_DESC wanted{};
+                    wanted.Width = width;
+                    wanted.Height = height;
+                    wanted.MipLevels = wanted.ArraySize = wanted.SampleDesc.Count = 1;
+                    wanted.Format = buffer.Format;
+                    wanted.Usage = D3D11_USAGE_DEFAULT;
+                    wanted.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                    texture = nullptr;
+                    winrt::check_hresult(device->CreateTexture2D(&wanted, nullptr, texture.put()));
+                }
+                const D3D11_BOX part{0, 0, 0, width, height, 1};
+                context->CopySubresourceRegion(texture.get(), 0, 0, 0, 0, source.get(), 0, &part);
+                fresh = true;
+                if (content != poolSize) {
+                    poolSize = content;
+                    pool.Recreate(target, kPixels, kBuffers, poolSize);
+                }
+            }
+        }
+
+        std::mutex mutex;
+        winrt::com_ptr<ID3D11Device> device;
+        winrt::com_ptr<ID3D11DeviceContext> context;
+        winrt::com_ptr<ID3D11Texture2D> texture;
+        winrt::Windows::Graphics::SizeInt32 poolSize{};
+        bool fresh = false;
+        winrt::hstring error;
+    };
+
+    std::shared_ptr<Latest> latest_;
+    capture::Direct3D11CaptureFramePool pool_{nullptr};
+    capture::GraphicsCaptureSession session_{nullptr};
+    winrt::com_ptr<ID3D11Texture2D> readable_;
+    D3D11_TEXTURE2D_DESC size_{};
+};
+
+}  // namespace
+
+struct ScreenCapture::Platform {
+    std::jthread worker;
+};
+
+QList<ScreenCapture::Source> ScreenCapture::windows() {
+    QList<Source> result;
+    EnumWindows(
+        [](HWND window, LPARAM list) {
+            std::array<wchar_t, 512> title{};
+            if (!canBeShown(window) || GetWindowTextW(window, title.data(), static_cast<int>(title.size())) == 0)
+                return TRUE;
+            if (const auto name = QString::fromWCharArray(title.data()).trimmed(); !name.isEmpty())
+                reinterpret_cast<QList<Source>*>(list)->append({name, {}, window});
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&result));
+    return result;
+}
+
+ScreenCapture::ScreenCapture(ScreenEngine& engine, QObject* parent)
+    : QObject{parent}, engine_{engine}, platform_{std::make_unique<Platform>()} {}
+
+ScreenCapture::~ScreenCapture() { stop(); }
+
+void ScreenCapture::start(const Source& source, int fps) {
+    stop();
+    running_ = true;
+    const int run = ++run_;
+    const auto* chosen = std::any_cast<HWND>(&source.window);
+    const HWND window = chosen ? *chosen : nullptr;
+    HMONITOR monitor = nullptr;
+    if (source.screen)
+        if (const auto* native = source.screen->nativeInterface<QNativeInterface::QWindowsScreen>())
+            monitor = native->handle();
+    if (!window && !monitor) {
+        fail(run);
+        return;
+    }
+    platform_->worker = std::jthread{[this, run, window, monitor, fps](const std::stop_token& stop) {
+        const auto exists = [&] {
+            MONITORINFO info{};
+            info.cbSize = sizeof(info);
+            return window ? IsWindow(window) : GetMonitorInfoW(monitor, &info);
+        };
+        winrt::init_apartment();
+        try {
+            Grabber grabber{window, monitor};
+            const std::chrono::microseconds interval{1'000'000 / fps};
+            Clock::time_point submitted;
+            auto next = Clock::now();
+            while (!stop.stop_requested()) {
+                if (!exists()) {
+                    fail(run);
+                    break;
+                }
+                const bool changed = grabber.update();
+                const auto now = Clock::now();
+                if (engine_.wanted() && (changed || now - submitted >= kRepeat)) {
+                    submitted = now;
+                    grabber.submitTo(engine_);
+                }
+                next = std::max(next + interval, Clock::now());
+                std::this_thread::sleep_until(next);
+            }
+        } catch (const winrt::hresult_error& e) {
+            fail(run, exists() ? QString::fromWCharArray(e.message().c_str()) : QString{});
+        }
+        winrt::uninit_apartment();
+    }};
+}
+
+void ScreenCapture::stop() {
+    running_ = false;
+    platform_->worker = {};  // Waits for it.
+}
+
+}  // namespace openspeak::app

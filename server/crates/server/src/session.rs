@@ -116,6 +116,8 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::SetWhisper { id: whisper, session_ids, channel_ids } => {
             server.hub.set_whisper(id, whisper, session_ids, channel_ids)
         }
+        ClientMessage::SetSharing { sharing } => server.hub.set_sharing(id, sharing),
+        ClientMessage::Watch { session_id } => server.hub.watch(id, session_id),
         ClientMessage::SendChannelMessage { channel_id, text } => {
             server.hub.write_to_channel(id, channel_id, &text)
         }

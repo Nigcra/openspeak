@@ -76,6 +76,7 @@ impl Access {
             Permission::Speak,
             Permission::Whisper,
             Permission::Write,
+            Permission::ShareScreen,
             Permission::CreateTemporaryChannels,
         ];
         Self {

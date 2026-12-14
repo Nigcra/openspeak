@@ -20,12 +20,12 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
 fi
 
 # The Qt of many distributions is too old.
-if [ ! -x "$root/.tools/qt/6.10.3/gcc_64/bin/qmake" ]; then
+if [ ! -e "$root/.tools/qt/6.10.3/gcc_64/lib/libQt6Multimedia.so.6" ]; then
     python3 -m venv "$root/.tools/aqt"
     "$root/.tools/aqt/bin/pip" install --quiet aqtinstall==3.3.0
-    # qtdeclarative is only for lupdate, which collects the texts to translate.
+    # qtdeclarative is for lupdate, which collects the texts to translate, and for capturing screens.
     "$root/.tools/aqt/bin/aqt" install-qt linux desktop 6.10.3 linux_gcc_64 -O "$root/.tools/qt" \
-        --archives qtbase qtsvg qttools qttranslations qtdeclarative icu
+        -m qtmultimedia --archives qtbase qtsvg qttools qttranslations qtdeclarative icu qtmultimedia
 fi
 
 cd "$root/client"

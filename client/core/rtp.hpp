@@ -10,8 +10,12 @@ namespace openspeak {
 
 inline constexpr int kSampleRate = 48000;
 inline constexpr std::uint8_t kOpusPayloadType = 111;
+inline constexpr std::uint8_t kVp9PayloadType = 98;
+/// Video that the server sends again, see RFC 4588.
+inline constexpr std::uint8_t kVp9RepairPayloadType = 99;
 
 struct RtpPacket {
+    std::uint8_t payloadType = kOpusPayloadType;
     std::uint16_t sequence = 0;
     std::uint32_t timestamp = 0;
     std::uint32_t ssrc = 0;
@@ -26,7 +30,8 @@ struct RtpPacket {
 };
 
 /// Returns nothing for RTCP, other payload types and malformed data.
-std::optional<RtpPacket> parseRtp(std::span<const std::byte> data);
+std::optional<RtpPacket> parseRtp(std::span<const std::byte> data,
+                                  std::uint8_t payloadType = kOpusPayloadType);
 
 std::vector<std::byte> serializeRtp(const RtpPacket& packet);
 

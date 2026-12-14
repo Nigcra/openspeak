@@ -8,10 +8,21 @@ add_library(openspeak_ui STATIC
     app/connection.cpp app/connection.hpp
     app/icons.cpp app/icons.hpp
     app/main_window.cpp app/main_window.hpp
+    app/screen_capture.cpp app/screen_capture.hpp
+    app/screen_window.cpp app/screen_window.hpp
     app/server_page.cpp app/server_page.hpp
     app/settings.cpp app/settings.hpp
-    app/settings_dialog.cpp app/settings_dialog.hpp)
+    app/settings_dialog.cpp app/settings_dialog.hpp
+    app/share_dialog.cpp app/share_dialog.hpp)
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets)
+if(WIN32)
+    target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp)
+    target_link_libraries(openspeak_ui PRIVATE d3d11 dwmapi windowsapp)
+else()
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
+    target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp)
+    target_link_libraries(openspeak_ui PRIVATE Qt6::Multimedia)
+endif()
 # Qt would otherwise turn ordinary words like "slots" into macros.
 target_compile_definitions(openspeak_ui PUBLIC QT_NO_KEYWORDS)
 

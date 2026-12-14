@@ -2,8 +2,11 @@
 
 #include <QMainWindow>
 
+#include <memory>
+
 #include "app/audio.hpp"
 #include "app/connection.hpp"
+#include "app/screen_capture.hpp"
 #include "app/settings.hpp"
 
 class QStackedWidget;
@@ -11,6 +14,7 @@ class QStackedWidget;
 namespace openspeak::app {
 
 class ConnectPage;
+class ScreenWindow;
 class ServerPage;
 
 class MainWindow : public QMainWindow {
@@ -23,16 +27,21 @@ public:
 
     Connection& connection() { return connection_; }
     Audio& audio() { return audio_; }
+    ScreenWindow& screenWindow() { return *screenWindow_; }
 
 private:
     void connectToServer();
     void openSettings();
+    void askWhatToShare();
+    void showWatching();
     void applySettings(const Settings& settings);
     void showState();
 
     Settings settings_;
     Audio audio_;
     Connection connection_;
+    ScreenCapture capture_;
+    std::unique_ptr<ScreenWindow> screenWindow_;
     QStackedWidget* pages_;
     ConnectPage* connectPage_;
     ServerPage* serverPage_;

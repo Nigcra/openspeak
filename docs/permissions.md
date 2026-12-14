@@ -1,7 +1,7 @@
 # Accounts and permissions
 
 Accounts need a PostgreSQL database (`--database-url`). Without one, everybody is a guest who
-may join, speak, whisper, write and create temporary channels.
+may join, speak, whisper, write, share their screen and create temporary channels.
 
 ## Who somebody is
 
@@ -20,6 +20,7 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | `speak` | yes | Be heard in the channel one is in |
 | `whisper` | yes | Whisper to everyone in a channel. Server-wide it also covers single people |
 | `write` | yes | Write to everyone in a channel. Server-wide it also covers private messages |
+| `share_screen` | yes | Show the own screen to those in the same channel who want to see it |
 | `manage_channels` | yes | Create, rename and delete channels |
 | `move_users` | yes | Move others; needed in both channels |
 | `create_temporary_channels` | | Create channels that disappear when empty |
@@ -46,7 +47,8 @@ overruled.** This keeps the answer to "why can't they do this?" short: look for 
 for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
-*allow* rules no longer count there; then allow `join`, `speak`, `whisper` and `write` to those who should get in.
+*allow* rules no longer count there; then allow `join`, `speak`,
+`whisper`, `write` and `share_screen` to those who should get in.
 Denies still count. This also applies to admins, who can add a rule for themselves.
 
 **Subchannels** have the permissions of the channel around them, and rules of their own in
@@ -70,10 +72,12 @@ Example: members only in a channel, but Bob may not speak anywhere:
 
 `speak` and `whisper` are separate: somebody who may not speak in a channel can still whisper from
 there. To silence somebody completely, deny both. When whispering was added, existing rules for
-`speak` were copied to `whisper`.
+`speak` were copied to `whisper`, and later to `share_screen` in the same way. Watching a screen needs
+no permission of its own: whoever is in the channel may.
 
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
-first channel, and losing `speak` silences them in the middle of a sentence. Users who were
+first channel, losing `speak` silences them in the middle of a sentence, and
+losing `share_screen` ends what they are sharing. Users who were
 moved somewhere by others may stay without having `join`.
 
 ## Protection against taking over

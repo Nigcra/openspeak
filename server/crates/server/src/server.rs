@@ -29,6 +29,8 @@ pub struct Config {
     /// Password for guests.
     pub password: Option<String>,
     pub max_users: usize,
+    /// Limit for every shared screen; 0 turns sharing off.
+    pub max_screen_kbps: u32,
     /// Channels to use without a database. Must not be empty then.
     pub channels: Vec<String>,
     pub store: Option<Store>,
@@ -68,7 +70,7 @@ impl Server {
         };
         anyhow::ensure!(!access.channels.is_empty(), "at least one channel is needed");
         let server = Arc::new(Self {
-            hub: Hub::new(config.name, config.max_users, access, media),
+            hub: Hub::new(config.name, config.max_users, config.max_screen_kbps, access, media),
             trusted_proxy: config.trusted_proxy,
             started: Instant::now(),
             password: config.password,

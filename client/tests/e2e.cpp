@@ -23,6 +23,7 @@
 
 #include "core/audio_engine.hpp"
 #include "core/rtp.hpp"
+#include "core/screen_engine.hpp"
 #include "core/session.hpp"
 
 using namespace openspeak;
@@ -36,7 +37,12 @@ constexpr float kAudibleDb = -35;
 /// Replaces the sound card: moves 10 ms of audio in each direction every 10 ms.
 class Client : SessionListener {
 public:
-    explicit Client(const Session::Config& config) : engine_{{}}, session_{config, engine_, *this} {
+    explicit Client(const Session::Config& config) : engine_{{}}, session_{config, engine_, *this, &screen_} {
+        screen_.setViewer([this](std::uint32_t sharer, const VideoFrame& frame) {
+            seenWidth = frame.width;
+            seenLight = frame.y[0];
+            seenFrom = sharer;
+        });
         engine_.setGate({.mode = TransmitMode::Continuous});
         sound_ = std::jthread{[this](const std::stop_token& stop) { run(stop); }};
     }
@@ -48,9 +54,23 @@ public:
     }
 
     AudioEngine& engine() { return engine_; }
+    ScreenEngine& screen() { return screen_; }
+    /// Submits a picture full of small details, with the top left in this brightness.
+    void show(int brightness) {
+        constexpr int kWidth = 1920, kHeight = 1080;
+        std::vector<std::uint8_t> pixels(kWidth * kHeight * 4);
+        for (std::size_t i = 0; i < pixels.size(); ++i)
+            pixels[i] = static_cast<std::uint8_t>((i / 4 % kWidth / 3 * 7919 + i / 4 / kWidth / 3 * 104729) % 251 < 60 ? 30 : 240);
+        for (std::size_t y = 0; y < 200; ++y)
+            std::fill_n(&pixels[y * kWidth * 4], 800, static_cast<std::uint8_t>(brightness));
+        screen_.submit(pixels.data(), kWidth * 4, kWidth, kHeight);
+    }
     Session& session() { return session_; }
     std::atomic<bool> sing{false};
     std::atomic<float> heardDb{-120};
+    std::atomic<int> seenWidth{0};
+    std::atomic<int> seenLight{-1};
+    std::atomic<std::uint32_t> seenFrom{0};
 
 private:
     void run(const std::stop_token& stop) {
@@ -79,6 +99,7 @@ private:
     std::atomic<bool> connected_{false};
     std::atomic<bool> closed_{false};
     AudioEngine engine_;
+    ScreenEngine screen_;
     Session session_;
     std::jthread sound_;
 };
@@ -99,6 +120,89 @@ double measureOnset(Client& singer, Client& listener) {
         std::this_thread::sleep_for(500us);
     }
     return -1;
+}
+
+void hush(Client& singer);
+
+/// Milliseconds until `viewer` sees the new picture of `sharer`, or a negative value.
+double measurePicture(Client& sharer, Client& viewer, int brightness) {
+    const auto start = Clock::now();
+    sharer.show(brightness);
+    while (Clock::now() - start < 3s) {
+        if (std::abs(viewer.seenLight - (16 + brightness * 219 / 255)) < 8)
+            return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        std::this_thread::sleep_for(500us);
+    }
+    return -1;
+}
+
+void checkScreens(Client& a, Client& b) {
+    const auto aId = a.session().state().ownSessionId;
+    const auto bId = b.session().state().ownSessionId;
+    const auto first = a.session().state().channels.begin()->first;
+    const auto other = std::next(a.session().state().channels.begin())->first;
+    check(a.session().state().maxScreenKbps > 0, "the server supports screens");
+    a.session().join(first);
+    b.session().join(first);
+    a.screen().share({});
+    a.session().setSharing(true);
+    std::this_thread::sleep_for(300ms);
+    check(b.session().state().users.at(aId).sharing, "others learn that a screen is shared");
+    a.show(100);
+    std::this_thread::sleep_for(500ms);
+    check(a.screen().stats().bytesSent == 0, "nothing is sent while nobody is watching");
+    b.session().watch(aId);
+    std::this_thread::sleep_for(300ms);
+    std::vector<double> delays;
+    for (int i = 0; i < 20; ++i) {
+        delays.push_back(measurePicture(a, b, i % 2 ? 60 : 200));
+        std::this_thread::sleep_for(150ms);
+    }
+    check(std::ranges::min(delays) >= 0, "every picture arrives");
+    check(b.seenFrom == aId && b.seenWidth == 1920, "with its full size and sender");
+    std::printf("        first picture %.0f ms, ", delays[0]);
+    std::ranges::sort(delays);
+    const auto stats = a.screen().stats();
+    std::printf("median %.0f ms, max %.0f ms; encoding %.1f ms, %llu requests for lost packets\n",
+                delays[10], delays.back(), stats.encodeMs,
+                static_cast<unsigned long long>(b.screen().stats().requests));
+    check(delays[10] >= 0 && delays[10] < 200, "median delay of a picture is below 200 ms");
+
+    b.session().watch(std::nullopt);
+    std::this_thread::sleep_for(300ms);
+    check(measurePicture(a, b, 130) < 0, "nothing arrives after watching has ended");
+    b.session().watch(aId);
+    std::this_thread::sleep_for(300ms);
+    check(measurePicture(a, b, 170) >= 0, "but when watching again");
+    b.session().join(other);
+    std::this_thread::sleep_for(300ms);
+    check(measurePicture(a, b, 30) < 0, "screens stay in their channel");
+    a.session().join(other);
+    std::this_thread::sleep_for(300ms);
+    check(!b.session().state().users.at(aId).sharing, "and sharing ends when leaving it");
+
+    // Both at once, in both directions.
+    for (auto* c : {&a, &b}) {
+        c->screen().share({});
+        c->session().setSharing(true);
+    }
+    std::this_thread::sleep_for(300ms);
+    a.session().watch(bId);
+    b.session().watch(aId);
+    std::this_thread::sleep_for(300ms);
+    check(measurePicture(a, b, 220) >= 0 && measurePicture(b, a, 50) >= 0, "two can watch each other");
+    a.sing = true;
+    for (int i = 0; i < 60; ++i) {
+        a.show(i * 4);
+        b.show(i * 4);
+        std::this_thread::sleep_for(20ms);
+    }
+    const auto speakers = b.engine().speakers();
+    check(speakers.size() == 1, "voice goes on meanwhile");
+    if (!speakers.empty())
+        std::printf("        voice packets lost meanwhile: %llu, target %.0f ms\n",
+                    static_cast<unsigned long long>(speakers[0].stats.lost), speakers[0].stats.targetMs);
+    hush(a);
 }
 
 void hush(Client& singer) {
@@ -200,5 +304,6 @@ int main(int argc, char** argv) {
     a.engine().setWhispering(false);
     std::this_thread::sleep_for(300ms);
     check(measureOnset(a, b) < 0, "and ends when the key is released");
+    checkScreens(a, b);
     return ok ? 0 : 1;
 }

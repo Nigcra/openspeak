@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use openspeak_protocol::{OPUS_PAYLOAD_TYPE, SessionId, WHISPERED};
+use openspeak_protocol::{OPUS_PAYLOAD_TYPE, SessionId, VP9_PAYLOAD_TYPE, WHISPERED};
 use str0m::change::SdpOffer;
-use str0m::media::{Direction, MediaKind, Mid};
+use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{RtpPacket, RtpWrite};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::slots::{SlotMap, Stretches};
+use crate::view::{View, starts_keyframe};
 use crate::{Command, MediaError, MediaEvent, MediaStats, Route};
 
 /// Upper bound on receive streams a client may negotiate.
@@ -24,11 +25,18 @@ const MAX_OPUS_PAYLOAD: usize = 1275;
 /// 10 ms frames make 100 packets per second; leave headroom for bursts.
 const MAX_PACKETS_PER_SECOND: f64 = 120.0;
 const PACKET_BURST: f64 = 60.0;
+/// Clients keep packets small enough for every network.
+const MAX_VIDEO_PAYLOAD: usize = 1300;
+/// What UDP, SRTP and the like add to a packet, roughly.
+const PACKET_OVERHEAD: usize = 50;
+/// Keyframes are expensive, and one is enough for all who need it.
+const KEYFRAME_INTERVAL: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Engine {
     socket: UdpSocket,
     advertised: SocketAddr,
+    max_screen_kbps: u32,
     peers: HashMap<SessionId, Peer>,
     /// Kept apart from `peers`: a route may be set before media connects.
     routes: HashMap<SessionId, Route>,
@@ -45,26 +53,47 @@ struct Peer {
     connected: bool,
     limiter: RateLimiter,
     stretches: Stretches,
+    /// Where the screen of this client arrives.
+    screen_mid: Option<Mid>,
+    screen_limiter: RateLimiter,
+    keyframe_requested: Option<Instant>,
+    /// Where this client receives the screens of others.
+    view_mid: Option<Mid>,
+    view: View,
 }
 
 struct RateLimiter {
+    per_second: f64,
+    burst: f64,
     tokens: f64,
     updated: Instant,
 }
 
 impl RateLimiter {
-    fn new(now: Instant) -> Self {
-        Self { tokens: PACKET_BURST, updated: now }
+    fn new(per_second: f64, burst: f64, now: Instant) -> Self {
+        Self { per_second, burst, tokens: burst, updated: now }
     }
 
-    fn allow(&mut self, now: Instant) -> bool {
+    /// For packets of voice.
+    fn packets(now: Instant) -> Self {
+        Self::new(MAX_PACKETS_PER_SECOND, PACKET_BURST, now)
+    }
+
+    /// For bytes of video. Encoders do not hit their target exactly, and lost packets are
+    /// sent again, so there is some room above the limit.
+    fn video(kbps: u32, now: Instant) -> Self {
+        let per_second = f64::from(kbps) * 1000.0 / 8.0 * 1.5;
+        Self::new(per_second, per_second * 2.0, now)
+    }
+
+    fn allow(&mut self, cost: f64, now: Instant) -> bool {
         let refill = now.saturating_duration_since(self.updated).as_secs_f64();
-        self.tokens = (self.tokens + refill * MAX_PACKETS_PER_SECOND).min(PACKET_BURST);
+        self.tokens = (self.tokens + refill * self.per_second).min(self.burst);
         self.updated = now;
-        if self.tokens < 1.0 {
+        if self.tokens < cost {
             return false;
         }
-        self.tokens -= 1.0;
+        self.tokens -= cost;
         true
     }
 }
@@ -73,10 +102,19 @@ impl Engine {
     pub fn new(
         socket: UdpSocket,
         advertised: SocketAddr,
+        max_screen_kbps: u32,
         events: mpsc::UnboundedSender<MediaEvent>,
         stats: Arc<MediaStats>,
     ) -> Self {
-        Self { socket, advertised, peers: HashMap::new(), routes: HashMap::new(), events, stats }
+        Self {
+            socket,
+            advertised,
+            max_screen_kbps,
+            peers: HashMap::new(),
+            routes: HashMap::new(),
+            events,
+            stats,
+        }
     }
 
     pub async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -122,7 +160,16 @@ impl Engine {
                 }
             }
             Command::SetRoute { session, route } => {
-                self.routes.insert(session, route);
+                let watching = route.watching;
+                let before = self.routes.insert(session, route);
+                if watching != before.and_then(|r| r.watching) {
+                    if let Some(peer) = self.peers.get_mut(&session) {
+                        peer.view.restart();
+                    }
+                    if let Some(sharer) = watching {
+                        self.request_keyframe(sharer, Instant::now()).await;
+                    }
+                }
             }
             Command::Disconnect { session } => {
                 self.routes.remove(&session);
@@ -149,6 +196,7 @@ impl Engine {
             .set_rtp_mode(true)
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_vp9(self.max_screen_kbps > 0)
             .build(now);
         let candidate = Candidate::host(self.advertised, "udp").map_err(|e| invalid(&e))?;
         rtc.add_local_candidate(candidate);
@@ -163,8 +211,13 @@ impl Engine {
                 wake_at: now,
                 created: now,
                 connected: false,
-                limiter: RateLimiter::new(now),
+                limiter: RateLimiter::packets(now),
                 stretches: Stretches::default(),
+                screen_mid: None,
+                screen_limiter: RateLimiter::video(self.max_screen_kbps, now),
+                keyframe_requested: None,
+                view_mid: None,
+                view: View::default(),
             },
         );
         Ok(answer.to_sdp_string())
@@ -213,7 +266,11 @@ impl Engine {
             return;
         };
         for packet in voice {
-            self.forward(session, &packet, now).await;
+            if *packet.header.payload_type == VP9_PAYLOAD_TYPE {
+                self.forward_video(session, &packet, now).await;
+            } else {
+                self.forward(session, &packet, now).await;
+            }
         }
     }
 
@@ -223,7 +280,7 @@ impl Engine {
         if *packet.header.payload_type != OPUS_PAYLOAD_TYPE
             || packet.payload.is_empty()
             || packet.payload.len() > MAX_OPUS_PAYLOAD
-            || !peer.limiter.allow(received)
+            || !peer.limiter.allow(1.0, received)
         {
             self.stats.packets_rejected.fetch_add(1, Relaxed);
             return;
@@ -297,6 +354,83 @@ impl Engine {
         }
     }
 
+    async fn forward_video(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
+        let size = packet.payload.len();
+        self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
+        let Some(peer) = self.peers.get_mut(&sharer) else { return };
+        if size == 0
+            || size > MAX_VIDEO_PAYLOAD
+            || !peer.screen_limiter.allow((size + PACKET_OVERHEAD) as f64, received)
+        {
+            self.stats.screen_packets_rejected.fetch_add(1, Relaxed);
+            return;
+        }
+        let Some(from) = self.routes.get(&sharer).filter(|r| r.sharing) else { return };
+
+        let keyframe_start = starts_keyframe(&packet.payload);
+        let (mut lost, mut waiting) = (Vec::new(), false);
+        for (&viewer, peer) in &mut self.peers {
+            let watches = viewer != sharer
+                && peer.connected
+                && self
+                    .routes
+                    .get(&viewer)
+                    .is_some_and(|r| r.watching == Some(sharer) && r.channel == from.channel);
+            let Some(mid) = peer.view_mid.filter(|_| watches) else { continue };
+            let seq = peer.view.rewrite(sharer, *packet.seq_no, keyframe_start);
+            waiting |= peer.view.waiting();
+            let Some(seq) = seq else { continue };
+            let mut api = peer.rtc.direct_api();
+            let Some(stream) = api.stream_tx_by_mid(mid, None) else { continue };
+            stream.write_rtp(
+                RtpWrite::new(
+                    VP9_PAYLOAD_TYPE.into(),
+                    seq.into(),
+                    packet.header.timestamp,
+                    received,
+                    packet.payload.clone(),
+                )
+                .marker(packet.header.marker)
+                .nackable(true)
+                .csrc(&[sharer]),
+            );
+            self.stats.screen_bytes_out.fetch_add(size as u64, Relaxed);
+            let now = Instant::now();
+            if peer.rtc.handle_input(Input::Timeout(now)).is_err()
+                || drive_listener(peer, &self.socket, now).await.is_err()
+            {
+                lost.push(viewer);
+            }
+        }
+        for session in lost {
+            self.lose(session);
+        }
+        if waiting {
+            self.request_keyframe(sharer, received).await;
+        }
+    }
+
+    /// Does nothing if one was requested recently. Whoever still needs one asks again with
+    /// the next packet.
+    async fn request_keyframe(&mut self, sharer: SessionId, now: Instant) {
+        let Some(peer) = self.peers.get_mut(&sharer) else { return };
+        let Some(mid) = peer.screen_mid else { return };
+        let recently = |at| now.saturating_duration_since(at) < KEYFRAME_INTERVAL;
+        if peer.keyframe_requested.is_some_and(recently) {
+            return;
+        }
+        let mut api = peer.rtc.direct_api();
+        // Missing until the first packet has arrived, and that will be a keyframe.
+        let Some(stream) = api.stream_rx_by_mid(mid, None) else { return };
+        stream.request_keyframe(KeyframeRequestKind::Pli);
+        peer.keyframe_requested = Some(now);
+        let failed = peer.rtc.handle_input(Input::Timeout(now)).is_err()
+            || drive_listener(peer, &self.socket, now).await.is_err();
+        if failed {
+            self.lose(sharer);
+        }
+    }
+
     fn lose(&mut self, session: SessionId) {
         if self.peers.remove(&session).is_some() {
             info!(session, "media connection lost");
@@ -313,7 +447,7 @@ async fn drive_listener(peer: &mut Peer, socket: &UdpSocket, now: Instant) -> Re
     drive_peer(peer, socket, now).await.map(|voice| debug_assert!(voice.is_empty()))
 }
 
-/// Polls a session until it is idle, sending its datagrams. Returns received voice.
+/// Polls a session until it is idle, sending its datagrams. Returns received packets.
 async fn drive_peer(
     peer: &mut Peer,
     socket: &UdpSocket,
@@ -354,6 +488,21 @@ async fn drive_peer(
                 {
                     peer.slot_mids.push(m.mid);
                     peer.slots.add_slot();
+                }
+                Event::MediaAdded(m) if m.kind == MediaKind::Video => match m.direction {
+                    Direction::RecvOnly if peer.screen_mid.is_none() => {
+                        peer.screen_mid = Some(m.mid);
+                        // Off by default unless the offer announces a separate stream for
+                        // repairs. Clients may just send the same packet again.
+                        if let Some(s) = peer.rtc.direct_api().stream_rx_by_mid(m.mid, None) {
+                            s.suppress_nack(false);
+                        }
+                    }
+                    Direction::SendOnly => peer.view_mid = peer.view_mid.or(Some(m.mid)),
+                    _ => {}
+                },
+                Event::KeyframeRequest(r) if peer.view_mid == Some(r.mid) => {
+                    peer.view.want_keyframe();
                 }
                 Event::RtpPacket(packet) => voice.push(packet),
                 _ => {}

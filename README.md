@@ -16,6 +16,7 @@ its own voice server and native clients.
 - Permanent and temporary channels, also inside each other; moving, removing and banning people
 - Text messages in channels and between two people; the server keeps none of them
 - Whispering to chosen people or channels while a key is held, without the own channel hearing it
+- Screen sharing: whole screens or single windows, for those in the channel who want to watch
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
@@ -55,8 +56,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
 first run downloads Qt and builds all other dependencies, too:
 
 ```sh
-sudo apt install build-essential cmake ninja-build pkg-config git curl zip unzip python3-venv \
-    libgl-dev libegl-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3
+sudo apt install build-essential cmake nasm ninja-build pkg-config git curl zip unzip python3-venv \
+    libgl-dev libegl-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
+    libpulse0 libdrm2 libxext6 libxrandr2
 scripts/build-client.sh
 ```
 
@@ -91,7 +93,9 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
   authenticated through the signaling connection. Without TLS, someone in between can read
   the password and intercept voice. For a self-signed certificate, give clients the
   certificate: "Choose certificate…" in the desktop client, `--ca` on the command line.
-- The server can hear everything it forwards; there is no end-to-end encryption.
+- A shared screen uses up to 4 Mbit/s, and the server sends that to every watcher.
+  `--max-screen-kbps` changes the limit, and 0 turns screen sharing off.
+- The server can hear and see everything it forwards; there is no end-to-end encryption.
 - `/metrics` and `/healthz` are reachable without a password. Block them in a reverse proxy
   if that bothers you.
 

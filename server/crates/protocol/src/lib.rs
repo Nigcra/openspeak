@@ -8,6 +8,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
+/// The same for shared screens, which are VP9.
+pub const VP9_PAYLOAD_TYPE: u8 = 98;
 
 /// Second CSRC of packets that are whispered to the receiver.
 pub const WHISPERED: u32 = 1;
@@ -30,6 +32,7 @@ pub enum Permission {
     Whisper,
     /// Text messages: in a channel, or to single people if it is server-wide.
     Write,
+    ShareScreen,
     CreateTemporaryChannels,
     ManageChannels,
     MoveUsers,
@@ -41,11 +44,12 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Join,
         Self::Speak,
         Self::Whisper,
         Self::Write,
+        Self::ShareScreen,
         Self::CreateTemporaryChannels,
         Self::ManageChannels,
         Self::MoveUsers,
@@ -64,6 +68,7 @@ impl Permission {
                 | Self::Speak
                 | Self::Whisper
                 | Self::Write
+                | Self::ShareScreen
                 | Self::ManageChannels
                 | Self::MoveUsers
         )
@@ -103,6 +108,16 @@ pub enum ClientMessage {
         /// Everyone who is in one of them at the time of speaking.
         #[serde(default)]
         channel_ids: Vec<ChannelId>,
+    },
+    /// Shows the own screen to whoever wants to see it in the channel. Ends when the user
+    /// goes or is moved elsewhere.
+    SetSharing {
+        sharing: bool,
+    },
+    /// Whose screen to receive, at most one at a time.
+    Watch {
+        #[serde(default)]
+        session_id: Option<SessionId>,
     },
     /// Fails if the sender has just been moved elsewhere, so that nothing ends up in a
     /// channel it was not meant for.
@@ -154,6 +169,9 @@ pub enum ServerMessage {
         channels: Vec<Channel>,
         /// Everyone connected, including the receiver of this message.
         users: Vec<User>,
+        /// Limit for a shared screen in kbit/s. 0 if screens cannot be shared here.
+        #[serde(default)]
+        max_screen_kbps: u32,
     },
     MediaAnswer {
         sdp: String,
@@ -172,6 +190,14 @@ pub enum ServerMessage {
         session_id: SessionId,
         muted: bool,
         deafened: bool,
+    },
+    UserSharing {
+        session_id: SessionId,
+        sharing: bool,
+    },
+    /// Who is watching the screen of the receiver, after every change.
+    Watchers {
+        session_ids: Vec<SessionId>,
     },
     /// Goes to everyone in the channel, including the sender.
     ChannelMessage {
@@ -234,6 +260,8 @@ pub struct User {
     pub channel_id: ChannelId,
     pub muted: bool,
     pub deafened: bool,
+    #[serde(default)]
+    pub sharing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

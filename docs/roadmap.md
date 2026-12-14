@@ -17,8 +17,8 @@ The order puts technical risk first. Each step should leave something usable.
    - text messages in channels and between two people (done)
    - subchannels, which take over the permissions of the channel around them (done)
    - whispering to chosen people and channels (done)
+   - screen sharing with people in the same channel (done)
    - AFK detection
-   - screen sharing: video next to voice in the media plane, with limits for bandwidth
    - file transfer
    - bot API
 
@@ -28,8 +28,13 @@ The order puts technical risk first. Each step should leave something usable.
 - Failed logins are limited, but not the number of connections or signaling messages.
 - Without a database, channels are fixed at startup, and nothing is stored.
 - Text messages are gone when the program is closed, and there is no way to ignore somebody.
+- Shared screens come without sound. Everybody gets the same quality: a watcher with a slow
+  connection sees a picture that stalls, and the server does not adapt it.
+- A shared screen needs a lot of bandwidth at the server, see `--max-screen-kbps`. There is a limit
+  per screen, but none for all of them together.
 - People cannot register themselves. They change their password in the web interface.
 - The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
-  card yet. It has no global keys for push-to-talk and whispering.
+  card yet. It has no global keys for push-to-talk and whispering. Capturing screens has not been tried
+  there at all.
 - The device opened by default follows the system, but a device that is unplugged while
   selected explicitly is not replaced automatically.

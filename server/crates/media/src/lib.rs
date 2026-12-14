@@ -1,7 +1,7 @@
 //! The media plane. A single task owns the UDP socket and every WebRTC session;
 //! the control plane talks to it through [`MediaHandle`].
 //!
-//! Audio is forwarded without decoding. A packet only ever reaches sessions whose
+//! Audio and video are forwarded without decoding. A packet only ever reaches sessions whose
 //! [`Route`] is in the speaker's channel, or those it is whispered to. A session
 //! without a route neither sends nor receives.
 //!
@@ -10,6 +10,7 @@
 
 mod engine;
 mod slots;
+mod view;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -26,6 +27,10 @@ pub struct Route {
     pub may_speak: bool,
     pub may_hear: bool,
     pub whisper: Option<Whisper>,
+    /// Whether video is passed on.
+    pub sharing: bool,
+    /// Whose video to receive, if they share it in the same channel.
+    pub watching: Option<SessionId>,
 }
 
 /// Who hears packets whose CSRC is `id`.
@@ -61,6 +66,10 @@ pub struct MediaStats {
     pub packets_rejected: AtomicU64,
     /// Packets not delivered to a listener because all its slots were busy.
     pub packets_no_slot: AtomicU64,
+    pub screen_bytes_in: AtomicU64,
+    pub screen_bytes_out: AtomicU64,
+    /// Video packets refused because a sender exceeded the limit.
+    pub screen_packets_rejected: AtomicU64,
     /// Time from reading a voice packet to having sent every copy of it.
     pub forward_micros_total: AtomicU64,
     pub forward_micros_max: AtomicU64,
@@ -87,15 +96,18 @@ pub struct MediaHandle {
 
 impl MediaHandle {
     /// Starts the engine on the current Tokio runtime. `advertised` is the
-    /// address clients are told to send audio to.
+    /// address clients are told to send audio to. `max_screen_kbps` limits the video of
+    /// every single sender.
     pub fn start(
         socket: UdpSocket,
         advertised: SocketAddr,
+        max_screen_kbps: u32,
     ) -> (Self, mpsc::UnboundedReceiver<MediaEvent>) {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = mpsc::unbounded_channel();
         let stats = Arc::new(MediaStats::default());
-        let engine = engine::Engine::new(socket, advertised, event_tx, stats.clone());
+        let engine =
+            engine::Engine::new(socket, advertised, max_screen_kbps, event_tx, stats.clone());
         tokio::spawn(engine.run(command_rx));
         (Self { commands, stats }, events)
     }

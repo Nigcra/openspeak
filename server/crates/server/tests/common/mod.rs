@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, WHISPERED, decode,
-    encode,
+    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, VP9_PAYLOAD_TYPE,
+    WHISPERED, decode, encode,
 };
 use openspeak_server::{Config, app, store::Store};
 use str0m::change::SdpAnswer;
@@ -35,6 +35,7 @@ pub async fn start_server_with(password: Option<&str>, store: Option<Store>) -> 
         channels: vec!["Lobby".into(), "Talk".into()],
         password: password.map(Into::into),
         max_users: 8,
+        max_screen_kbps: 1000,
         store,
         trusted_proxy: None,
     };
@@ -110,6 +111,7 @@ pub struct Client {
     rtc: Rtc,
     udp: UdpSocket,
     mic: Mid,
+    screen: Mid,
     connected: bool,
     pub heard: Vec<Heard>,
     /// How many of the packets heard so far were whispered.
@@ -117,6 +119,11 @@ pub struct Client {
     /// Marks what is said from now on as whispered, see `ClientMessage::SetWhisper`.
     pub whisper: Option<u32>,
     next_seq: u64,
+    /// Packets of video received: whose, their sequence numbers and contents.
+    pub seen: Vec<(SessionId, u64, Vec<u8>)>,
+    /// How often the server asked for a keyframe.
+    pub keyframes_wanted: usize,
+    next_frame: u64,
 }
 
 impl Client {
@@ -137,6 +144,7 @@ impl Client {
             .set_rtp_mode(true)
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_vp9(true)
             .build(Instant::now());
         rtc.add_local_candidate(Candidate::host(udp.local_addr().unwrap(), "udp").unwrap());
         let mut sdp = rtc.sdp_api();
@@ -144,6 +152,8 @@ impl Client {
         for _ in 0..2 {
             sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         }
+        let screen = sdp.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        sdp.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
         let (offer, pending) = sdp.apply().unwrap();
 
         ws.send(&ClientMessage::MediaOffer { sdp: offer.to_sdp_string() }).await;
@@ -164,11 +174,15 @@ impl Client {
             rtc,
             udp,
             mic,
+            screen,
             connected: false,
             heard: vec![],
             whispers: 0,
             whisper: None,
             next_seq: 1000,
+            seen: vec![],
+            keyframes_wanted: 0,
+            next_frame: 100,
         };
         let deadline = Instant::now() + WAIT;
         while !client.connected {
@@ -235,6 +249,23 @@ impl Client {
         self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
     }
 
+    /// Sends one packet of video, with the VP9 header that keyframes or other pictures have.
+    pub fn show(&mut self, keyframe: bool, content: &[u8]) {
+        let seq = self.next_frame;
+        self.next_frame += 1;
+        let mut payload = vec![if keyframe { 0x0c } else { 0x4c }];
+        payload.extend(content);
+        let mut api = self.rtc.direct_api();
+        api.stream_tx_by_mid(self.screen, None).unwrap().write_rtp(RtpWrite::new(
+            VP9_PAYLOAD_TYPE.into(),
+            seq.into(),
+            (seq * 3000) as u32,
+            Instant::now(),
+            payload,
+        ));
+        self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+    }
+
     pub async fn run_for(&mut self, duration: Duration) {
         let until = Instant::now() + duration;
         let mut buf = vec![0; 2048];
@@ -246,6 +277,17 @@ impl Client {
                 }
                 Output::Event(Event::Connected) => {
                     self.connected = true;
+                    continue;
+                }
+                Output::Event(Event::KeyframeRequest(r)) => {
+                    assert_eq!(r.mid, self.screen);
+                    self.keyframes_wanted += 1;
+                    continue;
+                }
+                Output::Event(Event::RtpPacket(p))
+                    if *p.header.payload_type == VP9_PAYLOAD_TYPE =>
+                {
+                    self.seen.push((p.header.csrc[0], *p.seq_no, p.payload[1..].to_vec()));
                     continue;
                 }
                 Output::Event(Event::RtpPacket(p)) => {

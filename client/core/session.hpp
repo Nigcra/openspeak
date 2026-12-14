@@ -11,6 +11,7 @@
 namespace openspeak {
 
 class AudioEngine;
+class ScreenEngine;
 
 struct User {
     std::uint32_t sessionId = 0;
@@ -19,6 +20,7 @@ struct User {
     std::uint32_t channelId = 0;
     bool muted = false;
     bool deafened = false;
+    bool sharing = false;  ///< Their screen can be watched by those in the same channel.
 };
 
 struct Channel {
@@ -34,6 +36,7 @@ inline constexpr const char* kSpeak = "speak";
 /// Talking to chosen people only. Server-wide it covers single people.
 inline constexpr const char* kWhisper = "whisper";
 inline constexpr const char* kWrite = "write";  ///< Server-wide it covers private messages.
+inline constexpr const char* kShareScreen = "share_screen";
 inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
 inline constexpr const char* kManageChannels = "manage_channels";
 inline constexpr const char* kMoveUsers = "move_users";
@@ -60,6 +63,8 @@ struct ServerState {
     std::map<std::uint32_t, Channel> channels;
     std::map<std::uint32_t, User> users;
     Permissions permissions;
+    /// Limit for a shared screen. 0 if the server does not support it.
+    int maxScreenKbps = 0;
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
     /// place, even if its parent is not known.
@@ -98,6 +103,8 @@ public:
     virtual void onUserJoined(const User&) {}
     virtual void onUserLeft(const User&) {}
     virtual void onUserChanged(const User&) {}
+    /// Who is watching our screen.
+    virtual void onWatchersChanged(const std::set<std::uint32_t>&) {}
     /// Includes what we have written ourselves.
     virtual void onMessage(const TextMessage&) {}
     /// Channels or our permissions are different from before.
@@ -124,9 +131,11 @@ public:
         std::optional<std::string> caFile;
     };
 
-    /// Connects in the background. Engine and listener must outlive the session.
+    /// Connects in the background. Engines and listener must outlive the session. Without
+    /// `screen`, screens are neither sent nor received.
     /// Throws std::invalid_argument if the URL makes no sense.
-    Session(Config config, AudioEngine& engine, SessionListener& listener);
+    Session(Config config, AudioEngine& engine, SessionListener& listener,
+            ScreenEngine* screen = nullptr);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
@@ -136,6 +145,11 @@ public:
     /// Chooses who hears us while AudioEngine::setWhispering is on: these people and everyone
     /// in these channels. Nobody if both are empty.
     void setWhisper(const std::set<std::uint32_t>& users, const std::set<std::uint32_t>& channels);
+    /// Lets others in our channel watch what ScreenEngine is given. Ends by itself when we
+    /// change the channel, which User::sharing tells.
+    void setSharing(bool sharing);
+    /// Whose screen to receive. Ends when they stop, or one of us goes elsewhere.
+    void watch(std::optional<std::uint32_t> sessionId);
     /// Fails if we are not in that channel any more.
     void writeToChannel(std::uint32_t channelId, const std::string& text);
     void writeToUser(std::uint32_t sessionId, const std::string& text);

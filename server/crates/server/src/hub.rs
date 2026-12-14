@@ -34,6 +34,7 @@ const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not conn
 pub struct Hub {
     server_name: String,
     max_users: usize,
+    max_screen_kbps: u32,
     media: MediaHandle,
     state: Mutex<State>,
 }
@@ -60,6 +61,10 @@ struct Session {
     permissions: Option<ServerMessage>,
     /// What the user asked for; `State::route` leaves out whatever is not allowed.
     whisper: Option<Whisper>,
+    /// Whose screen they see. Always somebody who is sharing in the same channel.
+    watching: Option<SessionId>,
+    /// The last `Watchers` message, to send only changes.
+    watchers: Vec<SessionId>,
     /// When all text messages sent so far are paid off, see `MESSAGE_INTERVAL`.
     messages_until: Instant,
     /// Dropping this ends the connection.
@@ -75,7 +80,13 @@ pub struct Person {
 }
 
 impl Hub {
-    pub fn new(server_name: String, max_users: usize, access: Access, media: MediaHandle) -> Self {
+    pub fn new(
+        server_name: String,
+        max_users: usize,
+        max_screen_kbps: u32,
+        access: Access,
+        media: MediaHandle,
+    ) -> Self {
         assert!(!access.channels.is_empty(), "at least one channel is needed");
         let state = State {
             access,
@@ -84,7 +95,7 @@ impl Hub {
             last_session: 0,
             sessions: HashMap::new(),
         };
-        Self { server_name, max_users, media, state: Mutex::new(state) }
+        Self { server_name, max_users, max_screen_kbps, media, state: Mutex::new(state) }
     }
 
     pub fn media(&self) -> &MediaHandle {
@@ -158,12 +169,15 @@ impl Hub {
             channel_id: state.default_channel(),
             muted: false,
             deafened: false,
+            sharing: false,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
         let session = Session {
             user,
             ip,
             whisper: None,
+            watching: None,
+            watchers: Vec::new(),
             permissions: None,
             messages_until: Instant::now(),
             outbox: outbox.clone(),
@@ -178,6 +192,7 @@ impl Hub {
             server_name: self.server_name.clone(),
             channels: state.channels(),
             users,
+            max_screen_kbps: self.max_screen_kbps,
         });
         self.settle(&mut state);
         Ok(id)
@@ -311,6 +326,62 @@ impl Hub {
         result
     }
 
+    pub fn set_sharing(&self, id: SessionId, sharing: bool) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let Some(user) = state.sessions.get(&id).map(|s| &s.user) else { return Ok(()) };
+        if sharing
+            && (self.max_screen_kbps == 0
+                || !state.can(id, Permission::ShareScreen, Some(user.channel_id)))
+        {
+            return Err(DENIED);
+        }
+        self.change_sharing(&mut state, id, sharing);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    pub fn watch(&self, id: SessionId, sharer: Option<SessionId>) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let Some(channel) = state.sessions.get(&id).map(|s| s.user.channel_id) else {
+            return Ok(());
+        };
+        let possible = sharer.filter(|sharer| {
+            let user = state.sessions.get(sharer).map(|s| &s.user);
+            *sharer != id && user.is_some_and(|u| u.sharing && u.channel_id == channel)
+        });
+        if let Some(session) = state.sessions.get_mut(&id) {
+            session.watching = possible;
+        }
+        self.update_route(&state, id);
+        self.settle(&mut state);
+        if possible != sharer {
+            return Err(refuse(ErrorCode::NotFound, "this screen is not shared here any more"));
+        }
+        Ok(())
+    }
+
+    fn change_sharing(&self, state: &mut State, id: SessionId, sharing: bool) {
+        let Some(session) = state.sessions.get_mut(&id) else { return };
+        if std::mem::replace(&mut session.user.sharing, sharing) == sharing {
+            return;
+        }
+        self.update_route(state, id);
+        if !sharing {
+            self.forget_screen_of(state, id);
+        }
+        self.broadcast(state, &ServerMessage::UserSharing { session_id: id, sharing });
+    }
+
+    fn forget_screen_of(&self, state: &mut State, sharer: SessionId) {
+        let watchers = state.watchers_of(sharer);
+        for id in watchers {
+            if let Some(session) = state.sessions.get_mut(&id) {
+                session.watching = None;
+            }
+            self.update_route(state, id);
+        }
+    }
+
     /// Text for everyone in the channel the sender is in. Nothing is stored or logged.
     pub fn write_to_channel(
         &self,
@@ -431,6 +502,10 @@ impl Hub {
         if session.user.channel_id == channel_id {
             return;
         }
+        // A screen is meant for those who were there when it was shared.
+        session.watching = None;
+        self.change_sharing(state, id, false);
+        let Some(session) = state.sessions.get_mut(&id) else { return };
         session.user.channel_id = channel_id;
         self.update_route(state, id);
         self.broadcast(state, &ServerMessage::UserMoved { session_id: id, channel_id });
@@ -449,13 +524,27 @@ impl Hub {
     fn drop_session(&self, state: &mut State, id: SessionId) {
         if state.sessions.remove(&id).is_some() {
             self.media.disconnect(id);
+            self.forget_screen_of(state, id);
             self.broadcast(state, &ServerMessage::UserLeft { session_id: id });
         }
     }
 
-    /// Ends every change: removes temporary channels nobody is in, and tells users whose
-    /// permissions are different now.
+    /// Ends every change: stops sharing screens where it is not allowed any more, removes
+    /// temporary channels nobody is in, and tells users whose permissions or watchers are
+    /// different now.
     fn settle(&self, state: &mut State) {
+        let forbidden: Vec<_> = state
+            .sessions
+            .iter()
+            .filter(|(id, s)| {
+                let place = Some(s.user.channel_id);
+                s.user.sharing && !state.can(**id, Permission::ShareScreen, place)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in forbidden {
+            self.change_sharing(state, id, false);
+        }
         // Removing one can drop a stuck client and thereby empty another.
         while let Some(id) = state
             .temporary
@@ -465,6 +554,17 @@ impl Hub {
         {
             state.temporary.remove(&id);
             self.broadcast(state, &ServerMessage::ChannelRemoved { channel_id: id });
+        }
+        let shown = |s: &Session| s.user.sharing || !s.watchers.is_empty();
+        let ids: Vec<_> =
+            state.sessions.iter().filter(|(_, s)| shown(s)).map(|(id, _)| *id).collect();
+        for id in ids {
+            let watchers = state.watchers_of(id);
+            let Some(session) = state.sessions.get_mut(&id) else { continue };
+            if session.watchers != watchers {
+                session.watchers.clone_from(&watchers);
+                let _ = session.outbox.try_send(ServerMessage::Watchers { session_ids: watchers });
+            }
         }
         let access = &state.access;
         for session in state.sessions.values_mut() {
@@ -504,6 +604,7 @@ impl Hub {
                 continue;
             }
             self.media.disconnect(session_id);
+            self.forget_screen_of(state, session_id);
             let left = ServerMessage::UserLeft { session_id };
             let more =
                 state.sessions.iter().filter(|(_, s)| s.outbox.try_send(left.clone()).is_err());
@@ -537,6 +638,17 @@ impl State {
                 parent_id,
             })
             .collect()
+    }
+
+    fn watchers_of(&self, sharer: SessionId) -> Vec<SessionId> {
+        let mut ids: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.watching == Some(sharer))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Checks a text message and returns what to deliver. Without channel it is private.
@@ -589,6 +701,8 @@ impl State {
             may_speak: !silent && can(Permission::Speak, Some(user.channel_id)),
             may_hear: !user.deafened,
             whisper,
+            sharing: user.sharing,
+            watching: session.watching,
         }
     }
 }

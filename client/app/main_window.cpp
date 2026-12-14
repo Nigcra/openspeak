@@ -4,8 +4,10 @@
 #include <QStackedWidget>
 
 #include "app/connect_page.hpp"
+#include "app/screen_window.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
+#include "app/share_dialog.hpp"
 #include "core/key_watcher.hpp"
 
 namespace openspeak::app {
@@ -15,6 +17,8 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       settings_{Settings::load()},
       audio_{useDevices},
       connection_{audio_},
+      capture_{connection_.screen()},
+      screenWindow_{std::make_unique<ScreenWindow>()},
       pages_{new QStackedWidget},
       connectPage_{new ConnectPage{settings_}},
       serverPage_{new ServerPage{connection_, audio_}} {
@@ -28,6 +32,19 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(connectPage_, &ConnectPage::connectRequested, this, &MainWindow::connectToServer);
     connect(connectPage_, &ConnectPage::cancelRequested, &connection_, &Connection::close);
     connect(serverPage_, &ServerPage::settingsRequested, this, &MainWindow::openSettings);
+    connect(serverPage_, &ServerPage::shareRequested, this, &MainWindow::askWhatToShare);
+    connect(&connection_, &Connection::sharingChanged, this, [this] {
+        if (!connection_.sharing())
+            capture_.stop();
+    });
+    connect(&capture_, &ScreenCapture::failed, this, [this](const QString& reason) {
+        connection_.stopSharing();
+        serverPage_->log(tr("Your screen is not shared any more: %1").arg(reason));
+    });
+    connect(&connection_, &Connection::watchingChanged, this, &MainWindow::showWatching);
+    connect(&connection_, &Connection::pictureArrived, screenWindow_.get(), &ScreenWindow::setPicture);
+    connect(screenWindow_.get(), &ScreenWindow::closedByUser, this,
+            [this] { connection_.watch(std::nullopt); });
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
     connect(&audio_, &Audio::problem, serverPage_, &ServerPage::log);
@@ -39,6 +56,7 @@ MainWindow::~MainWindow() {
     QSettings{}.setValue(QStringLiteral("window/geometry"), saveGeometry());
     // Widgets are destroyed after the members they refer to, so take them down first.
     delete takeCentralWidget();
+    disconnect(&connection_, nullptr, this, nullptr);
 }
 
 void MainWindow::connectToServer() {
@@ -49,6 +67,25 @@ void MainWindow::connectToServer() {
     serverPage_->clear();
     connection_.open(settings_.server, settings_.nickname, connectPage_->password(),
                      settings_.account);
+}
+
+void MainWindow::askWhatToShare() {
+    ShareDialog dialog{ScreenCapture::sources(), this};
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    connection_.startSharing(dialog.quality());
+    // The connection may have ended while the window was open.
+    if (connection_.sharing())
+        capture_.start(dialog.source(), dialog.quality().fps);
+}
+
+void MainWindow::showWatching() {
+    const auto& users = connection_.server().users;
+    const auto user = connection_.watching() ? users.find(*connection_.watching()) : users.end();
+    if (user != users.end())
+        screenWindow_->open(QString::fromStdString(user->second.nickname));
+    else
+        screenWindow_->hide();
 }
 
 void MainWindow::openSettings() {

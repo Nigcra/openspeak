@@ -22,15 +22,16 @@ void append(std::vector<std::byte>& out, std::uint32_t value, int bytes) {
 
 }  // namespace
 
-std::optional<RtpPacket> parseRtp(std::span<const std::byte> data) {
+std::optional<RtpPacket> parseRtp(std::span<const std::byte> data, std::uint8_t payloadType) {
     if (data.size() < kHeaderSize)
         return std::nullopt;
     const auto flags = read(data, 0, 1);
     const auto type = read(data, 1, 1);
-    if (flags >> 6 != 2 || (type & 0x7f) != kOpusPayloadType)
+    if (flags >> 6 != 2 || (type & 0x7f) != payloadType)
         return std::nullopt;
 
     RtpPacket packet;
+    packet.payloadType = payloadType;
     packet.marker = type & 0x80;
     packet.sequence = static_cast<std::uint16_t>(read(data, 2, 2));
     packet.timestamp = read(data, 4, 4);
@@ -66,7 +67,7 @@ std::vector<std::byte> serializeRtp(const RtpPacket& packet) {
     std::vector<std::byte> out;
     out.reserve(kHeaderSize + 4 + packet.payload.size());
     append(out, 2 << 6 | (packet.whisperId ? 1 : 0), 1);
-    append(out, (packet.marker ? 0x80u : 0u) | kOpusPayloadType, 1);
+    append(out, (packet.marker ? 0x80u : 0u) | packet.payloadType, 1);
     append(out, packet.sequence, 2);
     append(out, packet.timestamp, 4);
     append(out, packet.ssrc, 4);

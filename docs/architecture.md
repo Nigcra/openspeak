@@ -79,6 +79,12 @@ may still be on its way from the microphone.
 Sequence numbers are rewritten so that a slot looks like one continuous stream. Real packet
 loss stays visible as a gap; packets withheld by the server do not.
 
+**Screens** are VP9 and forwarded like voice: never decoded, only to those who asked for them, and only
+within the channel. Every client has one stream for its own screen and one for whichever it is watching,
+so starting, stopping and changing needs no renegotiation either. A new watcher gets nothing until
+the next keyframe, which the server requests. Every watcher receives the same quality, and the server
+sends it once per watcher: with the default limit of 4 Mbit/s, ten watchers need 40 Mbit/s.
+
 ## Audio path in the client
 
 1. The sound card delivers 10 ms blocks into a lock-free queue.
@@ -110,6 +116,22 @@ good it sounds; that needs listening tests with real voices.
 **Voice processing** uses webrtc-audio-processing. With synthetic signals it reduces echo by
 about 49 dB and constant noise by 17 dB while changing the voice by less than 1 dB. It is
 built by an overlay port in `client/vcpkg-overlay`, as vcpkg does not have it.
+
+## Screens in the client
+
+`ScreenEngine` turns pictures into packets and back. It knows neither Qt nor where the pictures come
+from, and encodes nothing while nobody is watching. Pictures are shrunk to 1920 × 1080 at most and sent at
+15 or 30 per second. A picture that does not change is repeated five times per second, which sharpens it and
+makes lost packets visible. Packets of a large frame are spread over time, because voice shares the line.
+
+Lost packets are requested again on both legs, and the sharer sends them twice, as the server only
+remembers about the last 100 packets. If more than 10 % get lost between sharer and server, the bitrate is
+reduced, and slowly raised again later. In simulated networks this is good with 2 % loss per
+leg, usable with 5 % and poor with 10 %.
+
+`ScreenCapture` takes the pictures. On Windows it uses Windows.Graphics.Capture directly, which
+includes the pointer, finds a graphics card by itself and needs no further libraries. Elsewhere it uses
+Qt Multimedia and draws the pointer into pictures of whole screens itself.
 
 ## Desktop client
 

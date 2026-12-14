@@ -3,7 +3,7 @@
 // OPENSPEAK_SERVER; skipped otherwise. The test of accounts also needs a PostgreSQL in
 // OPENSPEAK_TEST_DATABASE_URL, see scripts/postgres.ps1, and its psql. With OPENSPEAK_SCREENSHOTS=<folder> it also
 // saves pictures of what it sees, in OPENSPEAK_LANGUAGE (en, de) and OPENSPEAK_COLORS
-// (light, dark).
+// (light, dark). With OPENSPEAK_CAPTURE set it briefly shows a window and captures that.
 
 #include <QApplication>
 #include <QCheckBox>
@@ -14,7 +14,9 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
+#include <QPainter>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QProcess>
@@ -30,12 +32,22 @@
 #include <QTreeWidget>
 #include <QUuid>
 
+#include <algorithm>
 #include <cstdio>
+#include <mutex>
+#include <string_view>
+#include <thread>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #include "app/main_window.hpp"
 #include "app/chat.hpp"
+#include "app/screen_window.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
+#include "app/share_dialog.hpp"
 
 using namespace openspeak;
 using namespace openspeak::app;
@@ -59,6 +71,7 @@ void picture(QWidget& widget, const QString& name) {
 struct Window : MainWindow {
     Window() : MainWindow{false} {
         setAttribute(Qt::WA_DontShowOnScreen);
+        screenWindow().setAttribute(Qt::WA_DontShowOnScreen);
         resize(460, 620);
         show();
     }
@@ -134,6 +147,27 @@ struct Window : MainWindow {
         return channels.join(QStringLiteral(" | "));
     }
 };
+
+bool hasSource(const QString& name) {
+    return std::ranges::any_of(ScreenCapture::sources(), [&](const auto& s) { return s.name == name; });
+}
+
+/// For windowsAreCaptured: changes its color and size as soon as it is told to.
+int showWindow(const QString& title) {
+    QWidget window;
+    window.setWindowTitle(title);
+    window.setStyleSheet(QStringLiteral("background: #2060a0"));
+    window.setFixedSize(400, 300);
+    window.show();
+    std::jthread{[&window] {
+        std::getchar();
+        QMetaObject::invokeMethod(&window, [&window] {
+            window.setStyleSheet(QStringLiteral("background: #c08020"));
+            window.setFixedSize(600, 200);
+        });
+    }}.detach();
+    return QApplication::exec();
+}
 
 }  // namespace
 
@@ -387,6 +421,210 @@ private Q_SLOTS:
         QVERIFY(a.connection().whisperChannels().empty() && bar->isHidden());
     }
 
+    void peopleShareScreens() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        for (auto* w : {&a, &b})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        QTRY_VERIFY(b.item(QStringLiteral("Anna")) && a.item(QStringLiteral("Ben")));
+        auto* bar = a.get<QLabel>("shareText")->parentWidget();
+        auto* share = a.get<QPushButton>("share");
+        QVERIFY(bar->isHidden() && share->isEnabled() && !share->isHidden());
+
+        QImage desk{1280, 720, QImage::Format_RGB32};
+        const auto paint = [&desk](const QColor& background) {
+            desk.fill(background);
+            QPainter painter{&desk};
+            painter.setPen(Qt::black);
+            auto font = painter.font();
+            font.setPixelSize(40);
+            painter.setFont(font);
+            for (int y = 260; y < 700; y += 60)
+                painter.drawText(60, y, QStringLiteral("The quick brown fox jumps over the lazy dog"));
+        };
+        const auto present = [&] {
+            a.connection().screen().submit(desk.constBits(), static_cast<std::size_t>(desk.bytesPerLine()),
+                                           desk.width(), desk.height());
+        };
+        // Colors suffer a little on the way.
+        const auto sees = [&](const QColor& background) {
+            present();
+            const auto& picture = b.screenWindow().picture();
+            if (picture.size() != desk.size())
+                return false;
+            const auto color = picture.pixelColor(20, 20);
+            return qAbs(color.red() - background.red()) < 12 && qAbs(color.green() - background.green()) < 12 &&
+                   qAbs(color.blue() - background.blue()) < 12;
+        };
+        const auto watch = [&b] {
+            QMenu menu;
+            b.findChild<ServerPage*>()->fillMenu(menu, b.item(QStringLiteral("Anna")));
+            menu.actions().first()->trigger();
+        };
+        a.connection().startSharing({});
+        QVERIFY(!bar->isHidden());
+        QTRY_VERIFY(!b.item(QStringLiteral("Anna"))->icon(1).isNull());
+        QVERIFY(a.item(QStringLiteral("Ben"))->icon(1).isNull());
+        QVERIFY(b.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("Anna")));
+        picture(b, QStringLiteral("21-screen-offered"));
+        auto* tree = b.get<QTreeWidget>("tree");
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                          {tree->viewport()->width() - 10,
+                           tree->visualItemRect(b.item(QStringLiteral("Anna"))).center().y()});
+        QVERIFY(b.connection().watching().has_value() && b.screenWindow().isVisible());
+        picture(b.screenWindow(), QStringLiteral("22-screen-waiting"));
+        paint({200, 220, 250});
+        QTRY_VERIFY(sees({200, 220, 250}));
+        QTRY_VERIFY(a.get<QLabel>("shareText")->text().contains(QStringLiteral("Ben")));
+        QTest::qWait(1200);
+        picture(a, QStringLiteral("23-sharing"));
+        picture(b.screenWindow(), QStringLiteral("24-screen"));
+        QTest::keyClick(&b.screenWindow(), Qt::Key_F11);
+        QVERIFY(b.screenWindow().isFullScreen());
+        QTest::keyClick(&b.screenWindow(), Qt::Key_Escape);
+        QVERIFY(!b.screenWindow().isFullScreen());
+
+        // Closing the window ends it for the watcher.
+        b.screenWindow().close();
+        QVERIFY(!b.connection().watching());
+        QTRY_VERIFY(a.connection().watchers().empty() && !a.connection().screen().wanted());
+
+        // Sharing something else right away, which must not be taken for the end.
+        a.connection().stopSharing();
+        QVERIFY(bar->isHidden());
+        a.connection().startSharing({});
+        QTest::qWait(300);
+        QVERIFY(a.connection().sharing() && a.connection().self()->sharing);
+        QTRY_COMPARE(b.menu(QStringLiteral("Anna")).first(),
+                     QCoreApplication::translate("openspeak::app::ServerPage", "Watch screen"));
+        watch();
+        QVERIFY(b.screenWindow().picture().isNull());
+        paint({250, 210, 190});
+        QTRY_VERIFY(sees({250, 210, 190}));
+
+        // It ends for both when the sharer leaves the channel.
+        a.connection().join(2);
+        QTRY_VERIFY(!a.connection().sharing() && bar->isHidden());
+        QTRY_VERIFY(!b.connection().watching() && !b.screenWindow().isVisible());
+        QVERIFY(b.item(QStringLiteral("Anna"))->icon(1).isNull());
+
+        // And when the connection does.
+        b.connection().join(2);
+        a.connection().startSharing({});
+        QTRY_VERIFY(b.connection().mayWatch(*a.connection().self()));
+        watch();
+        QTRY_VERIFY(sees({250, 210, 190}));
+        a.connection().close();
+        QTRY_VERIFY(!b.screenWindow().isVisible());
+        QVERIFY(!a.connection().sharing());
+    }
+
+    void shareWindow() {
+        QList<ScreenCapture::Source> sources;
+        for (const char* name : {"Screen 1 (2560 × 1440)", "Screen 2 (1920 × 1080)", "Roadmap – Editor", "<b>Mail"})
+            sources.append({QString::fromUtf8(name), sources.size() < 2 ? QGuiApplication::primaryScreen() : nullptr, {}});
+        ShareDialog dialog{sources};
+        dialog.setAttribute(Qt::WA_DontShowOnScreen);
+        dialog.show();
+        dialog.findChild<QListWidget*>()->setCurrentRow(2);
+        dialog.findChild<QComboBox*>()->setCurrentIndex(1);
+        QCOMPARE(dialog.source().name, sources[2].name);
+        QCOMPARE(dialog.quality().fps, 30);
+        picture(dialog, QStringLiteral("25-share"));
+    }
+
+    void closedWindowsAreNoticed() {
+        if (!qEnvironmentVariableIsSet("OPENSPEAK_CAPTURE"))
+            QSKIP("needs a desktop, see OPENSPEAK_CAPTURE");
+        const auto title = QStringLiteral("OpenSpeak closing %1").arg(QCoreApplication::applicationPid());
+        QProcess other;
+        other.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--window"), title});
+        QTRY_VERIFY(hasSource(title));
+        const auto sources = ScreenCapture::sources();
+        const auto source = *std::ranges::find(sources, title, &ScreenCapture::Source::name);
+        ScreenEngine engine;
+        ScreenCapture capture{engine};
+        QSignalSpy failed{&capture, &ScreenCapture::failed};
+        capture.start(source, 15);
+        capture.stop();
+        capture.start(source, 15);
+        QTest::qWait(500);
+        QCOMPARE(failed.size(), 0);
+        other.kill();
+        QVERIFY(other.waitForFinished());
+        QTRY_COMPARE(failed.size(), 1);
+        // It is not there any more when chosen, either.
+        capture.start(source, 15);
+        QTRY_COMPARE(failed.size(), 2);
+    }
+
+    void windowsAreCaptured() {
+        if (!qEnvironmentVariableIsSet("OPENSPEAK_CAPTURE"))
+            QSKIP("needs a desktop, see OPENSPEAK_CAPTURE");
+#ifdef Q_OS_WIN
+        // Nothing is drawn while the session is locked or a remote one is disconnected.
+        if (const auto desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS))
+            CloseDesktop(desktop);
+        else
+            QSKIP("this session is locked or disconnected");
+#endif
+        const auto title = QStringLiteral("OpenSpeak test %1").arg(QCoreApplication::applicationPid());
+        // In a program of its own, as it usually is.
+        QProcess other;
+        other.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--window"), title});
+        QTRY_VERIFY(hasSource(title));
+        const auto sources = ScreenCapture::sources();
+        QVERIFY(sources.first().screen);
+        const auto source = std::ranges::find(sources, title, &ScreenCapture::Source::name);
+        QVERIFY(source != sources.end());
+
+        ScreenEngine sharer, viewer;
+        std::mutex mutex;
+        VideoFrame seen;
+        int count = 0;
+        viewer.setViewer([&](std::uint32_t, VideoFrame frame) {
+            const std::lock_guard lock{mutex};
+            seen = std::move(frame);
+            ++count;
+        });
+        sharer.setSinks([&](const auto& packet) { viewer.receiveVideo(packet); }, [](const auto&) {});
+        viewer.setSinks([](const auto&) {}, [&](const auto& packet) { sharer.receiveFeedback(packet); });
+        ScreenCapture capture{sharer};
+        QSignalSpy failed{&capture, &ScreenCapture::failed};
+        sharer.share({});
+        sharer.setWatched(true);
+        const auto center = [&] {
+            const std::lock_guard lock{mutex};
+            if (seen.empty())
+                return QColor{};
+            QImage image{seen.width, seen.height, QImage::Format_RGB32};
+            toBgra(seen, image.bits(), static_cast<std::size_t>(image.bytesPerLine()));
+            return image.pixelColor(image.width() / 2, image.height() / 2);
+        };
+        const auto alike = [](const QColor& a, const QColor& b) {
+            return a.isValid() && qAbs(a.red() - b.red()) < 15 && qAbs(a.green() - b.green()) < 15 &&
+                   qAbs(a.blue() - b.blue()) < 15;
+        };
+        capture.start(*source, 15);
+        QTRY_VERIFY2_WITH_TIMEOUT(alike(center(), QColor{0x20, 0x60, 0xa0}), qPrintable(center().name()), 15000);
+        other.write("next");
+        QTRY_VERIFY2_WITH_TIMEOUT(alike(center(), QColor{0xc0, 0x80, 0x20}), qPrintable(center().name()), 15000);
+        const auto size = [&] {
+            const std::lock_guard lock{mutex};
+            return QSize{seen.width, seen.height};
+        };
+        QTRY_VERIFY(size().width() >= 600 && size().height() < 300);
+        {
+            const std::lock_guard lock{mutex};
+            qInfo("%d x %d, %d pictures", seen.width, seen.height, count);
+        }
+        other.kill();
+        QVERIFY(other.waitForFinished());
+        QTRY_COMPARE(failed.size(), 1);
+        qInfo("%s", qPrintable(failed.first().first().toString()));
+    }
+
     void comesBackAfterAnInterruption() {
         Window w;
         w.login(port_, QStringLiteral("Anna"));
@@ -540,6 +778,8 @@ int main(int argc, char** argv) {
     QApplication app{argc, argv};
     QApplication::setOrganizationName(QStringLiteral("OpenSpeakTest"));
     QApplication::setApplicationName(QStringLiteral("OpenSpeakTest"));
+    if (argc == 3 && std::string_view{argv[1]} == "--window")
+        return showWindow(QString::fromLocal8Bit(argv[2]));
     if (serverProgram().isEmpty()) {
         std::puts("openspeak-server not found, build it in release mode first");
         return 77;

@@ -47,6 +47,11 @@ struct Args {
     password: Option<String>,
     #[arg(long, env = "OPENSPEAK_MAX_USERS", default_value_t = 64)]
     max_users: usize,
+    /// Most a shared screen may use, in kbit/s. The server sends it to everyone who is
+    /// watching, so its own connection needs a multiple of that. 0 turns sharing off
+    #[arg(long, env = "OPENSPEAK_MAX_SCREEN_KBPS", default_value_t = 4000,
+        value_parser = clap::value_parser!(u32).range(0..=50_000))]
+    max_screen_kbps: u32,
     /// IP address of a reverse proxy in front of this server. Its X-Forwarded-For header
     /// then tells where users come from; without this, banning one guest bans them all
     #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY")]
@@ -166,6 +171,7 @@ async fn main() -> anyhow::Result<()> {
         channels: args.channels,
         password: args.password,
         max_users: args.max_users,
+        max_screen_kbps: args.max_screen_kbps,
         store,
         trusted_proxy: args.trusted_proxy,
     };

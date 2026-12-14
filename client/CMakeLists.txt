@@ -9,6 +9,7 @@ find_package(LibDataChannel CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(unofficial-libvpx CONFIG REQUIRED)
 find_package(webrtc-audio-processing CONFIG REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 
@@ -19,8 +20,12 @@ add_library(openspeak_core STATIC
     core/jitter_buffer.cpp
     core/key_watcher.cpp
     core/rtp.cpp
+    core/screen_engine.cpp
     core/session.cpp
     core/time_stretch.cpp
+    core/video_codec.cpp
+    core/video_frame.cpp
+    core/video_rtp.cpp
     core/voice_gate.cpp
     core/voice_processor.cpp)
 target_include_directories(openspeak_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -28,7 +33,7 @@ target_include_directories(openspeak_core SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR
 target_link_libraries(openspeak_core
     PUBLIC Threads::Threads
     PRIVATE LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json Opus::opus
-        webrtc-audio-processing::webrtc-audio-processing ${CMAKE_DL_LIBS})
+        unofficial::libvpx::libvpx webrtc-audio-processing::webrtc-audio-processing ${CMAKE_DL_LIBS})
 
 add_executable(openspeak-cli cli/main.cpp)
 if(MSVC)
@@ -46,6 +51,7 @@ add_executable(openspeak-tests
     tests/rtp_test.cpp
     tests/server_state_test.cpp
     tests/time_stretch_test.cpp
+    tests/video_test.cpp
     tests/voice_processor_test.cpp)
 target_link_libraries(openspeak-tests PRIVATE openspeak_core doctest::doctest Opus::opus)
 add_test(NAME unit COMMAND openspeak-tests)

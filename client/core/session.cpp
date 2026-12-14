@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
@@ -12,6 +13,7 @@
 
 #include "core/audio_engine.hpp"
 #include "core/rtp.hpp"
+#include "core/screen_engine.hpp"
 
 namespace openspeak {
 namespace {
@@ -29,6 +31,7 @@ User parseUser(const json& j) {
     user.channelId = j.at("channel_id");
     user.muted = j.at("muted");
     user.deafened = j.at("deafened");
+    user.sharing = j.value("sharing", false);
     return user;
 }
 
@@ -66,8 +69,8 @@ std::vector<std::uint32_t> ServerState::channelsIn(std::optional<std::uint32_t> 
 }
 
 struct Session::Impl : std::enable_shared_from_this<Impl> {
-    Impl(Config c, AudioEngine& e, SessionListener& l)
-        : config{std::move(c)}, engine{e}, listener{&l} {}
+    Impl(Config c, AudioEngine& e, SessionListener& l, ScreenEngine* s)
+        : config{std::move(c)}, engine{e}, screen{s}, listener{&l} {}
 
     void start() {
         rtc::WebSocket::Configuration wsConfig;
@@ -104,6 +107,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     void stop() {
         engine.setSink(nullptr);
         engine.setWhisperTarget(0);
+        endScreens();
         {
             // Waits for a running listener call; none starts afterwards.
             const std::lock_guard lock{listenerMutex};
@@ -112,11 +116,22 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         ws->resetCallbacks();
         for (const auto& track : receiving)
             track->resetCallbacks();
+        for (const auto& track : {screenTrack, viewTrack})
+            if (track)
+                track->resetCallbacks();
         if (pc) {
             pc->resetCallbacks();
             pc->close();
         }
         ws->close();
+    }
+
+    void endScreens() {
+        if (!screen)
+            return;
+        screen->stopSharing();
+        screen->setWatched(false);
+        screen->setSinks({}, {});
     }
 
     template <typename Call>
@@ -128,6 +143,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 
     void finish(CloseReason reason, const std::string& message) {
         engine.setSink(nullptr);
+        endScreens();
         const std::lock_guard lock{listenerMutex};
         if (listener && !std::exchange(finished, true))
             listener->onClosed(refusal ? *refusal : Closed{reason, {}, message});
@@ -174,6 +190,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state = {};
                 state.ownSessionId = data.at("session_id");
                 state.serverName = data.at("server_name");
+                state.maxScreenKbps = data.value("max_screen_kbps", 0);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
@@ -207,6 +224,16 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 u.muted = data.at("muted");
                 u.deafened = data.at("deafened");
             });
+        } else if (type == "user_sharing") {
+            const bool sharing = data.at("sharing");
+            if (screen && !sharing && data.at("session_id") == ownSessionId())
+                screen->stopSharing();
+            changeUser(data, [&](User& u) { u.sharing = sharing; });
+        } else if (type == "watchers") {
+            const auto watchers = data.at("session_ids").get<std::set<std::uint32_t>>();
+            if (screen)
+                screen->setWatched(!watchers.empty());
+            notify([&](auto& l) { l.onWatchersChanged(watchers); });
         } else if (type == "channel_message" || type == "private_message") {
             TextMessage message{data.at("from"), std::nullopt, data.at("text")};
             if (type == "private_message")
@@ -239,6 +266,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             }
         }
         // Unknown types are additions of a newer server and safe to ignore.
+    }
+
+    std::uint32_t ownSessionId() const {
+        const std::lock_guard lock{stateMutex};
+        return state.ownSessionId;
     }
 
     template <typename Change>
@@ -305,23 +337,62 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 [](const std::string&) {});
             receiving.push_back(std::move(track));
         }
+        addScreens();
         pc->setLocalDescription(rtc::Description::Type::Offer);
     }
 
-    void onMediaConnected() {
-        engine.setSink([track = microphone](const std::vector<std::byte>& packet) {
+    /// One stream for our screen and one for whichever we are watching.
+    void addScreens() {
+        int maxKbps = 0;
+        {
+            const std::lock_guard lock{stateMutex};
+            maxKbps = state.maxScreenKbps;
+        }
+        if (!screen || maxKbps <= 0)
+            return;
+        screen->setMaxKbps(maxKbps);
+        const auto add = [this](const char* name, rtc::Description::Direction direction, auto&& receive) {
+            rtc::Description::Video video{name, direction};
+            video.addVP9Codec(kVp9PayloadType, "profile-id=0");
+            video.addRtxCodec(kVp9RepairPayloadType, kVp9PayloadType, 90000);
+            if (direction == rtc::Description::Direction::SendOnly)
+                video.addSSRC(screen->ssrc(), "openspeak");
+            auto track = pc->addTrack(video);
+            track->onMessage(std::forward<decltype(receive)>(receive), [](const std::string&) {});
+            return track;
+        };
+        const auto weak = weak_from_this();
+        screenTrack = add("screen", rtc::Description::Direction::SendOnly, [weak](const rtc::binary& packet) {
+            if (const auto self = weak.lock())
+                self->screen->receiveFeedback(packet);
+        });
+        viewTrack = add("view", rtc::Description::Direction::RecvOnly, [weak](const rtc::binary& packet) {
+            if (const auto self = weak.lock())
+                self->screen->receiveVideo(packet);
+        });
+    }
+
+    static std::function<void(const std::vector<std::byte>&)> sinkOf(std::shared_ptr<rtc::Track> track) {
+        return [track = std::move(track)](const std::vector<std::byte>& packet) {
             try {
                 if (track->isOpen())
                     track->send(packet.data(), packet.size());
             } catch (const std::exception&) {
                 // Closed in the meantime, which is reported separately.
             }
-        });
+        };
+    }
+
+    void onMediaConnected() {
+        engine.setSink(sinkOf(microphone));
+        if (screenTrack)
+            screen->setSinks(sinkOf(screenTrack), sinkOf(viewTrack));
         notify([](auto& l) { l.onVoiceConnected(); });
     }
 
     const Config config;
     AudioEngine& engine;
+    ScreenEngine* const screen;
 
     std::recursive_mutex listenerMutex;  // Listeners may call back into the session.
     SessionListener* listener;
@@ -337,10 +408,12 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     std::shared_ptr<rtc::PeerConnection> pc;
     std::shared_ptr<rtc::Track> microphone;
     std::vector<std::shared_ptr<rtc::Track>> receiving;
+    std::shared_ptr<rtc::Track> screenTrack;
+    std::shared_ptr<rtc::Track> viewTrack;
 };
 
-Session::Session(Config config, AudioEngine& engine, SessionListener& listener)
-    : impl_{std::make_shared<Impl>(std::move(config), engine, listener)} {
+Session::Session(Config config, AudioEngine& engine, SessionListener& listener, ScreenEngine* screen)
+    : impl_{std::make_shared<Impl>(std::move(config), engine, listener, screen)} {
     impl_->start();
 }
 
@@ -360,6 +433,16 @@ void Session::setWhisper(const std::set<std::uint32_t>& users,
     const auto id = ++impl_->lastWhisper;
     impl_->engine.setWhisperTarget(users.empty() && channels.empty() ? 0 : id);
     impl_->send("set_whisper", {{"id", id}, {"session_ids", users}, {"channel_ids", channels}});
+}
+
+void Session::setSharing(bool sharing) {
+    if (impl_->screen && !sharing)
+        impl_->screen->stopSharing();
+    impl_->send("set_sharing", {{"sharing", sharing}});
+}
+
+void Session::watch(std::optional<std::uint32_t> sessionId) {
+    impl_->send("watch", {{"session_id", sessionId ? json(*sessionId) : json{}}});
 }
 
 void Session::writeToChannel(std::uint32_t channelId, const std::string& text) {

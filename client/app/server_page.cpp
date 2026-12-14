@@ -28,6 +28,7 @@ namespace {
 
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
+constexpr int kScreenColumn = 1;
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
 constexpr int kMaxReason = 200;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
@@ -65,7 +66,13 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
 
     tree_ = new QTreeWidget;
     tree_->setObjectName("tree");
+    tree_->setColumnCount(2);
     tree_->setHeaderHidden(true);
+    tree_->header()->setStretchLastSection(false);
+    tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree_->header()->setSectionResizeMode(kScreenColumn, QHeaderView::Fixed);
+    tree_->header()->setMinimumSectionSize(30);
+    tree_->header()->resizeSection(kScreenColumn, 30);
     tree_->setAccessibleName(tr("Channels and people"));
     tree_->setExpandsOnDoubleClick(false);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -96,6 +103,17 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     whisper->addWidget(whisperText_, 1);
     whisper->addWidget(whisperButton_);
     whisper->addWidget(whisperClear_);
+    shareText_ = new QLabel;
+    shareText_->setObjectName("shareText");
+    shareText_->setTextFormat(Qt::PlainText);
+    shareText_->setWordWrap(true);
+    shareStop_ = new QPushButton{tr("Stop sharing")};
+    shareStop_->setObjectName("shareStop");
+    shareBar_ = new QWidget;
+    auto* sharing = new QHBoxLayout{shareBar_};
+    sharing->setContentsMargins({});
+    sharing->addWidget(shareText_, 1);
+    sharing->addWidget(shareStop_);
     hint_ = new QLabel;
     hint_->setObjectName("hint");
     hint_->setTextFormat(Qt::PlainText);
@@ -103,6 +121,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     microphone_->setObjectName("microphone");
     sound_ = new QPushButton;
     sound_->setObjectName("sound");
+    share_ = new QPushButton;
+    share_->setObjectName("share");
+    share_->setAccessibleName(tr("Share screen"));
     settings_ = new QPushButton{tr("Settings")};
     disconnect_ = new QPushButton{tr("Disconnect")};
 
@@ -112,12 +133,14 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     auto* controls = new QHBoxLayout;
     controls->addWidget(microphone_);
     controls->addWidget(sound_);
+    controls->addWidget(share_);
     controls->addStretch(1);
     controls->addWidget(settings_);
     controls->addWidget(disconnect_);
     auto* layout = new QVBoxLayout{this};
     layout->addLayout(header);
     layout->addWidget(splitter, 1);
+    layout->addWidget(shareBar_);
     layout->addWidget(whisperBar_);
     layout->addWidget(hint_);
     layout->addLayout(controls);
@@ -125,6 +148,11 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::rebuildTree);
     connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
+    connect(&connection_, &Connection::sharingChanged, this, &ServerPage::updateSharing);
+    connect(&connection_, &Connection::screenShared, this, [this](const User& user) {
+        log(tr("%1 is sharing a screen. Click the symbol next to the name to watch.")
+                .arg(QString::fromStdString(user.nickname)));
+    });
     connect(&connection_, &Connection::problem, this, &ServerPage::log);
     connect(&connection_, &Connection::userJoined, this, [this](const User& user) {
         log(tr("%1 connected").arg(QString::fromStdString(user.nickname)));
@@ -146,6 +174,21 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
             [this] { connection_.setMuted(!connection_.muted() && !connection_.deafened()); });
     connect(sound_, &QPushButton::clicked, this,
             [this] { connection_.setDeafened(!connection_.deafened()); });
+    connect(share_, &QPushButton::clicked, this, [this] {
+        if (connection_.sharing())
+            connection_.stopSharing();
+        else
+            Q_EMIT shareRequested();
+    });
+    connect(shareStop_, &QPushButton::clicked, &connection_, &Connection::stopSharing);
+    connect(tree_, &QTreeWidget::itemClicked, this, [this](const QTreeWidgetItem* item, int column) {
+        if (item->type() != kUser || column != kScreenColumn)
+            return;
+        const auto& users = connection_.server().users;
+        const auto user = users.find(item->data(0, kIdRole).toUInt());
+        if (user != users.end() && connection_.mayWatch(user->second))
+            connection_.watch(user->first);
+    });
     connect(settings_, &QPushButton::clicked, this, &ServerPage::settingsRequested);
     connect(disconnect_, &QPushButton::clicked, &connection_, &Connection::close);
     // Covers double click and the enter key.
@@ -233,6 +276,27 @@ void ServerPage::updateHint() {
     hint_->setPalette(colors);
 }
 
+void ServerPage::updateSharing() {
+    const bool sharing = connection_.sharing();
+    const auto& users = connection_.server().users;
+    QStringList names;
+    for (const auto id : connection_.watchers())
+        if (const auto user = users.find(id); user != users.end())
+            names << QString::fromStdString(user->second.nickname);
+    shareText_->setText(
+        names.isEmpty() ? tr("You are sharing your screen. Nobody is watching.")
+                        : tr("You are sharing your screen. Watching: %1").arg(names.join(QStringLiteral(", "))));
+    auto colors = palette();
+    colors.setColor(QPalette::WindowText, warningColor());
+    shareText_->setPalette(colors);
+    shareBar_->setVisible(sharing);
+    share_->setVisible(connection_.screensSupported());
+    share_->setEnabled(sharing || connection_.mayShare());
+    share_->setIcon(icon(QStringLiteral("screen"),
+                         sharing ? warningColor() : palette().color(QPalette::ButtonText)));
+    share_->setToolTip(sharing ? tr("Stop sharing") : tr("Show your screen to the others in this channel"));
+}
+
 void ServerPage::log(const QString& text) {
     chat_->addEvent(text);
 }
@@ -284,6 +348,7 @@ void ServerPage::updateState() {
 
     whisperButton_->setIcon(icon(QStringLiteral("whisper"), normal));
     updateWhisper();
+    updateSharing();
 
     if (online)
         speakingTimer_.start();
@@ -333,6 +398,14 @@ void ServerPage::rebuildTree() {
             item->setData(0, kIdRole, userId);
             userItems_.insert(userId, item);
             updateUserItem(item, user, Voice::Silent);
+            if (user.sharing) {
+                item->setIcon(kScreenColumn, icon(QStringLiteral("screen"), speakingColor()));
+                const auto text = self && self->sessionId == userId ? tr("Others can watch your screen")
+                                  : connection_.mayWatch(user)      ? tr("Watch screen")
+                                                                    : tr("Shares a screen in another channel");
+                item->setToolTip(kScreenColumn, text);
+                item->setData(kScreenColumn, Qt::AccessibleTextRole, text);
+            }
             if (currentType == kUser && currentId == userId)
                 tree_->setCurrentItem(item);
         }
@@ -472,6 +545,9 @@ void ServerPage::fillChannelMenu(QMenu& menu, std::uint32_t id) {
 }
 
 void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
+    if (connection_.mayWatch(user))
+        connect(menu.addAction(tr("Watch screen")), &QAction::triggered, this,
+                [this, id = user.sessionId] { connection_.watch(id); });
     auto* panel = new QWidget;
     auto* layout = new QVBoxLayout{panel};
     auto* label = new QLabel;

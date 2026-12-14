@@ -270,6 +270,10 @@
 <context>
     <name>openspeak::app::MainWindow</name>
     <message>
+        <source>Your screen is not shared any more: %1</source>
+        <translation>Dein Bildschirm wird nicht mehr geteilt: %1</translation>
+    </message>
+    <message>
         <source>Transmits when you speak</source>
         <translation>Sendet, wenn du sprichst</translation>
     </message>
@@ -280,6 +284,32 @@
     <message>
         <source>Always transmits</source>
         <translation>Sendet dauerhaft</translation>
+    </message>
+</context>
+<context>
+    <name>openspeak::app::ScreenCapture</name>
+    <message>
+        <source>Whole screen</source>
+        <translation>Ganzer Bildschirm</translation>
+    </message>
+    <message>
+        <source>Screen %1</source>
+        <translation>Bildschirm %1</translation>
+    </message>
+    <message>
+        <source>what you have chosen is not there any more</source>
+        <translation>Was du ausgewählt hast, ist nicht mehr da</translation>
+    </message>
+</context>
+<context>
+    <name>openspeak::app::ScreenWindow</name>
+    <message>
+        <source>Screen of %1 (F11: full screen)</source>
+        <translation>Bildschirm von %1 (F11: Vollbild)</translation>
+    </message>
+    <message>
+        <source>Waiting for the picture…</source>
+        <translation>Warten auf das Bild…</translation>
     </message>
 </context>
 <context>
@@ -306,12 +336,24 @@
         <translation>Auswahl der Personen und Channels aufheben</translation>
     </message>
     <message>
+        <source>Stop sharing</source>
+        <translation>Nicht mehr teilen</translation>
+    </message>
+    <message>
+        <source>Share screen</source>
+        <translation>Bildschirm teilen</translation>
+    </message>
+    <message>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
     <message>
         <source>Disconnect</source>
         <translation>Trennen</translation>
+    </message>
+    <message>
+        <source>%1 is sharing a screen. Click the symbol next to the name to watch.</source>
+        <translation>%1 teilt einen Bildschirm. Klicke zum Zuschauen auf das Symbol neben dem Namen.</translation>
     </message>
     <message>
         <source>%1 connected</source>
@@ -360,6 +402,18 @@
         <translation>%1 flüstert dir zu</translation>
     </message>
     <message>
+        <source>You are sharing your screen. Nobody is watching.</source>
+        <translation>Du teilst deinen Bildschirm. Niemand schaut zu.</translation>
+    </message>
+    <message>
+        <source>You are sharing your screen. Watching: %1</source>
+        <translation>Du teilst deinen Bildschirm. Es schauen zu: %1</translation>
+    </message>
+    <message>
+        <source>Show your screen to the others in this channel</source>
+        <translation>Den anderen in diesem Channel deinen Bildschirm zeigen</translation>
+    </message>
+    <message>
         <source>Connection lost, trying again…</source>
         <translation>Verbindung verloren, neuer Versuch…</translation>
     </message>
@@ -402,6 +456,18 @@
     <message>
         <source>Disappears when nobody is in it any more</source>
         <translation>Verschwindet, wenn niemand mehr darin ist</translation>
+    </message>
+    <message>
+        <source>Others can watch your screen</source>
+        <translation>Andere können deinen Bildschirm ansehen</translation>
+    </message>
+    <message>
+        <source>Watch screen</source>
+        <translation>Bildschirm ansehen</translation>
+    </message>
+    <message>
+        <source>Shares a screen in another channel</source>
+        <translation>Teilt einen Bildschirm in einem anderen Channel</translation>
     </message>
     <message>
         <source>%1 (you)</source>
@@ -649,6 +715,41 @@
     <message>
         <source>Close</source>
         <translation>Schließen</translation>
+    </message>
+</context>
+<context>
+    <name>openspeak::app::ShareDialog</name>
+    <message>
+        <source>Share screen</source>
+        <translation>Bildschirm teilen</translation>
+    </message>
+    <message>
+        <source>What to share</source>
+        <translation>Was geteilt wird</translation>
+    </message>
+    <message>
+        <source>Text and pictures (15 per second)</source>
+        <translation>Text und Bilder (15 pro Sekunde)</translation>
+    </message>
+    <message>
+        <source>Videos and games (30 per second)</source>
+        <translation>Videos und Spiele (30 pro Sekunde)</translation>
+    </message>
+    <message>
+        <source>Everybody in your channel can watch, including whoever joins it later. Sharing ends when you change the channel.</source>
+        <translation>Alle in deinem Channel können zuschauen, auch wer später dazukommt. Das Teilen endet, wenn du den Channel wechselst.</translation>
+    </message>
+    <message>
+        <source>Share</source>
+        <translation>Teilen</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Optimize for</source>
+        <translation>Optimieren für</translation>
     </message>
 </context>
 </TS>

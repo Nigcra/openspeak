@@ -45,6 +45,7 @@ struct Connection::Listener : SessionListener {
         post([user](Connection& c) {
             c.server_.users.erase(user.sessionId);
             c.checkWhisper();
+            c.checkWatching();
             Q_EMIT c.serverChanged();
             Q_EMIT c.userLeft(user);
         });
@@ -52,10 +53,21 @@ struct Connection::Listener : SessionListener {
     void onUserChanged(const User& user) override {
         post([user](Connection& c) {
             const auto before = std::exchange(c.server_.users[user.sessionId], user);
+            const bool self = user.sessionId == c.server_.ownSessionId;
+            if (self && user.sharing && !before.sharing && c.wantsToShare_) {
+                c.shareRequested_ = false;
+                c.screen_.share(c.quality_);
+            }
+            // While another start is on its way, this is only the end of the previous one.
+            if (self && !user.sharing && before.sharing && !c.shareRequested_)
+                c.endSharing();
+            c.checkWatching();
             Q_EMIT c.serverChanged();
+            if (user.sharing && !before.sharing && c.mayWatch(user))
+                Q_EMIT c.screenShared(user);
             if (before.channelId == user.channelId)
                 return;
-            if (user.sessionId == c.server_.ownSessionId)
+            if (self)
                 c.wantedChannel_ = user.channelId;
             Q_EMIT c.userMoved(user, before.channelId);
         });
@@ -64,6 +76,7 @@ struct Connection::Listener : SessionListener {
         post([server](Connection& c) {
             c.server_ = server;
             c.checkWhisper();
+            c.checkWatching();
             Q_EMIT c.serverChanged();
             Q_EMIT c.stateChanged();
         });
@@ -71,8 +84,18 @@ struct Connection::Listener : SessionListener {
     void onMessage(const TextMessage& message) override {
         post([message](Connection& c) { Q_EMIT c.messageReceived(message); });
     }
+    void onWatchersChanged(const std::set<std::uint32_t>& watchers) override {
+        post([watchers](Connection& c) {
+            c.watchers_ = watchers;
+            Q_EMIT c.sharingChanged();
+        });
+    }
     void onError(const std::string& code, const std::string& message) override {
-        post([code, message](Connection& c) { Q_EMIT c.problem(c.describe(code, message)); });
+        post([code, message](Connection& c) {
+            if (c.shareRequested_ && (code == "permission_denied" || code == "unavailable"))
+                c.endSharing();
+            Q_EMIT c.problem(c.describe(code, message));
+        });
     }
     void onClosed(const Closed& closed) override {
         post([closed](Connection& c) { c.onClosed(closed); });
@@ -84,9 +107,11 @@ struct Connection::Listener : SessionListener {
 Connection::Connection(Audio& audio, QObject* parent) : QObject{parent}, audio_{audio} {
     retry_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &Connection::start);
+    screen_.setViewer([this](std::uint32_t sharer, const VideoFrame& frame) { onPicture(sharer, frame); });
 }
 
 Connection::~Connection() {
+    screen_.setViewer({});
     stop();
 }
 
@@ -166,6 +191,91 @@ void Connection::checkWhisper() {
         sendWhisper();
 }
 
+bool Connection::mayShare() const {
+    const auto* user = self();
+    return voiceReady_ && screensSupported() && user && can(permission::kShareScreen, user->channelId);
+}
+
+void Connection::startSharing(const ScreenEngine::Quality& quality) {
+    if (!session_ || !mayShare())
+        return;
+    quality_ = quality;
+    wantsToShare_ = shareRequested_ = true;
+    session_->setSharing(true);
+    Q_EMIT sharingChanged();
+}
+
+void Connection::stopSharing() {
+    if (session_ && wantsToShare_)
+        session_->setSharing(false);
+    endSharing();
+}
+
+void Connection::endSharing() {
+    screen_.stopSharing();
+    shareRequested_ = false;
+    watchers_.clear();
+    if (std::exchange(wantsToShare_, false))
+        Q_EMIT sharingChanged();
+}
+
+bool Connection::mayWatch(const User& user) const {
+    const auto* own = self();
+    return user.sharing && voiceReady_ && own && own->sessionId != user.sessionId &&
+           own->channelId == user.channelId;
+}
+
+void Connection::watch(std::optional<std::uint32_t> sessionId) {
+    if (sessionId == watching_)
+        return;
+    if (session_)
+        session_->watch(sessionId);
+    watching_ = sessionId;
+    Q_EMIT watchingChanged();
+}
+
+/// Notices what the server has already ended.
+void Connection::checkWatching() {
+    if (!watching_)
+        return;
+    const auto user = server_.users.find(*watching_);
+    if (user != server_.users.end() && mayWatch(user->second))
+        return;
+    watching_.reset();
+    Q_EMIT watchingChanged();
+}
+
+void Connection::endScreens() {
+    endSharing();
+    if (std::exchange(watching_, std::nullopt))
+        Q_EMIT watchingChanged();
+}
+
+/// Called on another thread. Pictures that the user interface has no time for are skipped.
+void Connection::onPicture(std::uint32_t sharer, const VideoFrame& frame) {
+    QImage image{frame.width, frame.height, QImage::Format_RGB32};
+    if (image.isNull())
+        return;
+    toBgra(frame, image.bits(), static_cast<std::size_t>(image.bytesPerLine()));
+    const std::lock_guard lock{pictureMutex_};
+    const bool underway = picture_.has_value();
+    picture_ = {sharer, std::move(image)};
+    if (underway)
+        return;
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            std::optional<Picture> picture;
+            {
+                const std::lock_guard taking{pictureMutex_};
+                picture = std::exchange(picture_, std::nullopt);
+            }
+            if (picture && picture->sharer == watching_)
+                Q_EMIT pictureArrived(picture->image);
+        },
+        Qt::QueuedConnection);
+}
+
 void Connection::writeToChannel(const QString& text) {
     if (const auto* user = self(); user && session_)
         session_->writeToChannel(user->channelId, text.toStdString());
@@ -228,7 +338,7 @@ void Connection::start() {
     clearWhisper();  // Ids only mean something within one connection.
     listener_ = std::make_unique<Listener>(*this);
     try {
-        session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_);
+        session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_);
     } catch (const std::exception& e) {
         onClosed({CloseReason::Unreachable, {}, e.what()});
     }
@@ -242,6 +352,7 @@ void Connection::stop() {
     voiceReady_ = false;
     server_ = {};
     clearWhisper();
+    endScreens();
 }
 
 void Connection::setState(State state) {
@@ -283,6 +394,7 @@ void Connection::onClosed(const Closed& closed) {
     if (state_ != State::Connecting && temporary) {
         server_.users.clear();
         clearWhisper();
+        endScreens();
         setState(State::Reconnecting);
         Q_EMIT serverChanged();
         const auto step = std::min<std::size_t>(static_cast<std::size_t>(attempts_++), kDelaysMs.size() - 1);

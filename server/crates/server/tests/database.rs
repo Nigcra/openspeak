@@ -290,6 +290,18 @@ async fn changed_permissions_take_effect_at_once() {
     member.run_for(Duration::from_millis(50)).await;
     assert_eq!(say(&mut member, b"three", [&mut guest]).await[0].len(), 1);
 
+    // Taking away the permission to share ends it.
+    member.ws.send(&ClientMessage::SetSharing { sharing: true }).await;
+    let sharing = |m| match m {
+        ServerMessage::UserSharing { sharing, .. } => Some(sharing),
+        _ => None,
+    };
+    assert!(guest.ws.recv_until(sharing).await);
+    api.rule(me.clone(), Some(LOBBY), "share_screen", json!(false)).await;
+    assert!(!guest.ws.recv_until(sharing).await);
+    member.ws.send(&ClientMessage::SetSharing { sharing: true }).await;
+    assert_eq!(member.ws.error().await, ErrorCode::PermissionDenied);
+
     // The same for whispering. A private channel needs its own rule, a person does not.
     assert_eq!(member.set_whisper(1, &[], &[TALK]).await, Some(ErrorCode::PermissionDenied));
     assert_eq!(member.set_whisper(1, &[guest.id], &[]).await, None);
@@ -383,7 +395,7 @@ async fn nobody_can_raise_their_own_rights() {
 }
 
 #[tokio::test]
-async fn existing_servers_let_those_write_and_whisper_who_may_speak() {
+async fn permissions_added_later_start_out_like_speaking() {
     let Some(db) = Database::create().await else { return };
     // The state before text messages existed.
     let mut old = sqlx::migrate!();
@@ -410,7 +422,7 @@ async fn existing_servers_let_those_write_and_whisper_who_may_speak() {
         (Some(2), None, true),
         (Some(2), Some(2), true),
     ] {
-        for permission in [Permission::Write, Permission::Whisper] {
+        for permission in [Permission::Write, Permission::Whisper, Permission::ShareScreen] {
             let may = access.can(account, permission, channel);
             assert_eq!(may, allowed, "{account:?} in {channel:?}: {permission:?}");
         }

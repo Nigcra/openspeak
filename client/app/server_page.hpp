@@ -34,6 +34,8 @@ public:
 
 Q_SIGNALS:
     void settingsRequested();
+    /// The person wants to choose a screen to share.
+    void shareRequested();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -46,6 +48,7 @@ private:
     void updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice);
     void updateWhisper();
     void updateHint();
+    void updateSharing();
     QString whisperTargets() const;
     void fillChannelMenu(QMenu& menu, std::uint32_t id);
     void fillUserMenu(QMenu& menu, const User& user);
@@ -76,8 +79,12 @@ private:
     /// Who whispers to us, or did a moment ago.
     QString whisperer_;
     QElapsedTimer whisperedAt_;
+    QWidget* shareBar_;
+    QLabel* shareText_;
+    QPushButton* shareStop_;
     QPushButton* microphone_;
     QPushButton* sound_;
+    QPushButton* share_;
     QPushButton* settings_;
     QPushButton* disconnect_;
     QTimer speakingTimer_;
