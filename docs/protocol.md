@@ -112,6 +112,15 @@ A bot that is not connected can still write through the HTTP API (see [api.md](a
 message has `from` 0 and the bot's name in `bot_name`; otherwise `bot_name` is missing.
 [bots.md](bots.md) explains how to write a bot.
 
+### Sound from bots
+
+Bots have no media connection. They send their sound over the WebSocket instead: every binary
+message is one Opus packet (48 kHz, mono or stereo, up to 120 ms, usually 20 ms). The server
+passes it on like voice, to everybody in the bot's channel who hears, and only with `speak`
+there. It plays packets at the pace of their length, so a bot may send ahead by up to a second;
+more is dropped. Clients play stereo packets in stereo. Binary messages from others are answered
+with `bad_message`.
+
 ## Whispering
 
 Clients choose beforehand who hears them with `set_whisper`: single people, and everyone who is in

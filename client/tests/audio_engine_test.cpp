@@ -6,7 +6,10 @@
 #include <mutex>
 #include <numbers>
 #include <thread>
+#include <tuple>
 #include <utility>
+
+#include <opus.h>
 
 #include "core/audio_engine.hpp"
 #include "core/rtp.hpp"
@@ -252,4 +255,66 @@ TEST_CASE("garbage from the network is harmless") {
         finite = finite && std::ranges::all_of(out, [](float s) { return std::isfinite(s); });
     }
     CHECK(finite);
+}
+
+TEST_CASE("music in stereo keeps its sides, and voice is in the middle") {
+    // A bot playing a tone on the left only.
+    int error = OPUS_OK;
+    OpusEncoder* encoder = opus_encoder_create(kSampleRate, 2, OPUS_APPLICATION_AUDIO, &error);
+    REQUIRE(error == OPUS_OK);
+    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(128000));
+    AudioEngine receiver{unprocessed()};
+    for (std::size_t n = 0; n < 10; ++n) {
+        const auto left = tone(0.25f, n * 2 * kBlock);
+        const auto more = tone(0.25f, n * 2 * kBlock + kBlock);
+        std::vector<float> frame(2 * 2 * kBlock);
+        for (std::size_t i = 0; i < 2 * kBlock; ++i)
+            frame[2 * i] = i < kBlock ? left[i] : more[i - kBlock];
+        RtpPacket packet;
+        packet.sequence = static_cast<std::uint16_t>(n);
+        packet.timestamp = static_cast<std::uint32_t>(n * 960);
+        packet.speaker = 9;
+        packet.payload.resize(1275);
+        const int size = opus_encode_float(encoder, frame.data(), 960, packet.payload.data(), 1275);
+        REQUIRE(size > 0);
+        packet.payload.resize(static_cast<std::size_t>(size));
+        receiver.receive(0, serializeRtp(packet));
+    }
+    opus_encoder_destroy(encoder);
+    std::this_thread::sleep_for(50ms);
+
+    float leftDb = -120, rightDb = -120;
+    std::vector<float> out(2 * kBlock), left(kBlock), right(kBlock);
+    for (int i = 0; i < 12; ++i) {
+        receiver.renderStereo(out);
+        for (std::size_t j = 0; j < kBlock; ++j)
+            std::tie(left[j], right[j]) = std::pair{out[2 * j], out[2 * j + 1]};
+        leftDb = std::max(leftDb, levelDb(left));
+        rightDb = std::max(rightDb, levelDb(right));
+    }
+    CHECK(leftDb == doctest::Approx(-15).epsilon(0.15));
+    CHECK(rightDb < leftDb - 20);
+}
+
+TEST_CASE("voice is played on both sides") {
+    AudioEngine sender{unprocessed()};
+    AudioEngine receiver{unprocessed()};
+    Recorder recorder{sender};
+    sender.setGate({.mode = TransmitMode::Continuous});
+    for (std::size_t i = 0; i < 20; ++i)
+        sender.capture(tone(0.25f, i * kBlock));
+    for (const auto& p : recorder.take())
+        receiver.receive(0, from(7, p));
+    std::this_thread::sleep_for(50ms);
+    float leftDb = -120, rightDb = -120;
+    std::vector<float> out(2 * kBlock), left(kBlock), right(kBlock);
+    for (int i = 0; i < 12; ++i) {
+        receiver.renderStereo(out);
+        for (std::size_t j = 0; j < kBlock; ++j)
+            std::tie(left[j], right[j]) = std::pair{out[2 * j], out[2 * j + 1]};
+        leftDb = std::max(leftDb, levelDb(left));
+        rightDb = std::max(rightDb, levelDb(right));
+    }
+    CHECK(leftDb == doctest::Approx(-15).epsilon(0.15));
+    CHECK(rightDb == doctest::Approx(leftDb).epsilon(0.01));
 }

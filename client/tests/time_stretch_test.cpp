@@ -45,3 +45,18 @@ TEST_CASE("noise is left alone, silence is cut") {
     std::vector<float> tiny(100);
     CHECK(shorten(tiny) == 100);
 }
+
+TEST_CASE("stereo is cut at the same place in both channels") {
+    const double step = 2 * std::numbers::pi * 220.0 / kSampleRate;
+    std::vector<float> pcm(2 * 960);
+    for (std::size_t i = 0; i < 960; ++i) {
+        const auto sample = static_cast<float>(std::sin(step * static_cast<double>(i)));
+        pcm[2 * i] = 0.5f * sample;
+        pcm[2 * i + 1] = 0.25f * sample;
+    }
+    const auto length = shorten(pcm, 2);
+    CHECK(length < pcm.size());
+    CHECK(length % 2 == 0);
+    for (std::size_t i = 0; i < length; i += 2)
+        CHECK(pcm[i] == doctest::Approx(2 * pcm[i + 1]));
+}

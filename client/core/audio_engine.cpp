@@ -61,12 +61,15 @@ std::unique_ptr<OpusEncoder, EncoderDeleter> makeEncoder(const AudioEngine::Conf
     return encoder;
 }
 
+/// Voice comes in mono, but bots may play music in stereo. Mono is decoded into both channels.
+constexpr int kChannels = 2;
+
 /// One receive stream. The network thread fills it, the audio thread empties it.
 class Stream {
 public:
     Stream() {
         int error = OPUS_OK;
-        decoder_.reset(opus_decoder_create(kSampleRate, 1, &error));
+        decoder_.reset(opus_decoder_create(kSampleRate, kChannels, &error));
         if (error != OPUS_OK)
             throw std::runtime_error(opus_strerror(error));
     }
@@ -98,15 +101,22 @@ public:
         return AudioEngine::Speaker{speaker_, whispering_, jitter_.stats()};
     }
 
-    void mixInto(std::span<float> out, double now) {
+    /// Adds to `out`, which has `channels` interleaved channels: one or two.
+    void mixInto(std::span<float> out, std::size_t channels, double now) {
         while (!out.empty()) {
             if (position_ == available_ && !decodeNext(now))
                 return;
-            const auto count = std::min(out.size(), available_ - position_);
-            for (std::size_t i = 0; i < count; ++i)
-                out[i] += pcm_[position_ + i] * frameVolume_;
-            position_ += count;
-            out = out.subspan(count);
+            const auto frames = std::min(out.size() / channels, (available_ - position_) / kChannels);
+            const float* in = pcm_.data() + position_;
+            if (channels == kChannels) {
+                for (std::size_t i = 0; i < frames * kChannels; ++i)
+                    out[i] += in[i] * frameVolume_;
+            } else {
+                for (std::size_t i = 0; i < frames; ++i)
+                    out[i] += (in[2 * i] + in[2 * i + 1]) * 0.5f * frameVolume_;
+            }
+            position_ += frames * kChannels;
+            out = out.subspan(frames * channels);
         }
     }
 
@@ -131,6 +141,7 @@ private:
         const int capacity = lost ? frameSamples_ : kMaxFrameSamples;
         int samples = opus_decode_float(decoder_.get(), data, size, pcm_.data(), capacity,
                                         lost && data != nullptr ? 1 : 0);
+        // Counted per channel from here on.
         if (samples <= 0) {  // Corrupt packet: treat it as lost.
             samples = opus_decode_float(decoder_.get(), nullptr, 0, pcm_.data(), frameSamples_, 0);
             if (samples <= 0)
@@ -138,9 +149,9 @@ private:
         }
         frameSamples_ = samples;
         position_ = 0;
-        available_ = static_cast<std::size_t>(samples);
+        available_ = static_cast<std::size_t>(samples) * kChannels;
         if (frame.hurry)
-            available_ = shorten(std::span{pcm_}.first(available_));
+            available_ = shorten(std::span{pcm_}.first(available_), kChannels);
         return true;
     }
 
@@ -154,7 +165,7 @@ private:
 
     // Audio thread only.
     std::unique_ptr<OpusDecoder, DecoderDeleter> decoder_;
-    std::array<float, kMaxFrameSamples> pcm_{};
+    std::array<float, kMaxFrameSamples * kChannels> pcm_{};
     std::size_t position_ = 0;
     std::size_t available_ = 0;
     int frameSamples_ = kSampleRate / 50;
@@ -184,6 +195,30 @@ struct AudioEngine::Impl {
     ~Impl() {
         encoderThread.request_stop();
         captured.release();
+    }
+
+    void render(std::span<float> out, std::size_t channels) {
+        std::ranges::fill(out, 0.0f);
+        const double now = config.clock();
+        for (auto& stream : streams)
+            stream.mixInto(out, channels, now);
+        const float volume = deafened ? 0.0f : outputVolume.load();
+        for (float& sample : out)
+            sample *= volume;
+        const int frames = static_cast<int>(out.size() / channels);
+        opus_pcm_soft_clip(out.data(), frames, static_cast<int>(channels), softClipState.data());
+
+        // Echo cancellation compares the microphone with what is played, in mono.
+        for (std::size_t i = 0; i + channels <= out.size(); i += channels) {
+            float sample = 0;
+            for (std::size_t c = 0; c < channels; ++c)
+                sample += out[i + c];
+            played[playedCount++] = sample / static_cast<float>(channels);
+            if (playedCount == played.size()) {
+                processor.playback(played);
+                playedCount = 0;
+            }
+        }
     }
 
     void encodeLoop(const std::stop_token& stop) {
@@ -314,7 +349,7 @@ struct AudioEngine::Impl {
     std::vector<Stream> streams;
     std::mutex volumesMutex;
     std::unordered_map<std::uint32_t, float> volumes;
-    float softClipState = 0;
+    std::array<float, 2> softClipState{};
 
     std::jthread encoderThread;  // Last, so that it stops before anything it uses is gone.
 };
@@ -327,24 +362,8 @@ void AudioEngine::capture(std::span<const float> samples) {
     impl_->captured.release();
 }
 
-void AudioEngine::render(std::span<float> out) {
-    std::ranges::fill(out, 0.0f);
-    const double now = impl_->config.clock();
-    for (auto& stream : impl_->streams)
-        stream.mixInto(out, now);
-    const float volume = impl_->deafened ? 0.0f : impl_->outputVolume.load();
-    for (float& sample : out)
-        sample *= volume;
-    opus_pcm_soft_clip(out.data(), static_cast<int>(out.size()), 1, &impl_->softClipState);
-
-    for (const float sample : out) {
-        impl_->played[impl_->playedCount++] = sample;
-        if (impl_->playedCount == impl_->played.size()) {
-            impl_->processor.playback(impl_->played);
-            impl_->playedCount = 0;
-        }
-    }
-}
+void AudioEngine::render(std::span<float> out) { impl_->render(out, 1); }
+void AudioEngine::renderStereo(std::span<float> out) { impl_->render(out, 2); }
 
 void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
     auto packet = parseRtp(rtp);

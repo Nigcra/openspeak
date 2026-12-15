@@ -8,6 +8,7 @@
 //! Every packet says itself whether it is whispered. A message could arrive later
 //! than the voice, and then the wrong people would hear it.
 
+mod bots;
 mod engine;
 mod slots;
 mod view;
@@ -86,6 +87,7 @@ enum Command {
     Connect { session: SessionId, sdp: String, reply: oneshot::Sender<Result<String, MediaError>> },
     SetRoute { session: SessionId, route: Route },
     Disconnect { session: SessionId },
+    BotSound { session: SessionId, payload: Vec<u8> },
 }
 
 #[derive(Clone)]
@@ -124,6 +126,12 @@ impl MediaHandle {
     /// Takes effect before any later call on this handle; may precede `connect`.
     pub fn set_route(&self, session: SessionId, route: Route) {
         let _ = self.commands.send(Command::SetRoute { session, route });
+    }
+
+    /// A packet of Opus from a bot, which has no media connection. It is passed on like voice,
+    /// at the pace of its length, to whoever its route lets hear it.
+    pub fn bot_sound(&self, session: SessionId, payload: Vec<u8>) {
+        let _ = self.commands.send(Command::BotSound { session, payload });
     }
 
     pub fn disconnect(&self, session: SessionId) {

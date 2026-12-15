@@ -30,14 +30,14 @@ pub async fn run(socket: WebSocket, server: Arc<Server>, ip: IpAddr) {
     let mut writer = tokio::spawn(write(sink, outgoing));
 
     match timeout(HELLO_TIMEOUT, login(&mut stream, &server, ip, &outbox)).await {
-        Ok(Some(id)) => {
+        Ok(Some((id, bot))) => {
             info!(session = id, "connected");
             // From here on only the hub keeps the connection open: when it drops
             // the session, the writer finishes and the connection ends.
             let replies = outbox.downgrade();
             drop(outbox);
             tokio::select! {
-                () = read(&mut stream, &server, id, &replies) => {}
+                () = read(&mut stream, &server, id, bot, &replies) => {}
                 _ = &mut writer => {}
             }
             server.hub.remove(id);
@@ -56,17 +56,23 @@ async fn login(
     server: &Server,
     ip: IpAddr,
     outbox: &mpsc::Sender<ServerMessage>,
-) -> Option<SessionId> {
-    let error = match decode(&next_text(stream).await?) {
+) -> Option<(SessionId, bool)> {
+    let Frame::Text(hello) = next_frame(stream).await? else {
+        let refusal = error(ErrorCode::NotAuthenticated, "the first message must be hello");
+        let _ = outbox.try_send(refusal);
+        return None;
+    };
+    let error = match decode(&hello) {
         Ok(ClientMessage::Hello { nickname, password, account_password, bot_key }) => {
             let credentials = match (account_password.as_deref(), bot_key.as_deref()) {
                 (_, Some(key)) => Credentials::Bot(key),
                 (Some(password), None) => Credentials::Account(password),
                 (None, None) => Credentials::Guest(password.as_deref()),
             };
+            let bot = matches!(credentials, Credentials::Bot(_));
             let outbox = outbox.clone();
             match server.login(&nickname, credentials, ip, outbox).await {
-                Ok(id) => return Some(id),
+                Ok(id) => return Some((id, bot)),
                 Err(refusal) => refused(refusal),
             }
         }
@@ -81,9 +87,26 @@ async fn read(
     stream: &mut SplitStream<WebSocket>,
     server: &Server,
     id: SessionId,
+    bot: bool,
     replies: &mpsc::WeakSender<ServerMessage>,
 ) {
-    while let Some(text) = next_text(stream).await {
+    while let Some(frame) = next_frame(stream).await {
+        let text = match frame {
+            Frame::Text(text) => text,
+            // Bots have no media connection and send their sound here, packet by packet.
+            Frame::Binary(packet) if bot => {
+                server.hub.media().bot_sound(id, packet);
+                continue;
+            }
+            Frame::Binary(_) => {
+                let refusal = error(ErrorCode::BadMessage, "only bots send sound this way");
+                let Some(outbox) = replies.upgrade() else { return };
+                if outbox.try_send(refusal).is_err() {
+                    return;
+                }
+                continue;
+            }
+        };
         let result = match decode(&text) {
             // Offers are answered; everything else has visible effects or an error.
             Ok(ClientMessage::MediaOffer { sdp }) => {
@@ -150,13 +173,19 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
     }
 }
 
+enum Frame {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
 /// `None` once the connection is closed, broken or idle for too long.
-async fn next_text(stream: &mut SplitStream<WebSocket>) -> Option<String> {
+async fn next_frame(stream: &mut SplitStream<WebSocket>) -> Option<Frame> {
     loop {
         match timeout(IDLE_TIMEOUT, stream.next()).await.ok()??.ok()? {
-            Message::Text(text) => return Some(text.to_string()),
+            Message::Text(text) => return Some(Frame::Text(text.to_string())),
+            Message::Binary(data) => return Some(Frame::Binary(data.to_vec())),
             Message::Close(_) => return None,
-            Message::Binary(_) | Message::Ping(_) | Message::Pong(_) => {}
+            Message::Ping(_) | Message::Pong(_) => {}
         }
     }
 }

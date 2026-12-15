@@ -28,7 +28,8 @@ its own voice server and native clients.
 - Desktop client (Qt 6, English and German): channels, who is speaking, volume per person,
   settings, automatic reconnecting. A command line client exists as well.
 - Bots: accounts that log in with a key, with a Python library and examples, and an HTTP request
-  for scripts that only want to write something
+  for scripts that only want to write something. Bots can play music, which clients play in
+  stereo
 - Prometheus metrics
 
 See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.

@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import logging
+import os
 import ssl
 import time
 from dataclasses import dataclass, field
@@ -13,6 +14,8 @@ from typing import Any, Awaitable, Callable
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
+
+from .player import Player
 
 log = logging.getLogger("openspeak_bot")
 
@@ -138,6 +141,8 @@ class Bot:
         self._handlers: dict[str, list[Handler]] = {}
         self._commands: dict[str, Handler] = {}
         self._connection: ClientConnection | None = None
+        self._connected = asyncio.Event()
+        self.player = Player(self)
         self._tokens = float(BURST)
         self._refilled = time.monotonic()
         self._stopping = False
@@ -156,6 +161,10 @@ class Bot:
 
     def users_in(self, channel_id: int) -> list[User]:
         return [u for u in self.users.values() if u.channel_id == channel_id]
+
+    @property
+    def connected(self) -> bool:
+        return self._connection is not None
 
     # --- Handlers --------------------------------------------------------------------------
 
@@ -217,6 +226,18 @@ class Bot:
     async def kick(self, session_id: int, reason: str | None = None) -> None:
         await self._send("kick", session_id=session_id, reason=reason)
 
+    def play(self, source: str | os.PathLike[str]) -> asyncio.Task[None]:
+        """Plays a file, or an http(s) link such as web radio, in the bot's channel. Needs
+        ffmpeg and the permission to speak there. See `player` for pausing, volume and more."""
+        return self.player.play(source)
+
+    async def _send_sound(self, packet: bytes) -> None:
+        if self._connection is not None:
+            try:
+                await self._connection.send(packet)
+            except ConnectionClosed:
+                pass  # The connection loop notices and connects again.
+
     async def _send(self, kind: str, **data: Any) -> None:
         if self._connection is None:
             raise BotError("not_connected", "the bot is not connected")
@@ -267,6 +288,7 @@ class Bot:
 
     async def stop(self) -> None:
         self._stopping = True
+        self.player.stop()
         if self._connection is not None:
             await self._connection.close()
 
@@ -279,6 +301,7 @@ class Bot:
                 raise BotError(first["data"]["code"], first["data"].get("message", ""))
             self._welcome(first["data"])
             self._connection = connection
+            self._connected.set()
             try:
                 log.info("connected to %s as %s", self.server_name, self.me and self.me.nickname)
                 await self._emit("ready")
@@ -286,6 +309,7 @@ class Bot:
                     await self._receive(json.loads(raw))
             finally:
                 self._connection = None
+                self._connected.clear()
 
     def _welcome(self, data: dict[str, Any]) -> None:
         self.session_id = data["session_id"]

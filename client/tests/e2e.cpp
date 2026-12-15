@@ -68,13 +68,16 @@ public:
     Session& session() { return session_; }
     std::atomic<bool> sing{false};
     std::atomic<float> heardDb{-120};
+    std::atomic<float> heardLeftDb{-120};
+    std::atomic<float> heardRightDb{-120};
     std::atomic<int> seenWidth{0};
     std::atomic<int> seenLight{-1};
     std::atomic<std::uint32_t> seenFrom{0};
 
 private:
     void run(const std::stop_token& stop) {
-        std::vector<float> block(kSampleRate / 100);
+        std::vector<float> block(kSampleRate / 100), stereo(2 * block.size());
+        std::vector<float> left(block.size()), right(block.size());
         std::size_t position = 0;
         auto next = Clock::now();
         while (!stop.stop_requested()) {
@@ -84,8 +87,16 @@ private:
                                            static_cast<float>(position++ % kSampleRate) / kSampleRate)
                          : 0.0f;
             engine_.capture(block);
-            engine_.render(block);
+            // Played in stereo like on a sound card, which matters for music from bots.
+            engine_.renderStereo(stereo);
+            for (std::size_t i = 0; i < block.size(); ++i) {
+                left[i] = stereo[2 * i];
+                right[i] = stereo[2 * i + 1];
+                block[i] = (left[i] + right[i]) / 2;
+            }
             heardDb = levelDb(block);
+            heardLeftDb = levelDb(left);
+            heardRightDb = levelDb(right);
         }
     }
 
@@ -212,12 +223,35 @@ void hush(Client& singer) {
 
 }  // namespace
 
+/// Only listens, for tests of others such as bots: prints every 100 ms who is heard and how
+/// loud on each side, as "speakers <ids> left <dB> right <dB>".
+int listen(const std::string& url, int seconds) {
+    Client client{Session::Config{url, "listener", "", false, std::nullopt}};
+    if (!client.waitConnected())
+        return 1;
+    std::printf("connected %u\n", client.session().state().ownSessionId);
+    std::fflush(stdout);
+    for (int i = 0; i < seconds * 10; ++i) {
+        std::this_thread::sleep_for(100ms);
+        std::string ids;
+        for (const auto& speaker : client.engine().speakers())
+            ids += (ids.empty() ? "" : ",") + std::to_string(speaker.sessionId);
+        std::printf("speakers %s left %.1f right %.1f\n", ids.empty() ? "-" : ids.c_str(),
+                    client.heardLeftDb.load(), client.heardRightDb.load());
+        std::fflush(stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     timeBeginPeriod(1);
 #endif
+    if (argc == 4 && std::string{argv[1]} == "--listen")
+        return listen(argv[2], std::stoi(argv[3]));
     if (argc < 2) {
-        std::puts("usage: openspeak-e2e <url> [password] [ca.pem]");
+        std::puts("usage: openspeak-e2e <url> [password] [ca.pem]\n"
+                  "       openspeak-e2e --listen <url> <seconds>");
         return 2;
     }
     Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", false, std::nullopt};

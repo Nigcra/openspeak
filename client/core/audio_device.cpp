@@ -36,7 +36,9 @@ public:
         // Only the side matching `type` is looked at.
         config.capture.pDeviceID = config.playback.pDeviceID = id;
         config.capture.format = config.playback.format = ma_format_f32;
-        config.capture.channels = config.playback.channels = 1;
+        config.capture.channels = 1;
+        // Voice is mono, but music from bots may be stereo.
+        config.playback.channels = 2;
         config.sampleRate = kSampleRate;
         config.periodSizeInMilliseconds = kPeriodMs;
         config.performanceProfile = ma_performance_profile_low_latency;
@@ -64,7 +66,8 @@ private:
             ->capture({static_cast<const float*>(in), frames});
     }
     static void onPlayback(ma_device* device, void* out, const void*, ma_uint32 frames) {
-        static_cast<AudioEngine*>(device->pUserData)->render({static_cast<float*>(out), frames});
+        static_cast<AudioEngine*>(device->pUserData)
+            ->renderStereo({static_cast<float*>(out), std::size_t{frames} * 2});
     }
 
     ma_device device_{};

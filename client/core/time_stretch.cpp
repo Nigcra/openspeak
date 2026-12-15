@@ -14,9 +14,17 @@ constexpr double kSilence = 1e-6;
 
 }  // namespace
 
-std::size_t shorten(std::span<float> pcm) {
-    // Fading from x[i] to x[i + lag] over `lag` samples removes `lag` samples.
-    const std::size_t maxLag = std::min(kMaxLag, pcm.size() / 2);
+std::size_t shorten(std::span<float> pcm, std::size_t channels) {
+    // Fading from x[i] to x[i + lag] over `lag` frames removes `lag` frames. The place is
+    // found in what all channels have in common.
+    const std::size_t frames = pcm.size() / channels;
+    const auto at = [&](std::size_t frame) {
+        float sum = 0;
+        for (std::size_t c = 0; c < channels; ++c)
+            sum += pcm[frame * channels + c];
+        return sum / static_cast<float>(channels);
+    };
+    const std::size_t maxLag = std::min(kMaxLag, frames / 2);
     if (maxLag < kMinLag)
         return pcm.size();
 
@@ -25,7 +33,7 @@ std::size_t shorten(std::span<float> pcm) {
     for (std::size_t lag = kMinLag; lag <= maxLag; ++lag) {
         double cross = 0, a = 0, b = 0;
         for (std::size_t i = 0; i < lag; i += 2) {  // Every other sample is precise enough.
-            const double x = pcm[i], y = pcm[i + lag];
+            const double x = at(i), y = at(i + lag);
             cross += x * y;
             a += x * x;
             b += y * y;
@@ -42,13 +50,14 @@ std::size_t shorten(std::span<float> pcm) {
     if (bestCorrelation < kMinCorrelation)
         return pcm.size();
 
-    for (std::size_t i = 0; i < bestLag; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(bestLag);
-        pcm[i] = pcm[i] * (1 - t) + pcm[i + bestLag] * t;
+    const std::size_t cut = bestLag * channels;
+    for (std::size_t i = 0; i < cut; ++i) {
+        const float t = static_cast<float>(i / channels) / static_cast<float>(bestLag);
+        pcm[i] = pcm[i] * (1 - t) + pcm[i + cut] * t;
     }
-    std::copy(pcm.begin() + static_cast<std::ptrdiff_t>(2 * bestLag), pcm.end(),
-              pcm.begin() + static_cast<std::ptrdiff_t>(bestLag));
-    return pcm.size() - bestLag;
+    std::copy(pcm.begin() + static_cast<std::ptrdiff_t>(2 * cut), pcm.end(),
+              pcm.begin() + static_cast<std::ptrdiff_t>(cut));
+    return pcm.size() - cut;
 }
 
 }  // namespace openspeak

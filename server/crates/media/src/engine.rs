@@ -14,6 +14,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
+use crate::bots::BotSound;
 use crate::slots::{SlotMap, Stretches};
 use crate::view::{View, starts_keyframe};
 use crate::{Command, MediaError, MediaEvent, MediaStats, Route};
@@ -40,6 +41,8 @@ pub struct Engine {
     peers: HashMap<SessionId, Peer>,
     /// Kept apart from `peers`: a route may be set before media connects.
     routes: HashMap<SessionId, Route>,
+    /// Bots that send sound over their WebSocket instead of WebRTC.
+    bots: HashMap<SessionId, BotSound>,
     events: mpsc::UnboundedSender<MediaEvent>,
     stats: Arc<MediaStats>,
 }
@@ -112,6 +115,7 @@ impl Engine {
             max_screen_kbps,
             peers: HashMap::new(),
             routes: HashMap::new(),
+            bots: HashMap::new(),
             events,
             stats,
         }
@@ -124,6 +128,7 @@ impl Engine {
                 .peers
                 .values()
                 .map(|p| p.wake_at)
+                .chain(self.bots.values().filter_map(BotSound::due))
                 .min()
                 .unwrap_or_else(|| Instant::now() + Duration::from_secs(60));
 
@@ -171,8 +176,17 @@ impl Engine {
                     }
                 }
             }
+            Command::BotSound { session, payload } => {
+                self.stats.packets_in.fetch_add(1, Relaxed);
+                let now = Instant::now();
+                if !self.bots.entry(session).or_default().push(payload, now) {
+                    self.stats.packets_rejected.fetch_add(1, Relaxed);
+                }
+                self.play_bots(now).await;
+            }
             Command::Disconnect { session } => {
                 self.routes.remove(&session);
+                self.bots.remove(&session);
                 if let Some(mut peer) = self.peers.remove(&session) {
                     // Best effort goodbye; the client also sees the WebSocket close.
                     if peer.rtc.close().is_ok() {
@@ -245,6 +259,7 @@ impl Engine {
 
     async fn handle_timeouts(&mut self) {
         let now = Instant::now();
+        self.play_bots(now).await;
         let due: Vec<_> =
             self.peers.iter().filter(|(_, p)| p.wake_at <= now).map(|(id, _)| *id).collect();
         for session in due {
@@ -288,6 +303,43 @@ impl Engine {
         let header = &packet.header;
         let whisper_id = (header.csrc_count > 0).then(|| header.csrc[0]);
         let Some(stretch) = peer.stretches.enter(whisper_id, *packet.seq_no) else { return };
+        let voice = Voice {
+            whisper_id,
+            stretch,
+            seq: *packet.seq_no,
+            timestamp: header.timestamp,
+            marker: header.marker,
+            payload: &packet.payload,
+        };
+        self.deliver(speaker, voice, received).await;
+    }
+
+    /// Sends what bots have queued and is due.
+    async fn play_bots(&mut self, now: Instant) {
+        let due: Vec<_> = self
+            .bots
+            .iter()
+            .filter(|(_, b)| b.due().is_some_and(|at| at <= now))
+            .map(|(id, _)| *id)
+            .collect();
+        for bot in due {
+            while let Some(packet) = self.bots.get_mut(&bot).and_then(|b| b.next(now)) {
+                let voice = Voice {
+                    whisper_id: None,
+                    stretch: packet.stretch,
+                    seq: packet.seq,
+                    timestamp: packet.timestamp,
+                    marker: false,
+                    payload: &packet.payload,
+                };
+                self.deliver(bot, voice, now).await;
+            }
+        }
+    }
+
+    /// Passes voice on to everybody who may hear it.
+    async fn deliver(&mut self, speaker: SessionId, voice: Voice<'_>, received: Instant) {
+        let Voice { whisper_id, stretch, seq, timestamp, marker, payload } = voice;
         let Some(from) = self.routes.get(&speaker) else { return };
         // A whisper that is unknown or not allowed is heard by nobody.
         let whisper = match whisper_id {
@@ -317,9 +369,7 @@ impl Engine {
             if !hears {
                 continue;
             }
-            let Some(out) =
-                peer.slots.rewrite(speaker, stretch, *packet.seq_no, header.timestamp, received)
-            else {
+            let Some(out) = peer.slots.rewrite(speaker, stretch, seq, timestamp, received) else {
                 self.stats.packets_no_slot.fetch_add(1, Relaxed);
                 continue;
             };
@@ -333,9 +383,9 @@ impl Engine {
                     out.seq.into(),
                     out.timestamp,
                     received,
-                    packet.payload.clone(),
+                    payload.to_vec(),
                 )
-                .marker(header.marker || out.restarted)
+                .marker(marker || out.restarted)
                 .csrc(sources),
             );
             self.stats.packets_out.fetch_add(1, Relaxed);
@@ -437,6 +487,16 @@ impl Engine {
             let _ = self.events.send(MediaEvent::Lost(session));
         }
     }
+}
+
+/// A packet of voice, from a client or a bot.
+struct Voice<'a> {
+    whisper_id: Option<u32>,
+    stretch: u64,
+    seq: u64,
+    timestamp: u32,
+    marker: bool,
+    payload: &'a [u8],
 }
 
 struct Lost;

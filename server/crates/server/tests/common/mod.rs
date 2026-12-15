@@ -67,6 +67,11 @@ impl Signaling {
         self.0.send(Message::text(encode(message))).await.unwrap();
     }
 
+    /// A packet of Opus, the way bots send sound.
+    pub async fn send_sound(&mut self, packet: &[u8]) {
+        self.0.send(Message::binary(packet.to_vec())).await.unwrap();
+    }
+
     pub async fn recv(&mut self) -> Option<ServerMessage> {
         loop {
             match timeout(WAIT, self.0.next()).await.expect("server went silent")?.ok()? {

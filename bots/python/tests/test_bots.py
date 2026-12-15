@@ -14,6 +14,8 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -23,13 +25,54 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE.parent), str(HERE.parent / "examples")]
 
-from openspeak_bot import Bot, BotError  # noqa: E402
+from openspeak_bot import Bot, BotError, PlayerError  # noqa: E402
+from openspeak_bot.player import ffmpeg_program, ogg_packets, source_arguments  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 PROGRAM = os.environ.get("OPENSPEAK_SERVER") or str(ROOT / f"server/target/release/openspeak-server{EXE}")
 PSQL = str(ROOT / ".tools/postgres/pgsql/bin/psql.exe")
 PSQL = PSQL if Path(PSQL).exists() else shutil.which("psql") or "psql"
 DATABASE_SERVER = os.environ.get("OPENSPEAK_TEST_DATABASE_URL", "")
+# A real client that only listens; see client/tests/e2e.cpp.
+LISTENER = os.environ.get("OPENSPEAK_E2E") or str(ROOT / f"client/build/Release/openspeak-e2e{EXE}")
+if not Path(LISTENER).exists():
+    LISTENER = str(ROOT / f"client/build/openspeak-e2e{EXE}")
+BUNDLED_FFMPEG = next(ROOT.glob(".tools/ffmpeg/*/bin/ffmpeg.exe"), None)
+if BUNDLED_FFMPEG and not os.environ.get("OPENSPEAK_FFMPEG"):
+    os.environ["OPENSPEAK_FFMPEG"] = str(BUNDLED_FFMPEG)
+FFMPEG = os.environ.get("OPENSPEAK_FFMPEG") or shutil.which("ffmpeg")
+
+
+def tone(path: Path, seconds: float, left_only: bool = False) -> Path:
+    """A 440 Hz tone, on both sides or only the left."""
+    pan = "pan=stereo|c0=c0|c1=0*c0" if left_only else "pan=stereo|c0=c0|c1=c0"
+    subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", f"sine=frequency=440:duration={seconds}", "-af", pan, str(path)],
+                   check=True)
+    return path
+
+
+@unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
+class SoundTest(unittest.IsolatedAsyncioTestCase):
+    """Without a server."""
+
+    async def test_only_files_and_web_links_are_played(self):
+        for refused in ("file:///etc/passwd", "ftp://example.org/a.mp3", "concat:a|b", "no such file"):
+            with self.assertRaises(PlayerError, msg=refused):
+                source_arguments(refused)
+        self.assertIn("https://example.org/radio", source_arguments("https://example.org/radio"))
+
+    async def test_ffmpeg_makes_20_ms_packets_of_stereo_opus(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = tone(Path(folder) / "tone.wav", 1)
+            process = await asyncio.create_subprocess_exec(
+                ffmpeg_program(), "-loglevel", "error", "-i", str(path), "-c:a", "libopus", "-ac", "2",
+                "-frame_duration", "20", "-f", "ogg", "pipe:1", stdout=asyncio.subprocess.PIPE)
+            packets = [p async for p in ogg_packets(process.stdout)]
+            await process.wait()
+        self.assertIn(len(packets), (50, 51))
+        # Configuration 31 is CELT fullband 20 ms, and the stereo bit is set.
+        self.assertTrue(all(p[0] >> 3 == 31 and p[0] & 4 for p in packets), packets[0][:2])
 
 
 def free_port() -> int:
@@ -79,7 +122,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         cls.database_url = DATABASE_SERVER.rsplit("/", 1)[0] + "/" + cls.database
         subprocess.run([PSQL, DATABASE_SERVER, "-qc", f"CREATE DATABASE {cls.database}"], check=True)
         cls.keys = {name: cls.server_command("account", "bot", name).strip().splitlines()[-1]
-                    for name in ("Dice", "Greeter")}
+                    for name in ("Dice", "Greeter", "Radio", "Music")}
         cls.port = free_port()
         cls.server = None
 
@@ -189,6 +232,72 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         for number in range(13):
             message = await anna.heard("channel_message", lambda d: d["from"] == bot.session_id)
             self.assertEqual(message["text"], str(number), "none may be refused")
+
+    @unittest.skipUnless(FFMPEG and Path(LISTENER).exists(), "needs ffmpeg and the client built")
+    async def test_a_real_client_hears_the_bot_in_stereo(self):
+        bot = await self.started(Bot(f"127.0.0.1:{self.port}", key=self.keys["Radio"], tls=False))
+        listener = await asyncio.create_subprocess_exec(
+            LISTENER, "--listen", f"ws://127.0.0.1:{self.port}/ws", "8", stdout=asyncio.subprocess.PIPE)
+        try:
+            first = await asyncio.wait_for(listener.stdout.readline(), 15)
+            self.assertTrue(first.startswith(b"connected"), first)
+            with tempfile.TemporaryDirectory() as folder:
+                started = time.monotonic()
+                await bot.play(tone(Path(folder) / "left.wav", 2, left_only=True))
+                took = time.monotonic() - started
+            # Played at its pace, not faster.
+            self.assertGreater(took, 1.6)
+            heard = []
+            while len(heard) < 30:
+                line = (await asyncio.wait_for(listener.stdout.readline(), 5)).decode().split()
+                if not line:
+                    break
+                speakers, left, right = line[1], float(line[3]), float(line[5])
+                if str(bot.session_id) in speakers.split(","):
+                    heard.append((left, right))
+                elif heard:
+                    break
+        finally:
+            listener.kill()
+            await listener.wait()
+        loud = [(left, right) for left, right in heard if left > -30]
+        self.assertGreater(len(loud), 12, heard)
+        self.assertTrue(all(right < left - 20 for left, right in loud), loud)
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
+    async def test_music_bot_plays_from_its_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tone(Path(folder) / "Alpha.wav", 3)
+            tone(Path(folder) / "Beta.wav", 3)
+            os.environ["OPENSPEAK_MUSIC"] = folder
+            music = await self.started(self.example("music", self.keys["Music"]))
+            anna = await Person.join(self.port, "Anna")
+            lobby = music.me.channel_id
+
+            async def ask(text):
+                await anna.say(lobby, text)
+                return (await anna.heard("channel_message", lambda d: d["from"] == music.session_id))["text"]
+
+            self.assertEqual(await ask("!play alp"), "Playing: Alpha")
+            self.assertEqual(await ask("!play beta"), "Queued: Beta")
+            self.assertEqual(await ask("!queue"), "Now: Alpha\n1. Beta")
+            self.assertTrue(music.player.playing)
+            self.assertEqual(await ask("!volume 50"), "Volume 50%")
+            self.assertEqual(await ask("!play ../../Windows"), "Nothing called '../../Windows' in the music folder.")
+            self.assertEqual(await ask("!play file:///etc/passwd"), "Only http and https links.")
+            await anna.say(lobby, "!pause")
+            self.assertEqual(await ask("!queue"), "Now: Alpha (paused)\n1. Beta")
+            await anna.say(lobby, "!resume")
+            # Ten messages may follow each other, then one per second.
+            await asyncio.sleep(1.1)
+            await anna.say(lobby, "!skip")
+            await asyncio.sleep(1.1)
+            self.assertEqual(await ask("!queue"), "Now: Beta")
+            await asyncio.sleep(1.1)
+            await anna.say(lobby, "!stop")
+            await asyncio.sleep(1.1)
+            self.assertEqual(await ask("!queue"), "Nothing is playing.")
+            self.assertFalse(music.player.playing)
 
     async def test_wrong_key_stops_the_bot(self):
         bot = Bot(f"127.0.0.1:{self.port}", key="osbot_" + "0" * 64, tls=False)

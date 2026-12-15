@@ -711,6 +711,55 @@ async fn bot_message(server: SocketAddr, key: &str, body: Value) -> (u16, Value)
 }
 
 #[tokio::test]
+async fn bots_play_sound_to_their_channel() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let created = api.ok("POST", "/bots", json!({ "name": "Radio" })).await;
+    let (id, key) = (created["id"].as_u64().unwrap(), created["key"].as_str().unwrap().to_owned());
+    let mut bot = Signaling::open(server).await;
+    let ServerMessage::Welcome { session_id: bot_id, .. } = bot.bot_login(&key).await else {
+        panic!("the key must work");
+    };
+    let mut listener = Client::connect(server, "listener").await;
+    let mut elsewhere = Client::connect(server, "elsewhere").await;
+    elsewhere.join(TALK).await;
+
+    // 20 ms frames of CELT, told apart by their last byte. Sent at once, they are played at
+    // their pace, which takes 200 ms.
+    let frame = |n: u8| vec![0xf8, 0xff, n];
+    for n in 0..10 {
+        bot.send_sound(&frame(n)).await;
+    }
+    listener.run_for(Duration::from_millis(80)).await;
+    assert!(listener.heard.len() < 10, "{} too early", listener.heard.len());
+    listener.run_for(Duration::from_millis(400)).await;
+    let heard = std::mem::take(&mut listener.heard);
+    assert_eq!(heard, (0..10).map(|n| (bot_id, frame(n))).collect::<Vec<_>>());
+    elsewhere.run_for(Duration::from_millis(10)).await;
+    assert!(elsewhere.heard.is_empty(), "only the bot's channel hears it");
+
+    // What is not Opus is dropped, and only bots send sound this way.
+    bot.send_sound(&[]).await;
+    bot.send_sound(&[0xfb, 0x00]).await;
+    bot.send_sound(&frame(42)).await;
+    listener.run_for(Duration::from_millis(200)).await;
+    assert_eq!(std::mem::take(&mut listener.heard), [(bot_id, frame(42))]);
+    elsewhere.ws.send_sound(&frame(1)).await;
+    assert_eq!(elsewhere.ws.error().await, ErrorCode::BadMessage);
+
+    // Not without the permission to speak.
+    let bot_subject = json!({ "kind": "account", "id": id });
+    api.rule(bot_subject, None, "speak", json!(false)).await;
+    bot.send_sound(&frame(7)).await;
+    listener.run_for(Duration::from_millis(200)).await;
+    assert!(listener.heard.is_empty());
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn bots_log_in_with_keys() {
     let Some(db) = Database::create().await else { return };
     let store = db.open().await;

@@ -14,8 +14,8 @@
 namespace openspeak {
 
 /// Everything between the sound card and the network: encoding the microphone,
-/// and buffering, decoding and mixing the people talking. All audio is mono
-/// 48 kHz float. Knows nothing about devices or connections, so tests can drive it.
+/// and buffering, decoding and mixing the people talking. Audio is 48 kHz float, mono
+/// except for what is played, which may be stereo: bots can play music. Knows nothing about devices or connections, so tests can drive it.
 ///
 /// All methods may be called from any thread, except that `capture` and `render`
 /// must each be called by one thread at a time.
@@ -48,8 +48,10 @@ public:
 
     /// Microphone samples. Never blocks.
     void capture(std::span<const float> samples);
-    /// Produces the mix for the speakers.
+    /// Produces the mix for the speakers, in mono.
     void render(std::span<float> out);
+    /// The same with two interleaved channels, left first.
+    void renderStereo(std::span<float> out);
     /// A packet that arrived on receive stream `slot`.
     void receive(std::size_t slot, std::span<const std::byte> rtp);
 

@@ -4,7 +4,7 @@ A bot is a program that is on the server like a person: it is in a channel, read
 messages, and can move or kick people if it may. Others see it with a robot icon and "(bot)"
 behind its name. Bots need a database.
 
-Bots cannot speak or play sound yet; that comes next.
+Bots can play music and other sound in their channel, see [Sound](#sound).
 
 ## Creating a bot
 
@@ -66,14 +66,42 @@ bot.run()
 - **Connection**: when it is lost, the bot connects again by itself, waiting longer each time up
   to a minute. It stops with `BotError` if its key is refused, or if it is kicked or banned.
 
-Two complete bots are in [bots/python/examples](../bots/python/examples): one that greets people
-in its channel, and one that rolls dice (`!roll 2d6`).
+Complete bots are in [bots/python/examples](../bots/python/examples): one that greets people
+in its channel, one that rolls dice (`!roll 2d6`), and a music bot, see below.
+
+## Sound
+
+A bot plays files and web streams, such as web radio, in its channel. It needs
+[ffmpeg](https://ffmpeg.org) on its computer, and the permission `speak` in the channel:
+
+```python
+@bot.command("radio")
+async def radio(message, arguments):
+    bot.play("https://example.org/stream.mp3")  # starts it and goes on
+
+await bot.play("jingle.ogg")  # elsewhere: waits until it has ended
+```
+
+- `bot.play()` stops whatever plays and starts the new source. Links must be http or https,
+  anything else is a file. ffmpeg would read many more kinds of addresses, some of which read
+  other files, so the library refuses them.
+- `bot.player` pauses (`pause()`, `resume()`), stops (`stop()`) and sets the `volume` (1 is
+  unchanged, 0 silent, 2 the most). `playing`, `paused` and `position` tell what it does.
+- Music is sent in stereo at 128 kbit/s, to everybody in the channel. Everybody can still set
+  their own volume for the bot in the client, as for people.
+- Only play what you are allowed to play to others. The library comes with no way to play from
+  YouTube, Spotify or similar services: their terms forbid it.
+
+[examples/music.py](../bots/python/examples/music.py) is a music bot with a queue: `!play` with
+part of a file name from its music folder or a link, `!queue`, `!skip`, `!pause`, `!resume`,
+`!stop` and `!volume 50`. It only plays files from its folder, so that nobody can make it read
+anything else.
 
 ## In other languages
 
 Bots use the same WebSocket protocol as the voice clients; [protocol.md](protocol.md) describes
-it. Send `hello` with `bot_key`, and leave out `media_offer`: a bot without sound needs no media
-connection.
+it. Send `hello` with `bot_key`, and leave out `media_offer`: bots need no media connection, they
+send sound as Opus packets in binary messages.
 
 ## Messages from scripts
 

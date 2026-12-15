@@ -64,6 +64,7 @@ jobs:
       - name: Test the bot library
         working-directory: bots/python
         run: |
+          sudo apt-get install --yes --no-install-recommends ffmpeg
           python3 -m venv "$RUNNER_TEMP/bots"
           "$RUNNER_TEMP/bots/bin/pip" install --quiet .
           "$RUNNER_TEMP/bots/bin/python" -m unittest discover -s tests -v
