@@ -12,6 +12,7 @@ add_library(openspeak_ui STATIC
     app/profile_store.cpp app/profile_store.hpp
     app/main_window.cpp app/main_window.hpp
     app/screen_capture.cpp app/screen_capture.hpp
+    app/sound_capture.hpp
     app/screen_window.cpp app/screen_window.hpp
     app/server_page.cpp app/server_page.hpp
     app/settings.cpp app/settings.hpp
@@ -22,11 +23,11 @@ add_library(openspeak_ui STATIC
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets
     PRIVATE LibDataChannel::LibDataChannel)
 if(WIN32)
-    target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp)
-    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi windowsapp wintrust)
+    target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp app/sound_capture_windows.cpp)
+    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi mmdevapi windowsapp wintrust)
 else()
     find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
-    target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp)
+    target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp app/sound_capture_other.cpp)
     target_link_libraries(openspeak_ui PRIVATE Qt6::Multimedia)
 endif()
 # Qt would otherwise turn ordinary words like "slots" into macros. The version is set in

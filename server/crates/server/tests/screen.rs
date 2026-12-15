@@ -25,12 +25,34 @@ async fn next_sharing(client: &mut Client) -> (u32, bool) {
 
 /// The way older clients ask, for one screen.
 async fn watch(client: &mut Client, session_id: Option<u32>) {
-    client.ws.send(&ClientMessage::Watch { session_id, session_ids: None }).await;
+    client.ws.send(&ClientMessage::Watch { session_id, session_ids: None, sound: false }).await;
 }
 
 async fn watch_all(client: &mut Client, session_ids: &[u32]) {
     let session_ids = Some(session_ids.to_vec());
-    client.ws.send(&ClientMessage::Watch { session_id: None, session_ids }).await;
+    client.ws.send(&ClientMessage::Watch { session_id: None, session_ids, sound: false }).await;
+}
+
+async fn watch_with_sound(client: &mut Client, session_ids: &[u32]) {
+    let session_ids = Some(session_ids.to_vec());
+    client.ws.send(&ClientMessage::Watch { session_id: None, session_ids, sound: true }).await;
+}
+
+/// Plays one packet of the sharer's sound and returns what each of the others hears of it.
+async fn play<const N: usize>(
+    sharer: &mut Client,
+    content: &[u8],
+    listeners: [&mut Client; N],
+) -> [Vec<(u32, Vec<u8>)>; N] {
+    sharer.play_screen_sound(content);
+    sharer.run_for(Duration::from_millis(20)).await;
+    let mut result = [const { Vec::new() }; N];
+    for (i, listener) in listeners.into_iter().enumerate() {
+        listener.run_for(MOMENT).await;
+        result[i] = std::mem::take(&mut listener.screen_heard);
+        assert!(listener.heard.is_empty(), "taken for voice: {:?}", listener.heard);
+    }
+    result
 }
 
 async fn watchers(client: &mut Client) -> Vec<u32> {
@@ -143,6 +165,44 @@ async fn several_screens_are_watched_at_once() {
 
     watch_all(&mut c, &[]).await;
     assert!(watchers(&mut a).await.is_empty());
+}
+
+#[tokio::test]
+async fn screens_are_heard_by_those_who_want_to() {
+    let server = start_server(None).await;
+    let mut a = Client::connect(server, "a").await;
+    let mut b = Client::connect(server, "b").await;
+    let mut c = Client::connect(server, "c").await;
+    let mut d = Client::connect(server, "d").await;
+
+    // Nothing without sharing.
+    assert_eq!(play(&mut a, b"early", [&mut b]).await, [vec![]]);
+
+    // Only for those watching who asked for the sound; older clients do not.
+    share(&mut a, true).await;
+    watch_with_sound(&mut b, &[a.id]).await;
+    assert_eq!(watchers(&mut a).await, [b.id]);
+    watch_all(&mut c, &[a.id]).await;
+    assert_eq!(watchers(&mut a).await, [b.id, c.id]);
+    let sound = (a.id, b"music".to_vec());
+    let heard = play(&mut a, b"music", [&mut b, &mut c, &mut d]).await;
+    assert_eq!(heard, [vec![sound.clone()], vec![], vec![]]);
+
+    // Voice still goes to everybody, as voice.
+    a.speak(b"hello");
+    a.run_for(Duration::from_millis(20)).await;
+    b.run_for(MOMENT).await;
+    assert_eq!(std::mem::take(&mut b.heard), [(a.id, b"hello".to_vec())]);
+    assert!(b.screen_heard.is_empty());
+
+    // Not while the sound is off, nor after watching has ended.
+    b.set_state(false, true).await;
+    assert_eq!(play(&mut a, b"music", [&mut b]).await, [vec![]]);
+    b.set_state(false, false).await;
+    assert_eq!(play(&mut a, b"music", [&mut b]).await, [vec![sound]]);
+    watch_with_sound(&mut b, &[]).await;
+    assert_eq!(watchers(&mut a).await, [c.id]);
+    assert_eq!(play(&mut a, b"music", [&mut b]).await, [vec![]]);
 }
 
 #[tokio::test]

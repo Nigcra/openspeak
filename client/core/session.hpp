@@ -15,6 +15,7 @@ namespace openspeak {
 
 class AudioEngine;
 class ScreenEngine;
+class ScreenSound;
 
 struct User {
     std::uint32_t sessionId = 0;
@@ -80,6 +81,7 @@ struct ServerState {
     bool files = false;  ///< Whether files can be sent.
     /// Screens that can be watched at once; older servers allow one.
     int maxWatched = 1;
+    bool screenSound = false;  ///< Whether the sound of screens can be shared and heard.
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
     /// place, even if its parent is not known.
@@ -187,7 +189,7 @@ public:
     /// `screen`, screens are neither sent nor received.
     /// Throws std::invalid_argument if the URL makes no sense.
     Session(Config config, AudioEngine& engine, SessionListener& listener,
-            ScreenEngine* screen = nullptr);
+            ScreenEngine* screen = nullptr, ScreenSound* sound = nullptr);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;

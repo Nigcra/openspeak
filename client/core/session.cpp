@@ -15,6 +15,7 @@
 #include "core/audio_engine.hpp"
 #include "core/rtp.hpp"
 #include "core/screen_engine.hpp"
+#include "core/screen_sound.hpp"
 
 namespace openspeak {
 namespace {
@@ -77,8 +78,8 @@ std::vector<std::uint32_t> ServerState::channelsIn(std::optional<std::uint32_t> 
 }
 
 struct Session::Impl : std::enable_shared_from_this<Impl> {
-    Impl(Config c, AudioEngine& e, SessionListener& l, ScreenEngine* s)
-        : config{std::move(c)}, engine{e}, screen{s}, listener{&l} {}
+    Impl(Config c, AudioEngine& e, SessionListener& l, ScreenEngine* s, ScreenSound* sound)
+        : config{std::move(c)}, engine{e}, screen{s}, sound{sound}, listener{&l} {}
 
     void start() {
         rtc::WebSocket::Configuration wsConfig;
@@ -144,6 +145,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void endScreens() {
+        if (sound) {
+            sound->setSharing(false);
+            sound->setWatched(false);
+            sound->setSink({});
+        }
         if (!screen)
             return;
         screen->stopSharing();
@@ -218,6 +224,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.maxScreenKbps = data.value("max_screen_kbps", 0);
                 state.files = data.value("files", false);
                 state.maxWatched = std::clamp(data.value("max_watched", 1), 1, kMaxWatched);
+                state.screenSound = data.value("screen_sound", false);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
@@ -280,6 +287,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             const auto watchers = data.at("session_ids").get<std::set<std::uint32_t>>();
             if (screen)
                 screen->setWatched(!watchers.empty());
+            if (sound)
+                sound->setWatched(!watchers.empty());
             notify([&](auto& l) { l.onWatchersChanged(watchers); });
         } else if (type == "channel_message" || type == "private_message") {
             TextMessage message{data.at("from"), std::nullopt, data.at("text")};
@@ -382,6 +391,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         std::vector<std::shared_ptr<rtc::Track>> receiving;
         std::shared_ptr<rtc::Track> screenTrack;
         std::vector<std::shared_ptr<rtc::Track>> viewTracks;
+        std::shared_ptr<rtc::Track> soundTrack;
     };
 
     Media currentMedia() const {
@@ -458,13 +468,22 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     /// One stream for our screen and one for each that we can watch at once.
     void addScreens(Media& built) {
         int maxKbps = 0, views = 1;
+        bool withSound = false;
         {
             const std::lock_guard lock{stateMutex};
             maxKbps = state.maxScreenKbps;
             views = state.maxWatched;
+            withSound = state.screenSound;
         }
         if (!screen || maxKbps <= 0)
             return;
+        // After the microphone: the server takes the first audio we send for voice.
+        if (sound && withSound) {
+            rtc::Description::Audio audio{"screensound", rtc::Description::Direction::SendOnly};
+            audio.addOpusCodec(kOpusPayloadType);
+            audio.addSSRC(sound->ssrc(), "openspeak");
+            built.soundTrack = built.pc->addTrack(audio);
+        }
         screen->setMaxKbps(maxKbps);
         const auto add = [this, &built](const char* name, rtc::Description::Direction direction, auto&& receive) {
             rtc::Description::Video video{name, direction};
@@ -517,12 +536,15 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 views.push_back(sinkOf(track));
             screen->setSinks(sinkOf(current.screenTrack), std::move(views));
         }
+        if (sound)
+            sound->setSink(current.soundTrack ? sinkOf(current.soundTrack) : ScreenSound::PacketSink{});
         notify([](auto& l) { l.onVoiceConnected(); });
     }
 
     const Config config;
     AudioEngine& engine;
     ScreenEngine* const screen;
+    ScreenSound* const sound;
 
     std::recursive_mutex listenerMutex;  // Listeners may call back into the session.
     SessionListener* listener;
@@ -540,8 +562,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     bool stopped = false;
 };
 
-Session::Session(Config config, AudioEngine& engine, SessionListener& listener, ScreenEngine* screen)
-    : impl_{std::make_shared<Impl>(std::move(config), engine, listener, screen)} {
+Session::Session(Config config, AudioEngine& engine, SessionListener& listener, ScreenEngine* screen,
+                 ScreenSound* sound)
+    : impl_{std::make_shared<Impl>(std::move(config), engine, listener, screen, sound)} {
     impl_->start();
 }
 
@@ -566,18 +589,24 @@ void Session::setWhisper(const std::set<std::uint32_t>& users,
 void Session::setSharing(bool sharing) {
     if (impl_->screen && !sharing)
         impl_->screen->stopSharing();
+    if (impl_->sound && !sharing)
+        impl_->sound->setSharing(false);
     impl_->send("set_sharing", {{"sharing", sharing}});
 }
 
 void Session::watch(const std::vector<std::uint32_t>& sessionIds) {
     int most = 1;
+    bool sound = false;
     {
         const std::lock_guard lock{impl_->stateMutex};
         most = impl_->state.maxWatched;
+        sound = impl_->state.screenSound;
     }
     // Older servers know only one.
     if (most <= 1)
         impl_->send("watch", {{"session_id", sessionIds.empty() ? json{} : json(sessionIds.front())}});
+    else if (sound)
+        impl_->send("watch", {{"session_ids", sessionIds}, {"sound", true}});
     else
         impl_->send("watch", {{"session_ids", sessionIds}});
 }

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, VP9_PAYLOAD_TYPE,
-    WHISPERED, decode, encode,
+    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, ServerMessage, SessionId,
+    VP9_PAYLOAD_TYPE, WHISPERED, decode, encode,
 };
 use openspeak_server::{Config, FileRelay, app, store::Store};
 use str0m::change::SdpAnswer;
@@ -202,9 +202,13 @@ pub struct Client {
     rtc: Rtc,
     udp: UdpSocket,
     mic: Mid,
+    sound: Mid,
     screen: Mid,
     connected: bool,
     pub heard: Vec<Heard>,
+    /// The sound of screens: whose and what.
+    pub screen_heard: Vec<Heard>,
+    next_sound_seq: u64,
     /// How many of the packets heard so far were whispered.
     pub whispers: usize,
     /// Marks what is said from now on as whispered, see `ClientMessage::SetWhisper`.
@@ -242,6 +246,7 @@ impl Client {
         rtc.add_local_candidate(Candidate::host(udp.local_addr().unwrap(), "udp").unwrap());
         let mut sdp = rtc.sdp_api();
         let mic = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        let sound = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
         for _ in 0..2 {
             sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         }
@@ -269,9 +274,12 @@ impl Client {
             rtc,
             udp,
             mic,
+            sound,
             screen,
             connected: false,
             heard: vec![],
+            screen_heard: vec![],
+            next_sound_seq: 500,
             whispers: 0,
             whisper: None,
             next_seq: 1000,
@@ -345,6 +353,18 @@ impl Client {
         self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
     }
 
+    /// Sends a packet of the sound of the own screen.
+    pub fn play_screen_sound(&mut self, payload: &[u8]) {
+        let seq = self.next_sound_seq;
+        self.next_sound_seq += 1;
+        let timestamp = (seq * 960) as u32;
+        let packet =
+            RtpWrite::new(OPUS_PAYLOAD_TYPE.into(), seq.into(), timestamp, Instant::now(), payload);
+        let mut api = self.rtc.direct_api();
+        api.stream_tx_by_mid(self.sound, None).unwrap().write_rtp(packet);
+        self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+    }
+
     /// Sends one packet of video, with the VP9 header that keyframes or other pictures have.
     pub fn show(&mut self, keyframe: bool, content: &[u8]) {
         let seq = self.next_frame;
@@ -391,6 +411,10 @@ impl Client {
                     match p.header.csrc_count {
                         1 => {}
                         2 if p.header.csrc[1] == WHISPERED => self.whispers += 1,
+                        2 if p.header.csrc[1] == SCREEN_SOUND => {
+                            self.screen_heard.push((p.header.csrc[0], p.payload.to_vec()));
+                            continue;
+                        }
                         _ => panic!("unexpected sources: {:?}", p.header),
                     }
                     self.heard.push((p.header.csrc[0], p.payload.to_vec()));

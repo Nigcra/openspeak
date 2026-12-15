@@ -35,6 +35,7 @@ The order puts technical risk first. Each step should leave something usable.
    - keys for muting the microphone and the sound that work in every program
 
    All of these are done in 0.1.1.
+   In 0.1.2: sharing the sound of a screen, with a volume for each screen while watching (done).
 
    Then: encoding screens on the graphics card.
 8. **Web client**: talking, listening and writing in the browser, without installing

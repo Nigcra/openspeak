@@ -18,6 +18,7 @@
 #include "app/settings.hpp"
 #include "core/file_transfer.hpp"
 #include "core/screen_engine.hpp"
+#include "core/screen_sound.hpp"
 #include "core/session.hpp"
 
 namespace openspeak::app {
@@ -104,7 +105,13 @@ public:
     bool mayShare() const;
     /// Lets the others in our channel watch. Ends when we change the channel, are not allowed
     /// to any more, or lose the connection.
-    void startSharing(const ScreenEngine::Quality& quality);
+    /// With `sound`, the sound recorded into screenSound() is shared as well.
+    void startSharing(const ScreenEngine::Quality& quality, bool sound = false);
+    ScreenSound& screenSound() { return sound_; }
+    /// How loud the sound of somebody's screen is played. Kept across connections.
+    int screenVolumeOf(const User& user) const;
+    bool screenMutedOf(const User& user) const;
+    void setScreenVolumeOf(const User& user, int percent, bool muted);
     void stopSharing();
     bool sharing() const { return wantsToShare_; }
     const std::set<std::uint32_t>& watchers() const { return watchers_; }
@@ -189,6 +196,7 @@ private:
     void checkWhisper();
     void checkWatching();
     void endSharing();
+    void applyScreenVolume(const User& user);
     void endScreens();
     void onPicture(std::uint32_t sharer, const VideoFrame& frame);
     void onWelcome(const ServerState& server);
@@ -263,6 +271,8 @@ private:
     int attempts_ = 0;
 
     ScreenEngine screen_;
+    ScreenSound sound_;
+    bool soundWanted_ = false;
     std::unique_ptr<Listener> listener_;
     std::unique_ptr<Session> session_;  // After the listener: it must go first.
     std::optional<Audio::Use> audioUse_;

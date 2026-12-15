@@ -38,6 +38,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       sounds_{audio_, connection_},
       font_{QApplication::font()},
       capture_{connection_.screen()},
+      soundCapture_{connection_.screenSound()},
       pages_{new QStackedWidget},
       connectPage_{new ConnectPage{settings_}},
       serverPage_{new ServerPage{connection_, audio_}},
@@ -87,8 +88,13 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(serverPage_, &ServerPage::settingsRequested, this, &MainWindow::openSettings);
     connect(serverPage_, &ServerPage::shareRequested, this, &MainWindow::askWhatToShare);
     connect(&connection_, &Connection::sharingChanged, this, [this] {
-        if (!connection_.sharing())
+        if (!connection_.sharing()) {
             capture_.stop();
+            soundCapture_.stop();
+        }
+    });
+    connect(&soundCapture_, &SoundCapture::failed, this, [this](const QString& reason) {
+        serverPage_->log(tr("The sound of your screen is not shared: %1").arg(reason));
     });
     connect(&capture_, &ScreenCapture::failed, this, [this](const QString& reason) {
         connection_.stopSharing();
@@ -237,10 +243,13 @@ void MainWindow::askWhatToShare() {
     ShareDialog dialog{ScreenCapture::sources(), this};
     if (dialog.exec() != QDialog::Accepted)
         return;
-    connection_.startSharing(dialog.quality());
+    connection_.startSharing(dialog.quality(), dialog.sound());
     // The connection may have ended while the window was open.
-    if (connection_.sharing())
+    if (connection_.sharing()) {
         capture_.start(dialog.source(), dialog.quality().fps);
+        if (dialog.sound())
+            soundCapture_.start(dialog.source());
+    }
 }
 
 ScreenWindow* MainWindow::newScreenWindow() {
@@ -254,6 +263,11 @@ ScreenWindow* MainWindow::newScreenWindow() {
     });
     connect(window, &ScreenWindow::stopRequested, this,
             [this](std::uint32_t sharer) { connection_.stopWatching(sharer); });
+    connect(window, &ScreenWindow::volumeChanged, this, [this](std::uint32_t sharer, int percent, bool muted) {
+        const auto& users = connection_.server().users;
+        if (const auto user = users.find(sharer); user != users.end())
+            connection_.setScreenVolumeOf(user->second, percent, muted);
+    });
     connect(window, &ScreenWindow::togetherRequested, this, [this](bool together) {
         settings_.screensTogether = together;
         settings_.save();
@@ -309,6 +323,10 @@ void MainWindow::showWatching() {
     }
     for (std::size_t i = 0; i < screenWindows_.size(); ++i) {
         auto& window = *screenWindows_[i];
+        for (const auto& screen : plan[i])
+            if (const auto user = users.find(screen.sharer); user != users.end())
+                window.setVolume(screen.sharer, connection_.screenVolumeOf(user->second),
+                                 connection_.screenMutedOf(user->second));
         window.setScreens(plan[i], together);
         for (const auto& screen : plan[i])
             if (const auto picture = pictures_.find(screen.sharer); picture != pictures_.end())

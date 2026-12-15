@@ -96,6 +96,8 @@ struct Session {
     /// Whose screen they see. Always somebody who is sharing in the same channel.
     /// In the order asked for, at most [`MAX_WATCHED`].
     watching: Vec<SessionId>,
+    /// Whether they want the sound of the screens they watch. Older clients do not.
+    watch_sound: bool,
     /// Where they were before they were moved to the AFK channel. Forgotten when they move.
     back_to: Option<ChannelId>,
     /// The last `Watchers` message, to send only changes.
@@ -242,6 +244,7 @@ impl Hub {
             ip,
             whisper: None,
             watching: Vec::new(),
+            watch_sound: false,
             back_to: None,
             watchers: Vec::new(),
             permissions: None,
@@ -261,6 +264,7 @@ impl Hub {
             max_screen_kbps: state.max_screen_kbps(self.max_screen_kbps),
             files: self.relay.is_some(),
             max_watched: MAX_WATCHED as u32,
+            screen_sound: true,
         });
         self.settle(&mut state);
         Ok(id)
@@ -474,7 +478,7 @@ impl Hub {
     }
 
     /// Those that cannot be watched are left out, which is refused afterwards.
-    pub fn watch(&self, id: SessionId, sharers: &[SessionId]) -> Result<(), Refusal> {
+    pub fn watch(&self, id: SessionId, sharers: &[SessionId], sound: bool) -> Result<(), Refusal> {
         if sharers.len() > MAX_WATCHED {
             return Err(refuse(ErrorCode::InvalidRequest, "too many screens at once"));
         }
@@ -495,6 +499,7 @@ impl Hub {
         let missing = possible.len() != sharers.len();
         if let Some(session) = state.sessions.get_mut(&id) {
             session.watching = possible;
+            session.watch_sound = sound;
         }
         self.update_route(&state, id);
         self.settle(&mut state);
@@ -1100,7 +1105,9 @@ impl State {
             may_hear: !user.deafened,
             whisper,
             sharing: user.sharing,
+            screen_sound: user.sharing && !user.silenced,
             watching: session.watching.clone(),
+            hear_screens: session.watch_sound && !user.deafened,
         }
     }
 }

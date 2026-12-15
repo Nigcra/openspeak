@@ -77,9 +77,10 @@ public:
     void push(RtpPacket packet, float volumeOfNewSpeaker, double now) {
         const std::lock_guard lock{mutex_};
         const auto speaker = packet.speaker.value_or(0);
-        if (speaker != speaker_) {
+        if (speaker != speaker_ || packet.screenSound != screen_) {
             jitter_.reset();
             speaker_ = speaker;
+            screen_ = packet.screenSound;
             volume_ = volumeOfNewSpeaker;
             decoderStale_ = true;
         }
@@ -88,15 +89,16 @@ public:
         jitter_.push(std::move(packet), now);
     }
 
-    void setVolume(std::uint32_t speaker, float volume) {
+    void setVolume(std::uint32_t speaker, bool screen, float volume) {
         const std::lock_guard lock{mutex_};
-        if (speaker == speaker_)
+        if (speaker == speaker_ && screen == screen_)
             volume_ = volume;
     }
 
+    /// Who is speaking here. Not for the sound of a screen.
     std::optional<AudioEngine::Speaker> speaker(double now) const {
         const std::lock_guard lock{mutex_};
-        if (speaker_ == 0 || now - lastPacketMs_ > kSpeakerTimeoutMs)
+        if (speaker_ == 0 || screen_ || now - lastPacketMs_ > kSpeakerTimeoutMs)
             return std::nullopt;
         return AudioEngine::Speaker{speaker_, whispering_, jitter_.stats()};
     }
@@ -158,6 +160,7 @@ private:
     mutable std::mutex mutex_;  // Held only for moments, never while decoding.
     JitterBuffer jitter_;
     std::uint32_t speaker_ = 0;
+    bool screen_ = false;
     float volume_ = 1;
     double lastPacketMs_ = 0;
     bool whispering_ = false;
@@ -375,6 +378,7 @@ struct AudioEngine::Impl {
     std::vector<Stream> streams;
     std::mutex volumesMutex;
     std::unordered_map<std::uint32_t, float> volumes;
+    std::unordered_map<std::uint32_t, float> screenVolumes;
     std::array<float, 2> softClipState{};
 
     std::jthread encoderThread;  // Last, so that it stops before anything it uses is gone.
@@ -398,8 +402,8 @@ void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
     float volume = 1;
     {
         const std::lock_guard lock{impl_->volumesMutex};
-        if (const auto it = impl_->volumes.find(packet->speaker.value_or(0));
-            it != impl_->volumes.end())
+        const auto& volumes = packet->screenSound ? impl_->screenVolumes : impl_->volumes;
+        if (const auto it = volumes.find(packet->speaker.value_or(0)); it != volumes.end())
             volume = it->second;
     }
     impl_->streams[slot].push(std::move(*packet), volume, impl_->config.clock());
@@ -440,7 +444,16 @@ void AudioEngine::setUserVolume(std::uint32_t sessionId, float volume) {
         impl_->volumes[sessionId] = volume;
     }
     for (auto& stream : impl_->streams)
-        stream.setVolume(sessionId, volume);
+        stream.setVolume(sessionId, false, volume);
+}
+
+void AudioEngine::setScreenVolume(std::uint32_t sessionId, float volume) {
+    {
+        const std::lock_guard lock{impl_->volumesMutex};
+        impl_->screenVolumes[sessionId] = volume;
+    }
+    for (auto& stream : impl_->streams)
+        stream.setVolume(sessionId, true, volume);
 }
 
 std::size_t AudioEngine::slots() const { return impl_->streams.size(); }

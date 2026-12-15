@@ -4,8 +4,11 @@
 #include <QWidget>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
+
+class QHBoxLayout;
 
 namespace openspeak::app {
 
@@ -30,6 +33,10 @@ public:
     QImage picture(std::optional<std::uint32_t> sharer = std::nullopt) const;
     /// Where each screen is drawn, in the order of screens().
     std::vector<QRect> tiles() const;
+    /// How loud the sound of a screen is played, in percent, and whether not at all.
+    void setVolume(std::uint32_t sharer, int percent, bool muted);
+    int volume(std::uint32_t sharer) const;
+    bool muted(std::uint32_t sharer) const;
 
 Q_SIGNALS:
     /// The window was closed: none of its screens is wanted any more.
@@ -37,6 +44,7 @@ Q_SIGNALS:
     void stopRequested(std::uint32_t sharer);
     /// All screens in one window, or each in its own.
     void togetherRequested(bool together);
+    void volumeChanged(std::uint32_t sharer, int percent, bool muted);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -44,14 +52,27 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
+    struct Volume {
+        int percent = 100;
+        bool muted = false;
+    };
+
     void toggleFullScreen();
+    /// Where the pictures go: all but the bar below them.
+    QRect area() const;
+    /// A volume control for each screen.
+    void buildBar();
     void updateTitle();
     /// The screen under a point, if any.
     std::optional<std::size_t> tileAt(const QPoint& point) const;
 
     std::vector<Screen> screens_;
+    std::map<std::uint32_t, Volume> volumes_;
+    QWidget* bar_;
+    QHBoxLayout* barLayout_;
     std::vector<QImage> pictures_;
     bool together_ = true;
     /// One screen of several shown large, after a double click on it.

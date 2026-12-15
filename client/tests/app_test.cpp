@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QCryptographicHash>
@@ -908,6 +909,73 @@ private Q_SLOTS:
         QVERIFY(a.connection().whisperChannels().empty() && bar->isHidden());
     }
 
+    void screensAreHeard() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        for (auto* w : {&a, &b})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        QTRY_VERIFY(b.item(QStringLiteral("Anna")));
+        QVERIFY(b.connection().server().screenSound);
+        // No sounds about people coming in between.
+        auto quiet = b.settings();
+        quiet.soundPercent = 0;
+        b.sounds().apply(quiet);
+        std::vector<float> out(kSampleRate / 100);
+        const auto drain = [&] {
+            for (int i = 0; i < 100; ++i)
+                b.audio().engine().render(out);
+        };
+        drain();
+
+        a.connection().startSharing({}, true);
+        QTRY_VERIFY(b.connection().mayWatch(*a.connection().self()));
+        const auto anna = a.connection().self()->sessionId;
+        b.connection().watch(anna);
+        QTRY_VERIFY(a.connection().screenSound().wanted());
+        QTRY_VERIFY(b.screenWindow().isVisible());
+
+        // Anna's computer plays a tone, in real time, and Ben listens.
+        std::size_t played = 0;
+        const auto loudest = [&](int blocks) {
+            float result = -120;
+            std::vector<float> stereo(2 * kSampleRate / 100);
+            for (int i = 0; i < blocks; ++i) {
+                for (std::size_t j = 0; j < stereo.size() / 2; ++j, ++played) {
+                    const float sample = 0.3f * std::sin(2 * 3.14159265f * 440.0f * static_cast<float>(played) / kSampleRate);
+                    stereo[2 * j] = stereo[2 * j + 1] = sample;
+                }
+                a.connection().screenSound().submit(stereo);
+                b.audio().engine().render(out);
+                result = std::max(result, levelDb(out));
+                QTest::qWait(10);
+            }
+            return result;
+        };
+        QVERIFY2(loudest(80) > -30, "Ben does not hear Anna's screen");
+        QVERIFY(b.audio().engine().speakers().empty());
+
+        // Off in the window, and so it stays.
+        auto* mute = b.screenWindow().findChild<QToolButton*>(QStringLiteral("screenMute"));
+        auto* slider = b.screenWindow().findChild<QSlider*>(QStringLiteral("screenVolume"));
+        QVERIFY(mute && slider);
+        mute->click();
+        loudest(20);
+        QVERIFY2(loudest(60) < -60, "the screen is still heard");
+        const auto& user = b.connection().server().users.at(anna);
+        QVERIFY(b.connection().screenMutedOf(user));
+        mute->click();
+        slider->setValue(50);
+        QCOMPARE(b.connection().screenVolumeOf(user), 50);
+        QVERIFY(!b.connection().screenMutedOf(user));
+        slider->setValue(100);
+        picture(b.screenWindow(), QStringLiteral("28-screen-sound"));
+
+        // Nothing once sharing has ended.
+        a.connection().stopSharing();
+        QTRY_VERIFY(!a.connection().screenSound().wanted());
+    }
+
     void peopleShareScreens() {
         Window a, b;
         a.login(port_, QStringLiteral("Anna"));
@@ -1094,6 +1162,10 @@ private Q_SLOTS:
         dialog.findChild<QListWidget*>()->setCurrentRow(2);
         QCOMPARE(dialog.quality().fps, 15);
         QCOMPARE(dialog.quality().maxHeight, 1080);
+        // Nobody shares their sound by mistake.
+        QVERIFY(!dialog.sound());
+        dialog.findChild<QCheckBox*>("shareSound")->click();
+        QVERIFY(dialog.sound());
         dialog.findChild<QComboBox*>("quality")->setCurrentIndex(2);
         dialog.findChild<QComboBox*>("resolution")->setCurrentIndex(1);
         QCOMPARE(dialog.source().name, sources[2].name);
@@ -1106,6 +1178,7 @@ private Q_SLOTS:
         ShareDialog again{sources};
         QCOMPARE(again.quality().fps, 60);
         QCOMPARE(again.quality().maxHeight, 1440);
+        QVERIFY(again.sound());
         QSettings{}.remove(QStringLiteral("share"));
     }
 

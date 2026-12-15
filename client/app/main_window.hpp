@@ -15,6 +15,7 @@
 #include "app/away.hpp"
 #include "app/connection.hpp"
 #include "app/screen_capture.hpp"
+#include "app/sound_capture.hpp"
 #include "app/settings.hpp"
 #include "app/sounds.hpp"
 #include "app/updates.hpp"
@@ -85,6 +86,7 @@ private:
     QFont font_;  ///< Of the system, which the chosen text size is a share of.
     bool wasOnline_ = false;
     ScreenCapture capture_;
+    SoundCapture soundCapture_;
     /// Never fewer than one. Those not needed are hidden, not destroyed, as they may be
     /// what asked for the change.
     std::vector<std::unique_ptr<ScreenWindow>> screenWindows_;

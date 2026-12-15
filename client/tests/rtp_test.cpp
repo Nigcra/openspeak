@@ -47,6 +47,19 @@ TEST_CASE("whispers are marked in the packet") {
     REQUIRE(received);
     CHECK(received->speaker == 42);
     CHECK(received->whispered);
+    CHECK_FALSE(received->screenSound);
+}
+
+TEST_CASE("the sound of screens is marked apart from voice") {
+    const auto received = parseRtp(bytes({0x82, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,  // two CSRCs
+                                          0, 0, 0, 42, 0, 0, 0, 2, 9}));
+    REQUIRE(received);
+    CHECK(received->speaker == 42);
+    CHECK(received->screenSound);
+    CHECK_FALSE(received->whispered);
+    const auto again = parseRtp(serializeRtp(*received));
+    REQUIRE(again);
+    CHECK((again->speaker == 42 && again->screenSound && again->payload == received->payload));
 }
 
 TEST_CASE("RTP optional parts are skipped") {

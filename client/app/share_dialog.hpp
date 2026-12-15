@@ -4,6 +4,7 @@
 
 #include "app/screen_capture.hpp"
 
+class QCheckBox;
 class QComboBox;
 class QListWidget;
 
@@ -18,12 +19,15 @@ public:
 
     ScreenCapture::Source source() const;
     ScreenEngine::Quality quality() const;
+    /// Whether to share the sound as well.
+    bool sound() const;
 
 private:
     QList<ScreenCapture::Source> sources_;
     QListWidget* list_;
     QComboBox* quality_;
     QComboBox* resolution_;
+    QCheckBox* sound_;
 };
 
 }  // namespace openspeak::app

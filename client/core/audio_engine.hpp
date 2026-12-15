@@ -72,6 +72,8 @@ public:
     void setMicrophoneGain(float gain);
     void setOutputVolume(float volume);
     void setUserVolume(std::uint32_t sessionId, float volume);
+    /// The same for the sound of the screen that somebody shares.
+    void setScreenVolume(std::uint32_t sessionId, float volume);
 
     std::size_t slots() const;
     std::uint32_t ssrc() const;

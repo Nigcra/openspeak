@@ -13,6 +13,9 @@ inline constexpr std::uint8_t kOpusPayloadType = 111;
 inline constexpr std::uint8_t kVp9PayloadType = 98;
 /// Video that the server sends again, see RFC 4588.
 inline constexpr std::uint8_t kVp9RepairPayloadType = 99;
+/// Second CSRCs the server puts on packets, see RtpPacket.
+inline constexpr std::uint32_t kWhisperedMark = 1;
+inline constexpr std::uint32_t kScreenSoundMark = 2;
 
 struct RtpPacket {
     std::uint8_t payloadType = kOpusPayloadType;
@@ -22,8 +25,10 @@ struct RtpPacket {
     bool marker = false;
     /// First CSRC. The server puts the session id of the speaker here.
     std::optional<std::uint32_t> speaker;
-    /// Whether the server put a second CSRC there: the speaker has chosen who hears this.
+    /// Whether the server marked it with a second CSRC: the speaker has chosen who hears this.
     bool whispered = false;
+    /// The other mark: this is the sound of the screen that `speaker` shares.
+    bool screenSound = false;
     /// Only for sending: marks the packet for those chosen with Session::setWhisper.
     std::optional<std::uint32_t> whisperId;
     std::vector<std::uint8_t> payload;

@@ -8,6 +8,17 @@ use std::time::{Duration, Instant};
 
 use openspeak_protocol::SessionId;
 
+/// What a slot carries: the voice of a session, or the sound of its screen.
+pub type SourceId = u64;
+
+pub fn voice_of(session: SessionId) -> SourceId {
+    u64::from(session)
+}
+
+pub fn screen_sound_of(session: SessionId) -> SourceId {
+    1 << 32 | u64::from(session)
+}
+
 /// A slot silent for this long may be handed to another speaker.
 const STEAL_AFTER: Duration = Duration::from_millis(300);
 /// After this much silence the sequence is closed up, so that packets withheld
@@ -60,7 +71,7 @@ struct Slot {
 
 #[derive(Debug, Clone, Copy)]
 struct Source {
-    speaker: SessionId,
+    speaker: SourceId,
     stretch: u64,
     seq_offset: i64,
     ts_offset: u32,
@@ -89,7 +100,7 @@ impl SlotMap {
     /// or the packet is older than the point where the stream was re-anchored.
     pub fn rewrite(
         &mut self,
-        speaker: SessionId,
+        speaker: SourceId,
         stretch: u64,
         seq: u64,
         timestamp: u32,
@@ -141,7 +152,7 @@ impl SlotMap {
         Some(Rewritten { slot: index, seq: out_seq, timestamp: out_ts, restarted })
     }
 
-    fn slot_for(&self, speaker: SessionId, now: Instant) -> Option<usize> {
+    fn slot_for(&self, speaker: SourceId, now: Instant) -> Option<usize> {
         let held = |s: &Slot| s.source.is_some_and(|src| src.speaker == speaker);
         if let Some(i) = self.slots.iter().position(held) {
             return Some(i);

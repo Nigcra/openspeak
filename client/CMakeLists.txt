@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(openspeak-client VERSION 0.1.1 LANGUAGES CXX)
+project(openspeak-client VERSION 0.1.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +25,7 @@ add_library(openspeak_core STATIC
     core/profile.cpp
     core/rtp.cpp
     core/screen_engine.cpp
+    core/screen_sound.cpp
     core/session.cpp
     core/time_stretch.cpp
     core/video_codec.cpp

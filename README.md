@@ -20,7 +20,8 @@ its own voice server and native clients.
 - Whispering to chosen people or channels while a key is held, without the own channel hearing it
 - Screen sharing: whole screens or single windows at up to 60 frames per second and 1440p, for
   those in the channel who want to watch; up to four at once, side by side or in windows of
-  their own
+  their own. Their sound can be shared too, with a volume of its own for each viewer (Windows 10
+  2004 and later)
 - Files directly between clients, encrypted from end to end; through the server's relay when
   there is no direct way, and never stored there
 - Away detection: whoever leaves the computer alone for a while is shown as away and moved to

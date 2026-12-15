@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -45,6 +46,11 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
     const QSettings settings;
     quality_->setCurrentIndex(std::max(0, quality_->findData(settings.value("share/fps", 15).toInt())));
     resolution_->setCurrentIndex(std::max(0, resolution_->findData(settings.value("share/height", 1080).toInt())));
+    sound_ = new QCheckBox{tr("Share sound")};
+    sound_->setObjectName("shareSound");
+    sound_->setToolTip(tr("Of a window, the sound of its program. Of a whole screen, everything your "
+                          "computer plays except OpenSpeak."));
+    sound_->setChecked(settings.value("share/sound", false).toBool());
 
     auto* hint = new QLabel{tr("Everybody in your channel can watch, including whoever joins it later. "
                                "Sharing ends when you change the channel.")};
@@ -61,10 +67,12 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
     auto* form = new QFormLayout;
     form->addRow(tr("Optimize for"), quality_);
     form->addRow(tr("Sharpness"), resolution_);
+    form->addRow(QString{}, sound_);
     connect(this, &QDialog::accepted, this, [this] {
         QSettings settings;
         settings.setValue("share/fps", quality_->currentData());
         settings.setValue("share/height", resolution_->currentData());
+        settings.setValue("share/sound", sound_->isChecked());
     });
     auto* layout = new QVBoxLayout{this};
     layout->addWidget(list_, 1);
@@ -76,6 +84,8 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
 ScreenCapture::Source ShareDialog::source() const {
     return sources_.value(list_->currentRow());
 }
+
+bool ShareDialog::sound() const { return sound_->isChecked(); }
 
 ScreenEngine::Quality ShareDialog::quality() const {
     ScreenEngine::Quality quality;

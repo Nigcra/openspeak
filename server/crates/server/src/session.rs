@@ -172,9 +172,9 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
             server.hub.set_whisper(id, whisper, session_ids, channel_ids)
         }
         ClientMessage::SetSharing { sharing } => server.hub.set_sharing(id, sharing),
-        ClientMessage::Watch { session_id, session_ids } => {
+        ClientMessage::Watch { session_id, session_ids, sound } => {
             let sharers = session_ids.unwrap_or_else(|| session_id.into_iter().collect());
-            server.hub.watch(id, &sharers)
+            server.hub.watch(id, &sharers, sound)
         }
         ClientMessage::SendChannelMessage { channel_id, text } => {
             server.hub.write_to_channel(id, channel_id, &text)

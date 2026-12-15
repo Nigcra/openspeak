@@ -13,6 +13,7 @@
 
 #include "core/audio_engine.hpp"
 #include "core/rtp.hpp"
+#include "core/screen_sound.hpp"
 #include "core/voice_gate.hpp"
 
 using namespace openspeak;
@@ -318,4 +319,72 @@ TEST_CASE("voice is played on both sides") {
     }
     CHECK(leftDb == doctest::Approx(-15).epsilon(0.15));
     CHECK(rightDb == doctest::Approx(leftDb).epsilon(0.01));
+}
+
+TEST_CASE("the sound of a screen is played apart from the voice of who shares it") {
+    // The sharer: a tone on the left only.
+    ScreenSound sound;
+    std::vector<std::vector<std::byte>> sent;
+    sound.setSink([&](const std::vector<std::byte>& packet) { sent.push_back(packet); });
+    std::vector<float> stereo(2 * 960);
+    const auto play = [&](int frames) {
+        for (int n = 0; n < frames; ++n) {
+            const auto left = tone(0.25f, static_cast<std::size_t>(n) * 2 * kBlock);
+            const auto more = tone(0.25f, static_cast<std::size_t>(n) * 2 * kBlock + kBlock);
+            for (std::size_t i = 0; i < 2 * kBlock; ++i)
+                stereo[2 * i] = i < kBlock ? left[i] : more[i - kBlock];
+            sound.submit(stereo);
+        }
+    };
+    play(3);
+    CHECK(sent.empty());  // Not shared, not watched.
+    sound.setSharing(true);
+    play(3);
+    CHECK(sent.empty());
+    sound.setWatched(true);
+    // In pieces of any size.
+    sound.submit(std::span{stereo}.first(100));
+    sound.submit(std::span{stereo}.subspan(100));
+    CHECK(sent.size() == 1);
+    sent.clear();
+    play(10);
+    REQUIRE(sent.size() == 10);
+    CHECK(sound.packetsSent() == 11);
+
+    // What the server makes of it, on its way to somebody who watches.
+    const auto receive = [&](AudioEngine& receiver) {
+        for (const auto& bytes : sent) {
+            auto packet = parseRtp(bytes);
+            REQUIRE(packet);
+            packet->speaker = 9;
+            packet->screenSound = true;
+            receiver.receive(0, serializeRtp(*packet));
+        }
+        std::this_thread::sleep_for(50ms);
+        float leftDb = -120, rightDb = -120;
+        std::vector<float> out(2 * kBlock), left(kBlock), right(kBlock);
+        for (int i = 0; i < 12; ++i) {
+            receiver.renderStereo(out);
+            for (std::size_t j = 0; j < kBlock; ++j)
+                std::tie(left[j], right[j]) = std::pair{out[2 * j], out[2 * j + 1]};
+            leftDb = std::max(leftDb, levelDb(left));
+            rightDb = std::max(rightDb, levelDb(right));
+        }
+        return std::pair{leftDb, rightDb};
+    };
+    {
+        AudioEngine receiver{unprocessed()};
+        // The voice volume of the sharer does not matter.
+        receiver.setUserVolume(9, 0);
+        const auto [leftDb, rightDb] = receive(receiver);
+        CHECK(leftDb == doctest::Approx(-15).epsilon(0.15));
+        CHECK(rightDb < leftDb - 20);
+        // Nobody is shown as speaking.
+        CHECK(receiver.speakers().empty());
+    }
+    {
+        AudioEngine receiver{unprocessed()};
+        receiver.setScreenVolume(9, 0);
+        CHECK(receive(receiver).first < -60);
+    }
 }

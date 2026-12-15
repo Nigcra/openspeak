@@ -2,6 +2,7 @@
 
 #include "app/chat.hpp"
 
+#include <QSettings>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -69,6 +70,7 @@ struct Connection::Listener : SessionListener {
             c.server_.users[user.sessionId] = user;
             c.audio_.engine().setUserVolume(user.sessionId,
                                             static_cast<float>(c.volumeOf(user)) / 100);
+            c.applyScreenVolume(user);
             Q_EMIT c.serverChanged();
             Q_EMIT c.userJoined(user);
         });
@@ -89,6 +91,7 @@ struct Connection::Listener : SessionListener {
             if (self && user.sharing && !before.sharing && c.wantsToShare_) {
                 c.shareRequested_ = false;
                 c.screen_.share(c.quality_);
+                c.sound_.setSharing(c.soundWanted_);
             }
             // While another start is on its way, this is only the end of the previous one.
             if (self && !user.sharing && before.sharing && !c.shareRequested_)
@@ -260,10 +263,11 @@ bool Connection::mayShare() const {
     return voiceReady_ && screensSupported() && user && can(permission::kShareScreen, user->channelId);
 }
 
-void Connection::startSharing(const ScreenEngine::Quality& quality) {
+void Connection::startSharing(const ScreenEngine::Quality& quality, bool sound) {
     if (!session_ || !mayShare())
         return;
     quality_ = quality;
+    soundWanted_ = sound && server_.screenSound;
     wantsToShare_ = shareRequested_ = true;
     session_->setSharing(true);
     Q_EMIT sharingChanged();
@@ -277,6 +281,8 @@ void Connection::stopSharing() {
 
 void Connection::endSharing() {
     screen_.stopSharing();
+    sound_.setSharing(false);
+    soundWanted_ = false;
     shareRequested_ = false;
     watchers_.clear();
     if (std::exchange(wantsToShare_, false))
@@ -795,6 +801,32 @@ void Connection::setVolumeOf(const User& user, int percent) {
     audio_.engine().setUserVolume(user.sessionId, static_cast<float>(percent) / 100);
 }
 
+namespace {
+QString screenVolumeKey(const User& user) {
+    return QStringLiteral("screenVolumes/") + QString::fromStdString(user.nickname).toUtf8().toHex();
+}
+}  // namespace
+
+int Connection::screenVolumeOf(const User& user) const {
+    return QSettings{}.value(screenVolumeKey(user) + QStringLiteral("/percent"), 100).toInt();
+}
+
+bool Connection::screenMutedOf(const User& user) const {
+    return QSettings{}.value(screenVolumeKey(user) + QStringLiteral("/muted"), false).toBool();
+}
+
+void Connection::setScreenVolumeOf(const User& user, int percent, bool muted) {
+    QSettings settings;
+    settings.setValue(screenVolumeKey(user) + QStringLiteral("/percent"), percent);
+    settings.setValue(screenVolumeKey(user) + QStringLiteral("/muted"), muted);
+    applyScreenVolume(user);
+}
+
+void Connection::applyScreenVolume(const User& user) {
+    const float volume = screenMutedOf(user) ? 0.0f : static_cast<float>(screenVolumeOf(user)) / 100;
+    audio_.engine().setScreenVolume(user.sessionId, volume);
+}
+
 void Connection::start() {
     session_.reset();
     clearWhisper();  // Ids only mean something within one connection.
@@ -805,7 +837,7 @@ void Connection::start() {
     accepted_.clear();
     listener_ = std::make_unique<Listener>(*this);
     try {
-        session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_);
+        session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_, &sound_);
     } catch (const std::exception& e) {
         onClosed({CloseReason::Unreachable, {}, e.what()});
     }
@@ -841,8 +873,10 @@ void Connection::onWelcome(const ServerState& server) {
     log::info("welcome from \"" + server.serverName + "\": " + std::to_string(server.users.size()) +
               " user(s), " + std::to_string(server.channels.size()) + " channel(s)");
     attempts_ = 0;
-    for (const auto& [id, user] : server_.users)
+    for (const auto& [id, user] : server_.users) {
         audio_.engine().setUserVolume(id, static_cast<float>(volumeOf(user)) / 100);
+        applyScreenVolume(user);
+    }
     setState(State::Online);
     Q_EMIT serverChanged();
     if (muted_ || deafened_ || away_)

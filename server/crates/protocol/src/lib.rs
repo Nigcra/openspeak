@@ -15,6 +15,8 @@ pub const MAX_WATCHED: usize = 4;
 
 /// Second CSRC of packets that are whispered to the receiver.
 pub const WHISPERED: u32 = 1;
+/// Second CSRC of the sound of a shared screen, which the first CSRC is sharing.
+pub const SCREEN_SOUND: u32 = 2;
 
 /// Identifies one connection. Also sent as the RTP CSRC of forwarded packets,
 /// which is how receivers know who is speaking.
@@ -137,12 +139,15 @@ pub enum ClientMessage {
         sharing: bool,
     },
     /// Whose screens to receive: `session_ids`, at most [`MAX_WATCHED`] of them, or with older
-    /// clients `session_id` for one. Neither for none.
+    /// clients `session_id` for one. Neither for none. With `sound`, their sound as well, if
+    /// they share it.
     Watch {
         #[serde(default)]
         session_id: Option<SessionId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_ids: Option<Vec<SessionId>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sound: bool,
     },
     /// Fails if the sender has just been moved elsewhere, so that nothing ends up in a
     /// channel it was not meant for.
@@ -261,6 +266,10 @@ pub enum ServerMessage {
         /// allow one.
         #[serde(default)]
         max_watched: u32,
+        /// Whether a second audio section in the media offer carries the sound of the own
+        /// screen. Older servers would take it for voice.
+        #[serde(default)]
+        screen_sound: bool,
     },
     MediaAnswer {
         sdp: String,

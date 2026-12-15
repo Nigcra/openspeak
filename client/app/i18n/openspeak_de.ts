@@ -483,6 +483,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Diese Version überspringen</translation>
     </message>
     <message>
+        <source>The sound of your screen is not shared: %1</source>
+        <translation>Der Ton deines Bildschirms wird nicht geteilt: %1</translation>
+    </message>
+    <message>
         <source>Your screen is not shared any more: %1</source>
         <translation>Dein Bildschirm wird nicht mehr geteilt: %1</translation>
     </message>
@@ -604,6 +608,22 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 </context>
 <context>
     <name>openspeak::app::ScreenWindow</name>
+    <message>
+        <source>Sound of the screen off</source>
+        <translation>Ton des Bildschirms aus</translation>
+    </message>
+    <message>
+        <source>Sound of the screen of %1 off</source>
+        <translation>Ton des Bildschirms von %1 aus</translation>
+    </message>
+    <message>
+        <source>Volume of the screen of %1</source>
+        <translation>Lautstärke des Bildschirms von %1</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <translation type="unfinished">%1 %</translation>
+    </message>
     <message>
         <source>Screen of %1 (F11: full screen)</source>
         <translation>Bildschirm von %1 (F11: Vollbild)</translation>
@@ -1301,6 +1321,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Bis 1440p</translation>
     </message>
     <message>
+        <source>Share sound</source>
+        <translation>Ton teilen</translation>
+    </message>
+    <message>
+        <source>Of a window, the sound of its program. Of a whole screen, everything your computer plays except OpenSpeak.</source>
+        <translation>Bei einem Fenster der Ton seines Programms. Bei einem ganzen Bildschirm alles, was dein Computer abspielt, außer OpenSpeak.</translation>
+    </message>
+    <message>
         <source>Everybody in your channel can watch, including whoever joins it later. Sharing ends when you change the channel.</source>
         <translation>Alle in deinem Channel können zuschauen, auch wer später dazukommt. Das Teilen endet, wenn du den Channel wechselst.</translation>
     </message>
@@ -1319,6 +1347,21 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Sharpness</source>
         <translation>Schärfe</translation>
+    </message>
+</context>
+<context>
+    <name>openspeak::app::SoundCapture</name>
+    <message>
+        <source>Windows does not let OpenSpeak record sound.</source>
+        <translation>Windows lässt OpenSpeak keinen Ton aufnehmen.</translation>
+    </message>
+    <message>
+        <source>This version of Windows cannot record the sound of programs. It needs Windows 10 version 2004 or later.</source>
+        <translation>Diese Windows-Version kann den Ton von Programmen nicht aufnehmen. Dafür braucht es Windows 10 Version 2004 oder neuer.</translation>
+    </message>
+    <message>
+        <source>Recording the sound did not start.</source>
+        <translation>Die Tonaufnahme ist nicht gestartet.</translation>
     </message>
 </context>
 <context>

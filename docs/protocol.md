@@ -29,7 +29,7 @@ Losing the media connection ends the session as well.
 | `media_offer` | `sdp` | Once per connection |
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
-| `watch` | `session_ids` (at most `max_watched`), or from older clients `session_id` (null for nobody) | Whose screens to receive |
+| `watch` | `session_ids` (at most `max_watched`), or from older clients `session_id` (null for nobody); `sound` (whether to hear them too) | Whose screens to receive |
 | `offer_file` | `channel_id` or `session_id`, `name`, `size`, `token`, optional `folder` | See [Files](#files) |
 | `accept_file` | `offer_id` | Asks the server to connect to the sender |
 | `cancel_file` | `offer_id` | Takes back an own offer |
@@ -70,7 +70,7 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once) |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard) |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
@@ -227,7 +227,8 @@ The client offers one `sendonly` audio section for the microphone and up to 32 `
 - At most 120 packets per second and 1275 bytes of payload; more is discarded
 - The first CSRC of packets to clients is the `session_id` of the speaker. When it changes, the
   slot has been given to somebody else and decoder state must be reset
-- A second CSRC, always 1, means that the packet was whispered
+- A second CSRC of 1 means that the packet was whispered, one of 2 that it is the sound of the
+  screen the first CSRC shares, see below
 - The marker bit starts a talkspurt
 - Clients announce their SSRC in the offer, the server those of all slots in the answer
 
@@ -243,3 +244,9 @@ is:
 - The first CSRC of packets to clients is the `session_id` of the sharer. Each begins with a keyframe
 - Lost packets are requested with NACK and keyframes with PLI. The server asks the sharer for at most
   one keyframe per second, on behalf of everybody who needs one
+
+The sound of a shared screen needs a server whose `welcome` says `screen_sound`. The client then
+offers a second `sendonly` audio section after the microphone, Opus in stereo, for music. The server
+passes it on only while its sender shares the screen and is not silenced, to those who watch that
+screen and asked for its sound with `sound` in `watch`. It arrives in the slots like voice, marked
+with a second CSRC of 2, and counts toward `max_screen_kbps`.

@@ -44,7 +44,12 @@ std::optional<RtpPacket> parseRtp(std::span<const std::byte> data, std::uint8_t 
         return std::nullopt;
     if (csrcCount > 0)
         packet.speaker = read(data, kHeaderSize, 4);
-    packet.whispered = csrcCount > 1;
+    if (csrcCount > 1) {
+        const auto mark = read(data, kHeaderSize + 4, 4);
+        packet.screenSound = mark == kScreenSoundMark;
+        // Older servers used any second CSRC for this.
+        packet.whispered = !packet.screenSound;
+    }
     if (flags & 0x10) {  // header extension
         if (begin + 4 > end)
             return std::nullopt;
@@ -65,14 +70,25 @@ std::optional<RtpPacket> parseRtp(std::span<const std::byte> data, std::uint8_t 
 
 std::vector<std::byte> serializeRtp(const RtpPacket& packet) {
     std::vector<std::byte> out;
-    out.reserve(kHeaderSize + 4 + packet.payload.size());
-    append(out, 2 << 6 | (packet.whisperId ? 1 : 0), 1);
+    // What is sent is marked for a whisper; what the server sends on, with who it is from.
+    std::vector<std::uint32_t> sources;
+    if (packet.whisperId) {
+        sources.push_back(*packet.whisperId);
+    } else if (packet.speaker) {
+        sources.push_back(*packet.speaker);
+        if (packet.screenSound)
+            sources.push_back(kScreenSoundMark);
+        else if (packet.whispered)
+            sources.push_back(kWhisperedMark);
+    }
+    out.reserve(kHeaderSize + 4 * sources.size() + packet.payload.size());
+    append(out, 2u << 6 | static_cast<unsigned>(sources.size()), 1);
     append(out, (packet.marker ? 0x80u : 0u) | packet.payloadType, 1);
     append(out, packet.sequence, 2);
     append(out, packet.timestamp, 4);
     append(out, packet.ssrc, 4);
-    if (packet.whisperId)
-        append(out, *packet.whisperId, 4);
+    for (const auto source : sources)
+        append(out, source, 4);
     std::ranges::transform(packet.payload, std::back_inserter(out),
                            [](std::uint8_t b) { return std::byte{b}; });
     return out;

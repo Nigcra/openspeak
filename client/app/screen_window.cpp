@@ -2,10 +2,16 @@
 
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QScreen>
+#include <QSlider>
+#include <QToolButton>
+
+#include "app/icons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +24,99 @@ ScreenWindow::ScreenWindow() {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(240, 160);
     resize(960, 540);
+    bar_ = new QWidget{this};
+    bar_->setObjectName("volumeBar");
+    bar_->setAutoFillBackground(true);
+    auto palette = bar_->palette();
+    palette.setColor(QPalette::Window, QColor{24, 24, 24});
+    palette.setColor(QPalette::WindowText, Qt::white);
+    bar_->setPalette(palette);
+    barLayout_ = new QHBoxLayout{bar_};
+    barLayout_->setContentsMargins(8, 2, 8, 2);
+    barLayout_->setSpacing(6);
+}
+
+QRect ScreenWindow::area() const {
+    auto room = rect();
+    if (bar_->isVisible())
+        room.setBottom(room.bottom() - bar_->height());
+    return room;
+}
+
+void ScreenWindow::buildBar() {
+    while (auto* item = barLayout_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    const auto color = Qt::white;
+    for (const auto& screen : screens_) {
+        const auto sharer = screen.sharer;
+        const auto volume = volumes_[sharer];
+        if (screens_.size() > 1) {
+            auto* name = new QLabel{screen.nickname};
+            name->setMaximumWidth(140);
+            barLayout_->addWidget(name);
+        }
+        auto* mute = new QToolButton;
+        mute->setObjectName("screenMute");
+        mute->setCheckable(true);
+        mute->setChecked(volume.muted);
+        mute->setAutoRaise(true);
+        mute->setToolTip(tr("Sound of the screen off"));
+        mute->setAccessibleName(tr("Sound of the screen of %1 off").arg(screen.nickname));
+        const auto showMute = [mute, color](bool muted) {
+            mute->setIcon(icon(muted ? QStringLiteral("headphones-off") : QStringLiteral("headphones"), color));
+        };
+        showMute(volume.muted);
+        auto* slider = new QSlider{Qt::Horizontal};
+        slider->setObjectName("screenVolume");
+        slider->setRange(0, 200);
+        slider->setPageStep(10);
+        slider->setValue(volume.percent);
+        slider->setMaximumWidth(160);
+        slider->setAccessibleName(tr("Volume of the screen of %1").arg(screen.nickname));
+        slider->setToolTip(tr("%1 %").arg(volume.percent));
+        connect(mute, &QToolButton::toggled, this, [this, sharer, showMute](bool muted) {
+            auto& v = volumes_[sharer];
+            v.muted = muted;
+            showMute(muted);
+            Q_EMIT volumeChanged(sharer, v.percent, v.muted);
+        });
+        connect(slider, &QSlider::valueChanged, this, [this, sharer, slider](int percent) {
+            auto& v = volumes_[sharer];
+            v.percent = percent;
+            slider->setToolTip(tr("%1 %").arg(percent));
+            Q_EMIT volumeChanged(sharer, v.percent, v.muted);
+        });
+        barLayout_->addWidget(mute);
+        barLayout_->addWidget(slider);
+        barLayout_->addSpacing(12);
+    }
+    barLayout_->addStretch();
+    bar_->adjustSize();
+    bar_->setGeometry(0, height() - bar_->sizeHint().height(), width(), bar_->sizeHint().height());
+}
+
+void ScreenWindow::setVolume(std::uint32_t sharer, int percent, bool muted) {
+    volumes_[sharer] = {percent, muted};
+    if (shows(sharer))
+        buildBar();
+}
+
+int ScreenWindow::volume(std::uint32_t sharer) const {
+    const auto it = volumes_.find(sharer);
+    return it == volumes_.end() ? 100 : it->second.percent;
+}
+
+bool ScreenWindow::muted(std::uint32_t sharer) const {
+    const auto it = volumes_.find(sharer);
+    return it != volumes_.end() && it->second.muted;
+}
+
+void ScreenWindow::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    const int barHeight = bar_->sizeHint().height();
+    bar_->setGeometry(0, height() - barHeight, width(), barHeight);
 }
 
 void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together) {
@@ -32,6 +131,7 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
     together_ = together;
     if (focused_ && !shows(*focused_))
         focused_.reset();
+    buildBar();
     if (screens_.empty()) {
         hide();
         sized_ = false;
@@ -62,7 +162,7 @@ void ScreenWindow::setPicture(std::uint32_t sharer, const QImage& picture) {
         auto size = picture.size() / devicePixelRatioF();
         if (size.width() > room.width() || size.height() > room.height())
             size.scale(room, Qt::KeepAspectRatio);
-        resize(size);
+        resize(size + QSize{0, bar_->sizeHint().height()});
     }
     update();
 }
@@ -91,16 +191,17 @@ std::vector<QRect> ScreenWindow::tiles() const {
     if (focused_) {
         for (std::size_t i = 0; i < screens_.size(); ++i)
             if (screens_[i].sharer == *focused_)
-                result[i] = rect();
+                result[i] = area();
         return result;
     }
     // The grid that leaves the pictures largest, as most screens are wider than high.
+    const auto room = area();
     const int count = static_cast<int>(screens_.size());
     int best = 1;
     double bestArea = 0;
     for (int columns = 1; columns <= count; ++columns) {
         const int rows = (count + columns - 1) / columns;
-        const double w = static_cast<double>(width()) / columns, h = static_cast<double>(height()) / rows;
+        const double w = static_cast<double>(room.width()) / columns, h = static_cast<double>(room.height()) / rows;
         const double area = std::min(w, h * 16 / 9) * std::min(h, w * 9 / 16);
         if (area > bestArea + 1) {
             best = columns;
@@ -110,8 +211,9 @@ std::vector<QRect> ScreenWindow::tiles() const {
     const int rows = (count + best - 1) / best;
     for (int i = 0; i < count; ++i) {
         const int x = i % best, y = i / best;
-        result[static_cast<std::size_t>(i)] = QRect{QPoint{width() * x / best, height() * y / rows},
-                                                     QPoint{width() * (x + 1) / best - 1, height() * (y + 1) / rows - 1}};
+        result[static_cast<std::size_t>(i)] =
+            QRect{QPoint{room.width() * x / best, room.height() * y / rows},
+                  QPoint{room.width() * (x + 1) / best - 1, room.height() * (y + 1) / rows - 1}};
     }
     return result;
 }

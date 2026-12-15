@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use openspeak_protocol::{MAX_WATCHED, OPUS_PAYLOAD_TYPE, SessionId, VP9_PAYLOAD_TYPE, WHISPERED};
+use openspeak_protocol::{
+    MAX_WATCHED, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId, VP9_PAYLOAD_TYPE, WHISPERED,
+};
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
@@ -15,7 +17,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::bots::BotSound;
-use crate::slots::{SlotMap, Stretches};
+use crate::slots::{SlotMap, SourceId, Stretches, screen_sound_of, voice_of};
 use crate::view::{View, starts_keyframe};
 use crate::{Command, MediaError, MediaEvent, MediaStats, Route};
 
@@ -62,6 +64,20 @@ struct Peer {
     keyframe_requested: Option<Instant>,
     /// Where this client receives the screens of others, one in each.
     views: Vec<ViewSlot>,
+    /// Where the voice of this client arrives, and the sound of its screen.
+    mic_mid: Option<Mid>,
+    sound_mid: Option<Mid>,
+    sound_limiter: RateLimiter,
+    sound_stretches: Stretches,
+}
+
+impl Peer {
+    /// Whether this packet is the sound of the screen rather than voice.
+    fn is_screen_sound(&mut self, packet: &RtpPacket) -> bool {
+        let Some(sound) = self.sound_mid else { return false };
+        let mut api = self.rtc.direct_api();
+        api.stream_rx(&packet.header.ssrc).is_some_and(|s| s.mid() == sound)
+    }
 }
 
 struct ViewSlot {
@@ -280,6 +296,10 @@ impl Engine {
                 screen_limiter: RateLimiter::video(self.max_screen_kbps, now),
                 keyframe_requested: None,
                 views: Vec::new(),
+                mic_mid: None,
+                sound_mid: None,
+                sound_limiter: RateLimiter::packets(now),
+                sound_stretches: Stretches::default(),
             },
         );
         Ok(answer.to_sdp_string())
@@ -328,9 +348,12 @@ impl Engine {
             self.lose(session);
             return;
         };
-        for packet in voice {
+        let packets: Vec<_> = voice.into_iter().map(|p| (peer.is_screen_sound(&p), p)).collect();
+        for (screen_sound, packet) in packets {
             if *packet.header.payload_type == VP9_PAYLOAD_TYPE {
                 self.forward_video(session, &packet, now).await;
+            } else if screen_sound {
+                self.forward_screen_sound(session, &packet, now).await;
             } else {
                 self.forward(session, &packet, now).await;
             }
@@ -400,24 +423,94 @@ impl Engine {
         };
         let sources = [speaker, WHISPERED];
         let sources = if whisper.is_some() { &sources[..] } else { &sources[..1] };
-
-        let mut lost = Vec::new();
-        for (&listener, peer) in &mut self.peers {
-            let hears = listener != speaker
-                && peer.connected
-                && self.routes.get(&listener).is_some_and(|r| {
-                    r.may_hear
-                        && match whisper {
-                            Some(w) => {
-                                w.sessions.contains(&listener) || w.channels.contains(&r.channel)
-                            }
-                            None => r.channel == from.channel,
+        let listeners: Vec<_> = self
+            .routes
+            .iter()
+            .filter(|&(&listener, r)| {
+                listener != speaker
+                    && r.may_hear
+                    && match whisper {
+                        Some(w) => {
+                            w.sessions.contains(&listener) || w.channels.contains(&r.channel)
                         }
-                });
-            if !hears {
+                        None => r.channel == from.channel,
+                    }
+            })
+            .map(|(&listener, _)| listener)
+            .collect();
+        let voice = Voice { whisper_id, stretch, seq, timestamp, marker, payload };
+        self.send_audio(&listeners, voice_of(speaker), &voice, sources, received).await;
+        self.stats.forwarded(received.elapsed().as_micros() as u64);
+    }
+
+    /// The sound of a shared screen, for those who watch it and want to hear it.
+    async fn forward_screen_sound(
+        &mut self,
+        sharer: SessionId,
+        packet: &RtpPacket,
+        received: Instant,
+    ) {
+        let size = packet.payload.len();
+        self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
+        let Some(peer) = self.peers.get_mut(&sharer) else { return };
+        if *packet.header.payload_type != OPUS_PAYLOAD_TYPE
+            || size == 0
+            || size > MAX_OPUS_PAYLOAD
+            || !peer.sound_limiter.allow(1.0, received)
+            || !peer.screen_limiter.allow((size + PACKET_OVERHEAD) as f64, received)
+        {
+            self.stats.screen_packets_rejected.fetch_add(1, Relaxed);
+            return;
+        }
+        if !self.routes.get(&sharer).is_some_and(|r| r.screen_sound) {
+            return;
+        }
+        let Some(stretch) = peer.sound_stretches.enter(None, *packet.seq_no) else { return };
+        let listeners: Vec<_> = self
+            .routes
+            .iter()
+            .filter(|&(&l, r)| l != sharer && r.hear_screens && r.watching.contains(&sharer))
+            .map(|(&l, _)| l)
+            .collect();
+        let voice = Voice {
+            whisper_id: None,
+            stretch,
+            seq: *packet.seq_no,
+            timestamp: packet.header.timestamp,
+            marker: packet.header.marker,
+            payload: &packet.payload,
+        };
+        let sent = self
+            .send_audio(
+                &listeners,
+                screen_sound_of(sharer),
+                &voice,
+                &[sharer, SCREEN_SOUND],
+                received,
+            )
+            .await;
+        self.stats.screen_bytes_out.fetch_add((size * sent) as u64, Relaxed);
+    }
+
+    /// Sends a packet of sound to each of `listeners` that is connected, in a slot of
+    /// their own for `source`. Returns to how many.
+    async fn send_audio(
+        &mut self,
+        listeners: &[SessionId],
+        source: SourceId,
+        voice: &Voice<'_>,
+        sources: &[u32],
+        received: Instant,
+    ) -> usize {
+        let Voice { stretch, seq, timestamp, marker, payload, .. } = *voice;
+        let mut lost = Vec::new();
+        let mut sent = 0;
+        for listener in listeners {
+            let Some(peer) = self.peers.get_mut(listener) else { continue };
+            if !peer.connected {
                 continue;
             }
-            let Some(out) = peer.slots.rewrite(speaker, stretch, seq, timestamp, received) else {
+            let Some(out) = peer.slots.rewrite(source, stretch, seq, timestamp, received) else {
                 self.stats.packets_no_slot.fetch_add(1, Relaxed);
                 continue;
             };
@@ -437,19 +530,20 @@ impl Engine {
                 .csrc(sources),
             );
             self.stats.packets_out.fetch_add(1, Relaxed);
+            sent += 1;
 
             // str0m only releases queued packets once told that time has passed.
             let now = Instant::now();
             if peer.rtc.handle_input(Input::Timeout(now)).is_err()
                 || drive_listener(peer, &self.socket, now).await.is_err()
             {
-                lost.push(listener);
+                lost.push(*listener);
             }
         }
-        self.stats.forwarded(received.elapsed().as_micros() as u64);
         for session in lost {
             self.lose(session);
         }
+        sent
     }
 
     async fn forward_video(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
@@ -544,6 +638,7 @@ impl Engine {
 }
 
 /// A packet of voice, from a client or a bot.
+#[derive(Clone, Copy)]
 struct Voice<'a> {
     whisper_id: Option<u32>,
     stretch: u64,
@@ -602,6 +697,17 @@ async fn drive_peer(
                 {
                     peer.slot_mids.push(m.mid);
                     peer.slots.add_slot();
+                }
+                // The first that the client sends is its voice, a second the sound of its
+                // screen.
+                Event::MediaAdded(m)
+                    if m.kind == MediaKind::Audio && m.direction == Direction::RecvOnly =>
+                {
+                    if peer.mic_mid.is_none() {
+                        peer.mic_mid = Some(m.mid);
+                    } else if peer.sound_mid.is_none() {
+                        peer.sound_mid = Some(m.mid);
+                    }
                 }
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => match m.direction {
                     Direction::RecvOnly if peer.screen_mid.is_none() => {
