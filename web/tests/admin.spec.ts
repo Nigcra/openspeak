@@ -5,7 +5,8 @@
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
@@ -23,6 +24,8 @@ const password = "correct horse";
 
 let server: ChildProcess;
 let address: string;
+// Where the server keeps the state before a restore.
+let folder: string;
 
 const sql = (url: string, text: string) => execFileSync(psql, [url, "-qc", text]);
 const account = (...args: string[]) =>
@@ -33,6 +36,7 @@ const account = (...args: string[]) =>
 test.beforeAll(async () => {
   if (!databaseServer) throw new Error("OPENSPEAK_TEST_DATABASE_URL is not set");
   sql(databaseServer, `CREATE DATABASE ${database}`);
+  folder = mkdtempSync(join(tmpdir(), "openspeak-web-"));
   account("Chef", "--group", "Admin");
   account("Mod", "--group", "Moderator");
   const port = await new Promise<number>((done) => {
@@ -44,12 +48,17 @@ test.beforeAll(async () => {
   address = `http://127.0.0.1:${port}/`;
   const args = ["--listen", `127.0.0.1:${port}`, "--media-port", "0", "--name", "Test <b>server</b>",
     "--stats-interval", "0.5"];
-  server = spawn(program, ["--database-url", databaseUrl, ...args], { stdio: "ignore" });
+  server = spawn(program, ["--database-url", databaseUrl, ...args], { stdio: "ignore", cwd: folder });
   await expect.poll(() => fetch(`${address}healthz`).then((r) => r.ok, () => false)).toBe(true);
 });
 
-test.afterAll(() => {
-  server?.kill();
+test.afterAll(async () => {
+  if (server && server.exitCode === null) {
+    const exited = new Promise((done) => server.once("exit", done));
+    server.kill();
+    await exited;
+  }
+  if (folder) rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   if (databaseServer) sql(databaseServer, `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
 });
 
@@ -361,6 +370,42 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   clara.socket.close();
   david.socket.close();
   await expect(node("Clara")).toHaveCount(0);
+});
+
+test("a backup brings everything back as it was", async ({ page }) => {
+  await login(page, "Chef");
+  await open(page, "Server");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download backup" }).click();
+  const file = await (await download).path();
+  expect((await download).suggestedFilename()).toMatch(/^openspeak-backup-.*\.json$/);
+
+  // A change after the backup, which the restore takes back.
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "New channel" }).click();
+  await dialog.getByLabel("Name").fill("Later");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  const tree = page.getByRole("list", { name: "Channels and people" });
+  await expect(tree.getByText("Later", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Restore…" }).click();
+  await dialog.getByLabel("Backup file").setInputFiles(file);
+  await picture(page, "11-restore");
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(page.getByText("The backup has been restored. Log in again.")).toBeVisible();
+  expect(readdirSync(folder).filter((f) => f.startsWith("openspeak-before-restore-"))).toHaveLength(1);
+
+  await login(page, "Chef");
+  await open(page, "Server");
+  await expect(tree.getByText("AFK", { exact: true })).toBeVisible();
+  await expect(tree.getByText("Later", { exact: true })).toHaveCount(0);
+
+  // Anything else is refused, and changes nothing.
+  await page.getByRole("button", { name: "Restore…" }).click();
+  await dialog.getByLabel("Backup file").setInputFiles({ name: "x.json", mimeType: "application/json",
+    buffer: Buffer.from("not json") });
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(dialog.getByText("This file is no backup of OpenSpeak.")).toBeVisible();
 });
 
 test("others see only what they may use, and change their password", async ({ page }) => {

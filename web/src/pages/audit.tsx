@@ -35,6 +35,7 @@ function title({ action, details }: AuditEntry): string {
     kick: "Removed from the server",
     mute: details.muted ? "Muted" : "Allowed to speak again",
     set_max_users: "Most people at once changed",
+    restore: "Backup restored",
   };
   const text = simple[action];
   return text ? t(text) : action; // Of a newer server.

@@ -459,6 +459,12 @@ code.tag {
 .max-users input {
   width: 8rem;
 }
+.backups {
+  margin-top: 2rem;
+}
+.backups h2 {
+  font-size: 1.1rem;
+}
 
 /* What is in another channel; --depth says how deep. */
 th.nested {

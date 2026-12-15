@@ -61,6 +61,8 @@ both!(
     a_new_profile_takes_over_an_old_one,
     the_web_interface_moderates_who_is_connected,
     how_many_may_connect_is_kept,
+    a_backup_moves_to_the_other_database,
+    broken_backups_change_nothing,
 );
 
 struct Database {
@@ -1266,4 +1268,122 @@ async fn how_many_may_connect_is_kept(kind: Kind) {
     drop(api);
     let store = db.open().await;
     assert_eq!(store.load().await.unwrap().max_users, Some(2));
+}
+
+impl Kind {
+    fn other(self) -> Self {
+        match self {
+            Kind::Sqlite => Kind::Postgres,
+            Kind::Postgres => Kind::Sqlite,
+        }
+    }
+}
+
+async fn a_backup_moves_to_the_other_database(kind: Kind) {
+    let Some(old_db) = Database::create(kind).await else { return };
+    let Some(new_db) = Database::create(kind.other()).await else { return };
+
+    // A server with a bit of everything.
+    let store = old_db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut ws = Signaling::open(server).await;
+    let old_server_id = ws.server_id.clone();
+    let (me, users) = welcome_of(ws.login("Pia", None).await);
+    let pia = users.iter().find(|u| u.session_id == me).unwrap().account_id.unwrap();
+    drop(ws);
+    let groups = api.get("/groups").await;
+    let moderator = groups.as_array().unwrap().iter().find(|g| g["name"] == "Moderator").unwrap();
+    api.ok("PUT", &format!("/accounts/{pia}/groups/{}", moderator["id"]), Value::Null).await;
+    let games = api.ok("POST", "/channels", json!({ "name": "Games" })).await["id"].clone();
+    api.ok("POST", "/channels", json!({ "name": "Chess", "parent_id": games })).await;
+    api.ok("PATCH", "/server", json!({ "max_users": 5 })).await;
+    let mod_id = account_id(&api, "Mod").await;
+    // Moderators may not.
+    let moderator = Api::login(server, "Mod").await;
+    assert_eq!(moderator.err("GET", "/backup", Value::Null).await, "permission_denied");
+    api.ok("POST", "/bans", json!({ "account_id": mod_id, "reason": "test", "minutes": 60 })).await;
+    let backup = api.get("/backup").await;
+    assert_eq!(backup["openspeak_backup"], 1);
+
+    // Another server on the other kind of database takes it over.
+    let store = new_db.open().await;
+    account(&store, "Other", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let other = Api::login(server, "Other").await;
+    let mut connected = Client::connect(server, "Someone").await;
+    let answer = other.ok("POST", "/restore", backup).await;
+    let saved_as = answer["saved_as"].as_str().unwrap().to_owned();
+    assert!(saved_as.starts_with("openspeak-before-restore-"), "{saved_as}");
+    // In the folder of an SQLite file, or where the server runs.
+    let kept = match kind.other() {
+        Kind::Sqlite => std::path::Path::new(&new_db.server).join(&saved_as),
+        Kind::Postgres => std::path::PathBuf::from(&saved_as),
+    };
+    let before: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    assert_eq!(before["accounts"][0]["name"], "Other");
+    std::fs::remove_file(kept).unwrap();
+    // Everybody has to come back, as accounts are different now; also in the web interface.
+    while connected.ws.recv().await.is_some() {}
+    assert_eq!(other.err("GET", "/me", Value::Null).await, "not_authenticated");
+
+    let api = Api::login(server, "Admin").await;
+    assert_eq!(api.get("/server").await["max_users"], 5);
+    let channels = api.get("/channels").await;
+    let names: Vec<_> = channels.as_array().unwrap().iter().map(|c| c["name"].clone()).collect();
+    assert!(names.contains(&json!("Chess")) && names.contains(&json!("Games")), "{names:?}");
+    let chess = channels.as_array().unwrap().iter().find(|c| c["name"] == "Chess").unwrap();
+    assert_eq!(chess["parent_id"], games);
+    assert_eq!(api.get("/bans").await[0]["name"], "Mod");
+    let log = api.get("/audit").await;
+    assert_eq!(log[0]["action"], "restore");
+    assert!(log.as_array().unwrap().iter().any(|e| e["action"] == "set_max_users"));
+    assert!(account_id_or_none(&api, "Other").await.is_none());
+
+    // Profiles are recognized as before, with their rights.
+    let mut ws = Signaling::open(server).await;
+    assert_eq!(ws.server_id, old_server_id);
+    let (me, users) = welcome_of(ws.login("Pia", None).await);
+    assert_eq!(users.iter().find(|u| u.session_id == me).unwrap().account_id, Some(pia));
+    let refused = Signaling::open(server).await.profile_login("pia", None, &profile_key("x")).await;
+    assert_eq!(error_code(refused), ErrorCode::AccountRequired);
+    // New entries get new ids.
+    let created = api.ok("POST", "/channels", json!({ "name": "New" })).await["id"].clone();
+    assert!(created.as_u64() > chess["id"].as_u64(), "{created} after {chess}");
+}
+
+async fn account_id_or_none(api: &Api, name: &str) -> Option<u64> {
+    let accounts = api.get("/accounts").await;
+    accounts.as_array().unwrap().iter().find(|a| a["name"] == name).and_then(|a| a["id"].as_u64())
+}
+
+async fn account_id(api: &Api, name: &str) -> u64 {
+    account_id_or_none(api, name).await.unwrap()
+}
+
+async fn broken_backups_change_nothing(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let good = api.get("/backup").await;
+
+    let mut nobody_in_charge = good.clone();
+    for account in nobody_in_charge["accounts"].as_array_mut().unwrap() {
+        account["groups"] = json!([]);
+    }
+    let mut no_channels = good.clone();
+    no_channels["channels"] = json!([]);
+    let mut future = good.clone();
+    future["openspeak_backup"] = json!(2);
+    let mut damaged = good.clone();
+    damaged["rules"][0]["permission"] = json!("fly");
+    for backup in [nobody_in_charge, no_channels, future, damaged, json!({ "x": 1 })] {
+        assert_eq!(api.err("POST", "/restore", backup).await, "invalid_request");
+    }
+    // Still there, and still logged in.
+    assert_eq!(api.get("/backup").await["accounts"], good["accounts"]);
 }

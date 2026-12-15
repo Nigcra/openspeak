@@ -159,7 +159,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             .await?;
             return created(id);
         }
-        Change::Kick { .. } | Change::Mute { .. } => return Ok(None),
+        Change::Kick { .. } | Change::Mute { .. } | Change::Restore { .. } => return Ok(None),
         Change::SetMaxUsers { max_users } => sqlx::query(
             "INSERT INTO setting (name, value) VALUES ('max_users', $1)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
@@ -444,4 +444,253 @@ pub(super) async fn seen_profile(
 pub(super) async fn last_seen(db: &mut Conn) -> Result<BTreeMap<AccountId, i64>, sqlx::Error> {
     let rows: Vec<(i32, i64)> = sqlx::query_as(LAST_SEEN).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(id, at)| (id.cast_unsigned(), at)).collect())
+}
+
+pub(super) async fn backup(db: &mut Conn) -> Result<Backup, sqlx::Error> {
+    let created_at: i64 = sqlx::query_scalar(NOW).fetch_one(&mut *db).await?;
+    let settings: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, value FROM setting").fetch_all(&mut *db).await?;
+    let groups: Vec<(i32, String, String)> =
+        sqlx::query_as("SELECT id, name, name_key FROM user_group ORDER BY id")
+            .fetch_all(&mut *db)
+            .await?;
+    let members: Vec<(i32, i32)> =
+        sqlx::query_as("SELECT account_id, group_id FROM membership ORDER BY group_id")
+            .fetch_all(&mut *db)
+            .await?;
+    type AccountRow = (
+        i32,
+        String,
+        String,
+        String,
+        i32,
+        bool,
+        i64,
+        bool,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<i64>,
+    );
+    let accounts: Vec<AccountRow> = sqlx::query_as(BACKUP_ACCOUNTS).fetch_all(&mut *db).await?;
+    let channels: Vec<(i32, String, bool, Option<i32>, bool)> =
+        sqlx::query_as("SELECT id, name, inherit, parent_id, afk FROM channel ORDER BY id")
+            .fetch_all(&mut *db)
+            .await?;
+    type RuleRow = (Option<i32>, Option<i32>, Option<i32>, String, bool);
+    let rules: Vec<RuleRow> = sqlx::query_as(
+        "SELECT group_id, account_id, channel_id, permission, allow FROM permission_rule",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    type BanRow = (i32, String, Option<i32>, Option<String>, String, i64, Option<i64>);
+    let bans: Vec<BanRow> = sqlx::query_as(BACKUP_BANS).fetch_all(&mut *db).await?;
+    type AuditRow = (i64, i64, Option<i32>, String, String, String, Json<Value>);
+    let audit: Vec<AuditRow> = sqlx::query_as(BACKUP_AUDIT).fetch_all(&mut *db).await?;
+
+    Ok(Backup {
+        openspeak_backup: 1,
+        created_at,
+        settings: settings.into_iter().collect(),
+        groups: groups
+            .into_iter()
+            .map(|(id, name, name_key)| BackupGroup { id, name, name_key })
+            .collect(),
+        accounts: accounts
+            .into_iter()
+            .map(|(id, name, name_key, password_hash, password_version, disabled, created_at, bot,
+                   key_hash, public_key, last_seen)| BackupAccount {
+                id,
+                name,
+                name_key,
+                password_hash,
+                password_version,
+                disabled,
+                created_at,
+                bot,
+                key_hash: encode_bytes(key_hash),
+                public_key: encode_bytes(public_key),
+                last_seen,
+                groups: members.iter().filter(|(a, _)| *a == id).map(|(_, g)| *g).collect(),
+            })
+            .collect(),
+        channels: channels
+            .into_iter()
+            .map(|(id, name, inherit, parent_id, afk)| BackupChannel {
+                id,
+                name,
+                inherit,
+                parent_id,
+                afk,
+            })
+            .collect(),
+        rules: rules
+            .into_iter()
+            .map(|(group_id, account_id, channel_id, permission, allow)| BackupRule {
+                group_id,
+                account_id,
+                channel_id,
+                permission,
+                allow,
+            })
+            .collect(),
+        bans: bans
+            .into_iter()
+            .map(|(id, name, account_id, ip, reason, created_at, expires_at)| BackupBan {
+                id,
+                name,
+                account_id,
+                ip,
+                reason,
+                created_at,
+                expires_at,
+            })
+            .collect(),
+        audit_log: audit
+            .into_iter()
+            .map(|(id, at, actor_id, actor, action, target, Json(details))| BackupAudit {
+                id,
+                at,
+                actor_id,
+                actor,
+                action,
+                target,
+                details,
+            })
+            .collect(),
+    })
+}
+
+/// Replaces everything with the backup. Refuses one after which nobody could manage
+/// permissions, or without channels, and notes the restore in the restored audit log.
+pub(super) async fn restore(
+    db: &mut Conn,
+    actor: Actor,
+    backup: &Backup,
+    change: &Change,
+) -> Result<Access, Refusal> {
+    let before = load(&mut *db).await?;
+    if !allowed(actor, change, &before) {
+        return Err(DENIED);
+    }
+    for statement in [
+        "DELETE FROM membership",
+        "DELETE FROM permission_rule",
+        "DELETE FROM ban",
+        "DELETE FROM account",
+        "DELETE FROM user_group",
+        "DELETE FROM channel",
+        "DELETE FROM audit_log",
+        "DELETE FROM setting",
+    ] {
+        sqlx::query(statement).execute(&mut *db).await?;
+    }
+    for g in &backup.groups {
+        sqlx::query(RESTORE_GROUP)
+            .bind(g.id)
+            .bind(&g.name)
+            .bind(&g.name_key)
+            .execute(&mut *db)
+            .await?;
+    }
+    for a in &backup.accounts {
+        sqlx::query(RESTORE_ACCOUNT)
+            .bind(a.id)
+            .bind(&a.name)
+            .bind(&a.name_key)
+            .bind(&a.password_hash)
+            .bind(a.password_version)
+            .bind(a.disabled)
+            .bind(a.created_at)
+            .bind(a.bot)
+            .bind(decode_bytes(a.key_hash.as_ref())?)
+            .bind(decode_bytes(a.public_key.as_ref())?)
+            .bind(a.last_seen)
+            .execute(&mut *db)
+            .await?;
+        for group in &a.groups {
+            sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")
+                .bind(a.id)
+                .bind(group)
+                .execute(&mut *db)
+                .await?;
+        }
+    }
+    // Parents may come after their children, so they are set afterwards.
+    for c in &backup.channels {
+        sqlx::query(RESTORE_CHANNEL)
+            .bind(c.id)
+            .bind(&c.name)
+            .bind(c.inherit)
+            .bind(c.afk)
+            .execute(&mut *db)
+            .await?;
+    }
+    for c in backup.channels.iter().filter(|c| c.parent_id.is_some()) {
+        sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")
+            .bind(c.id)
+            .bind(c.parent_id)
+            .execute(&mut *db)
+            .await?;
+    }
+    for r in &backup.rules {
+        sqlx::query(
+            "INSERT INTO permission_rule (group_id, account_id, channel_id, permission, allow)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(r.group_id)
+        .bind(r.account_id)
+        .bind(r.channel_id)
+        .bind(&r.permission)
+        .bind(r.allow)
+        .execute(&mut *db)
+        .await?;
+    }
+    for b in &backup.bans {
+        sqlx::query(RESTORE_BAN)
+            .bind(b.id)
+            .bind(&b.name)
+            .bind(b.account_id)
+            .bind(&b.ip)
+            .bind(&b.reason)
+            .bind(b.created_at)
+            .bind(b.expires_at)
+            .execute(&mut *db)
+            .await?;
+    }
+    for e in &backup.audit_log {
+        sqlx::query(RESTORE_AUDIT)
+            .bind(e.id)
+            .bind(e.at)
+            .bind(e.actor_id)
+            .bind(&e.actor)
+            .bind(&e.action)
+            .bind(&e.target)
+            .bind(Json(&e.details))
+            .execute(&mut *db)
+            .await?;
+    }
+    for (name, value) in &backup.settings {
+        sqlx::query("INSERT INTO setting (name, value) VALUES ($1, $2)")
+            .bind(name)
+            .bind(value)
+            .execute(&mut *db)
+            .await?;
+    }
+    for statement in AFTER_RESTORE.iter().copied() {
+        sqlx::query(statement).execute(&mut *db).await?;
+    }
+
+    let after = load(&mut *db).await.map_err(|e| {
+        tracing::warn!("a backup that cannot be read: {e}");
+        refuse(ErrorCode::InvalidRequest, "the backup is damaged")
+    })?;
+    if after.channels.is_empty() {
+        return Err(refuse(ErrorCode::InvalidRequest, "the backup has no channels"));
+    }
+    if !after.has_administrator() {
+        let message = "after this backup nobody could manage permissions";
+        return Err(refuse(ErrorCode::InvalidRequest, message));
+    }
+    record(&mut *db, actor, change, &before).await?;
+    Ok(after)
 }

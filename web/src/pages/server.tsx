@@ -2,7 +2,7 @@
 // every two seconds. People and channels can be dragged, and every drag has a button as well.
 
 import { type DragEvent, type ReactNode, useState } from "react";
-import { type Channel, type Me, type Status, call, useData } from "../api";
+import { ApiError, type Channel, type Me, type Status, call, download, forgetLogin, useData } from "../api";
 import { subtree } from "../channels";
 import { t } from "../i18n";
 import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
@@ -278,6 +278,7 @@ export function Server({ me }: { me: Me }) {
                   {t("Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.")}
                 </p>
               )}
+              {may("manage_server") && <Backups />}
             </>
           );
         }}
@@ -335,5 +336,62 @@ function MaxUsers(props: { status: Status; mayChange: boolean; onChanged: () => 
       </div>
       <ErrorNote>{error}</ErrorNote>
     </form>
+  );
+}
+
+/// Everything in the database as one file, and back.
+function Backups() {
+  const { open, show, close } = useDialog();
+  const { busy, error, run } = useAction();
+  const save = () =>
+    run(async () => {
+      const { blob, name } = await download("/backup");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    });
+  const restore = () =>
+    show(
+      <Dialog
+        title={t("Restore a backup?")}
+        action={t("Restore")}
+        danger
+        onClose={close}
+        onSubmit={async (form) => {
+          const file = form.get("file") as File;
+          let backup: unknown;
+          try {
+            backup = JSON.parse(await file.text());
+          } catch {
+            throw new ApiError("invalid_request", t("This file is no backup of OpenSpeak."));
+          }
+          await call("POST", "/restore", backup);
+          dispatchEvent(new Event("restored"));
+          forgetLogin();
+        }}
+      >
+        <p>
+          {t("Accounts, groups, permissions, channels, bans and the audit log are replaced by those in the file. Everybody connected is disconnected for a moment, and you have to log in again. The state before is kept in a file next to the database.")}
+        </p>
+        <Field label={t("Backup file")}>
+          {(a) => <input {...a} type="file" name="file" accept=".json,application/json" required />}
+        </Field>
+      </Dialog>,
+    );
+  return (
+    <section className="backups" aria-labelledby="backups">
+      {open}
+      <h2 id="backups">{t("Backup")}</h2>
+      <p className="quiet">
+        {t("The file holds the password hashes of all accounts. Keep it where only you can read it.")}
+      </p>
+      <div className="actions">
+        <button disabled={busy} onClick={() => void save()}>{t("Download backup")}</button>
+        <button className="danger" onClick={restore}>{t("Restore…")}</button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </section>
   );
 }

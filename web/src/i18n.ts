@@ -307,6 +307,19 @@ const de = {
   Muted: "Stummgeschaltet",
   "Allowed to speak again": "Darf wieder sprechen",
   "Most people at once changed": "Höchstzahl gleichzeitiger Leute geändert",
+  "The backup has been restored. Log in again.": "Das Backup wurde wiederhergestellt. Melde dich neu an.",
+  "Restore a backup?": "Ein Backup wiederherstellen?",
+  Restore: "Wiederherstellen",
+  "Restore…": "Wiederherstellen…",
+  "This file is no backup of OpenSpeak.": "Diese Datei ist kein Backup von OpenSpeak.",
+  "Accounts, groups, permissions, channels, bans and the audit log are replaced by those in the file. Everybody connected is disconnected for a moment, and you have to log in again. The state before is kept in a file next to the database.":
+    "Konten, Gruppen, Rechte, Channels, Sperren und das Protokoll werden durch die aus der Datei ersetzt. Alle Verbundenen werden kurz getrennt, und du musst dich neu anmelden. Der Stand davor wird in einer Datei neben der Datenbank aufbewahrt.",
+  "Backup file": "Backup-Datei",
+  Backup: "Backup",
+  "The file holds the password hashes of all accounts. Keep it where only you can read it.":
+    "Die Datei enthält die Passwort-Hashes aller Konten. Bewahre sie so auf, dass nur du sie lesen kannst.",
+  "Download backup": "Backup herunterladen",
+  "Backup restored": "Backup wiederhergestellt",
 } as const;
 
 export type Text = keyof typeof de;

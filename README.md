@@ -165,6 +165,20 @@ permissions work.
 - `--no-database` keeps nothing: any profile is let in, everybody may do everything, and the channels come
   from `--channel` at every start. For trying things out.
 
+### Backups
+
+The "Server" page downloads a backup: one JSON file with accounts, groups, permissions,
+channels, bans, bots and the audit log, but not who is connected. It holds the password hashes,
+so keep it where only you can read it. Restoring a file replaces all of that in one step:
+
+- The state before is saved first, as `openspeak-before-restore-<time>.json` next to the
+  SQLite file, or in the folder the server runs in with PostgreSQL.
+- Everybody is disconnected for a moment and connects again; web logins end.
+- The file does not depend on the database, so it also moves a server from SQLite to PostgreSQL
+  or back.
+- With several servers on one PostgreSQL database, only the one that restored disconnects its
+  people; restart the others.
+
 With Docker, [compose.yaml](compose.yaml) runs the server with its file in a volume, or with
 PostgreSQL. The comment at its top says which settings it needs; `docker compose logs server`
 shows the first password.

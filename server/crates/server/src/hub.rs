@@ -731,6 +731,16 @@ impl Hub {
         self.settle(&mut state);
     }
 
+    /// Ends every connection. Clients connect again by themselves.
+    pub fn disconnect_everyone(&self) {
+        let mut state = self.lock();
+        let ids: Vec<_> = state.sessions.keys().copied().collect();
+        for id in ids {
+            self.drop_session(&mut state, id);
+        }
+        self.settle(&mut state);
+    }
+
     /// Like `remove`, but tells the user why.
     pub fn eject(&self, id: SessionId, reason: Refusal) {
         let mut state = self.lock();

@@ -170,6 +170,21 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   throw new ApiError(code, errorText(code, error?.message ?? answer.statusText));
 }
 
+/// A file to save, such as a backup, with the name the server suggests.
+export async function download(path: string): Promise<{ blob: Blob; name: string }> {
+  const answer = await fetch(`/api/v1${path}`, {
+    headers: { Authorization: `Bearer ${sessionStorage.getItem(TOKEN) ?? ""}` },
+  }).catch(() => {
+    throw new ApiError("unreachable", t("The server cannot be reached."));
+  });
+  if (!answer.ok) {
+    const { error } = (await answer.json().catch(() => ({}))) as { error?: { code: string; message: string } };
+    throw new ApiError(error?.code ?? "unknown", errorText(error?.code ?? "unknown", error?.message ?? ""));
+  }
+  const name = /filename="([^"]+)"/.exec(answer.headers.get("Content-Disposition") ?? "")?.[1];
+  return { blob: await answer.blob(), name: name ?? "openspeak-backup.json" };
+}
+
 export async function login(name: string, password: string) {
   sessionStorage.removeItem(TOKEN);
   const { token } = await call<{ token: string }>("POST", "/login", { name, password });

@@ -20,7 +20,7 @@ use crate::metrics::{Counters, History};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
 use crate::relay::Relay;
-use crate::store::{Actor, Change, Store};
+use crate::store::{Actor, Backup, Change, Store};
 use crate::text::{clean_reason, valid_name};
 
 /// Failed logins per address within the window.
@@ -236,8 +236,25 @@ impl Server {
         self.hub.login(nickname, account, fingerprint, ip, outbox)
     }
 
-    pub fn server_id(&self) -> &str {
-        &self.server_id
+    /// Profiles derive their key for this server from it. A restored backup brings its own.
+    pub fn server_id(&self) -> String {
+        match &self.store {
+            Some(store) => store.server_id(),
+            None => self.server_id.clone(),
+        }
+    }
+
+    /// Replaces the whole database with a backup. Everybody connected is disconnected and
+    /// comes back, as accounts may be different afterwards, and every login to the web
+    /// interface ends. Returns the name of the file with the state before.
+    pub async fn restore(&self, actor: Actor, backup: &Backup) -> Result<String, Refusal> {
+        let store = self.store()?;
+        let _updating = self.updating.lock().await;
+        let (saved_as, access) = store.restore(actor, backup).await?;
+        self.tokens().clear();
+        self.hub.set_access(access);
+        self.hub.disconnect_everyone();
+        Ok(saved_as)
     }
 
     /// The account of a profile, created at its first visit. None without a database.

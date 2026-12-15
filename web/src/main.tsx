@@ -140,8 +140,13 @@ function App() {
   useEffect(() => {
     whenLoggedOut(() => setInside(false));
     const changed = () => setNotice(t("Your password has been changed. Log in again."));
+    const restored = () => setNotice(t("The backup has been restored. Log in again."));
     addEventListener("password-changed", changed);
-    return () => removeEventListener("password-changed", changed);
+    addEventListener("restored", restored);
+    return () => {
+      removeEventListener("password-changed", changed);
+      removeEventListener("restored", restored);
+    };
   }, []);
   if (inside) return <Administration />;
   return (

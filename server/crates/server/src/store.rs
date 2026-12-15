@@ -5,12 +5,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
 use openspeak_protocol::{AccountId, ChannelId, ErrorCode, Permission};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqliteConnection;
 use sqlx::postgres::{PgListener, PgPool, PgPoolOptions};
@@ -39,7 +41,107 @@ pub const DEFAULT_URL: &str = "sqlite://openspeak.db";
 #[derive(Clone)]
 pub struct Store {
     db: Db,
-    server_id: String,
+    /// Changes only when a backup is restored.
+    server_id: std::sync::Arc<RwLock<String>>,
+    /// Where the state before a restore is kept: next to an SQLite file, or where the server
+    /// was started.
+    folder: PathBuf,
+}
+
+/// Everything in the database, for `GET /backup` and `POST /restore`. The same for SQLite and
+/// PostgreSQL, so that it also moves a server from one to the other. Times are seconds since
+/// 1970, keys and hashes Base64.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    /// Always 1 so far.
+    pub openspeak_backup: u32,
+    pub created_at: i64,
+    pub settings: BTreeMap<String, String>,
+    pub groups: Vec<BackupGroup>,
+    pub accounts: Vec<BackupAccount>,
+    pub channels: Vec<BackupChannel>,
+    pub rules: Vec<BackupRule>,
+    pub bans: Vec<BackupBan>,
+    pub audit_log: Vec<BackupAudit>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupGroup {
+    pub id: i32,
+    pub name: String,
+    pub name_key: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupAccount {
+    pub id: i32,
+    pub name: String,
+    pub name_key: String,
+    pub password_hash: String,
+    pub password_version: i32,
+    pub disabled: bool,
+    pub created_at: i64,
+    pub bot: bool,
+    pub key_hash: Option<String>,
+    pub public_key: Option<String>,
+    pub last_seen: Option<i64>,
+    pub groups: Vec<i32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupChannel {
+    pub id: i32,
+    pub name: String,
+    pub inherit: bool,
+    pub parent_id: Option<i32>,
+    pub afk: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupRule {
+    pub group_id: Option<i32>,
+    pub account_id: Option<i32>,
+    pub channel_id: Option<i32>,
+    pub permission: String,
+    pub allow: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupBan {
+    pub id: i32,
+    pub name: String,
+    pub account_id: Option<i32>,
+    pub ip: Option<String>,
+    pub reason: String,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupAudit {
+    pub id: i64,
+    pub at: i64,
+    pub actor_id: Option<i32>,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub details: Value,
+}
+
+fn encode_bytes(bytes: Option<Vec<u8>>) -> Option<String> {
+    use base64::Engine;
+    bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+}
+
+fn decode_bytes(text: Option<&String>) -> Result<Option<Vec<u8>>, Refusal> {
+    use base64::Engine;
+    text.map(|t| {
+        base64::engine::general_purpose::STANDARD
+            .decode(t)
+            .map_err(|_| refuse(ErrorCode::InvalidRequest, "the backup is damaged"))
+    })
+    .transpose()
 }
 
 #[derive(Clone)]
@@ -170,6 +272,10 @@ pub enum Change {
     SetMaxUsers {
         max_users: u32,
     },
+    /// Only for the audit log of what was restored, see [`Store::restore`].
+    Restore {
+        saved_as: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -235,9 +341,10 @@ impl Store {
             let mut tx = pool.begin().await?;
             pg::lock(&mut tx).await?;
             pg::first_channels(&mut tx, first_channels, afk_channel).await?;
-            let server_id = pg::server_id(&mut tx).await?;
+            let server_id = std::sync::Arc::new(RwLock::new(pg::server_id(&mut tx).await?));
             tx.commit().await?;
-            return Ok(Self { db: Db::Postgres(pool), server_id });
+            let folder = std::env::current_dir().unwrap_or_default();
+            return Ok(Self { db: Db::Postgres(pool), server_id, folder });
         }
         let options = SqliteConnectOptions::from_str(url)
             .with_context(|| format!("{url} is neither postgres://… nor sqlite://…"))?
@@ -245,6 +352,12 @@ impl Store {
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(10))
             .foreign_keys(true);
+        let folder = options
+            .get_filename()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
             .connect_with(options)
@@ -256,9 +369,9 @@ impl Store {
             .context("cannot update the database tables")?;
         let mut tx = pool.begin_with(WRITE).await?;
         lite::first_channels(&mut tx, first_channels, afk_channel).await?;
-        let server_id = lite::server_id(&mut tx).await?;
+        let server_id = std::sync::Arc::new(RwLock::new(lite::server_id(&mut tx).await?));
         tx.commit().await?;
-        Ok(Self { db: Db::Sqlite(pool), server_id })
+        Ok(Self { db: Db::Sqlite(pool), server_id, folder })
     }
 
     pub async fn load(&self) -> Result<Access, sqlx::Error> {
@@ -293,8 +406,82 @@ impl Store {
     }
 
     /// Stays the same as long as the database does. Profiles derive their key from it.
-    pub fn server_id(&self) -> &str {
-        &self.server_id
+    pub fn server_id(&self) -> String {
+        self.server_id.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Everything in the database, as one consistent picture.
+    pub async fn backup(&self) -> Result<Backup, sqlx::Error> {
+        match &self.db {
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    .execute(&mut *tx)
+                    .await?;
+                pg::backup(&mut tx).await
+            }
+            Db::Sqlite(pool) => lite::backup(&mut *pool.begin().await?).await,
+        }
+    }
+
+    /// Replaces everything with `backup`, in one step. Keeps the state before in a file in
+    /// [`Self::folder`], whose name it returns together with the new state.
+    pub async fn restore(
+        &self,
+        actor: Actor,
+        backup: &Backup,
+    ) -> Result<(String, Access), Refusal> {
+        if backup.openspeak_backup != 1 {
+            return Err(refuse(ErrorCode::InvalidRequest, "this is no backup of OpenSpeak 1"));
+        }
+        let before = self.backup().await?;
+        let name = format!("openspeak-before-restore-{}.json", before.created_at);
+        let path = self.folder.join(&name);
+        let text = serde_json::to_vec_pretty(&before).unwrap_or_default();
+        std::fs::write(&path, text).map_err(|e| {
+            tracing::error!("cannot keep the state before the restore in {}: {e}", path.display());
+            refuse(ErrorCode::Unavailable, "cannot keep the state before the restore")
+        })?;
+        let change = Change::Restore { saved_as: name.clone() };
+        let restored = self.restore_now(actor, backup, &change).await;
+        let access = match restored {
+            Ok(access) => access,
+            Err(e) => {
+                // Nothing changed, so it is not needed.
+                let _ = std::fs::remove_file(&path);
+                return Err(e);
+            }
+        };
+        if let Some(id) = backup.settings.get("server_id") {
+            *self.server_id.write().unwrap_or_else(PoisonError::into_inner) = id.clone();
+        }
+        tracing::info!("restored a backup, the state before is in {}", path.display());
+        Ok((name, access))
+    }
+
+    async fn restore_now(
+        &self,
+        actor: Actor,
+        backup: &Backup,
+        change: &Change,
+    ) -> Result<Access, Refusal> {
+        let access = match &self.db {
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                pg::lock(&mut tx).await?;
+                let access = pg::restore(&mut tx, actor, backup, change).await?;
+                sqlx::query("SELECT pg_notify($1, '')").bind(CHANGED).execute(&mut *tx).await?;
+                tx.commit().await?;
+                access
+            }
+            Db::Sqlite(pool) => {
+                let mut tx = pool.begin_with(WRITE).await?;
+                let access = lite::restore(&mut tx, actor, backup, change).await?;
+                tx.commit().await?;
+                access
+            }
+        };
+        Ok(access)
     }
 
     /// The account of the profile with this key, created if it is new. Also notes when it was
@@ -401,6 +588,40 @@ mod pg {
         VALUES ($1, $2, '!', $3, now()) RETURNING id";
     const LAST_SEEN: &str = "SELECT id, extract(epoch FROM last_seen)::BIGINT FROM account
         WHERE last_seen IS NOT NULL";
+    const BACKUP_ACCOUNTS: &str = "SELECT id, name, name_key, password_hash, password_version,
+            disabled, extract(epoch FROM created_at)::BIGINT, bot, key_hash, public_key,
+            extract(epoch FROM last_seen)::BIGINT
+        FROM account ORDER BY id";
+    const BACKUP_BANS: &str = "SELECT id, name, account_id, ip, reason,
+            extract(epoch FROM created_at)::BIGINT, extract(epoch FROM expires_at)::BIGINT
+        FROM ban ORDER BY id";
+    const BACKUP_AUDIT: &str = "SELECT id, extract(epoch FROM at)::BIGINT, actor_id, actor,
+            action, target, details
+        FROM audit_log ORDER BY id";
+    const NOW: &str = "SELECT extract(epoch FROM now())::BIGINT";
+    const RESTORE_GROUP: &str = "INSERT INTO user_group (id, name, name_key)
+        OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)";
+    const RESTORE_ACCOUNT: &str = "INSERT INTO account (id, name, name_key, password_hash,
+            password_version, disabled, created_at, bot, key_hash, public_key, last_seen)
+        OVERRIDING SYSTEM VALUE
+        VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7), $8, $9, $10, to_timestamp($11))";
+    const RESTORE_CHANNEL: &str = "INSERT INTO channel (id, name, inherit, afk)
+        OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4)";
+    const RESTORE_BAN: &str = "INSERT INTO ban (id, name, account_id, ip, reason, created_at,
+            expires_at)
+        OVERRIDING SYSTEM VALUE
+        VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7))";
+    const RESTORE_AUDIT: &str = "INSERT INTO audit_log (id, at, actor_id, actor, action, target,
+            details)
+        OVERRIDING SYSTEM VALUE VALUES ($1, to_timestamp($2), $3, $4, $5, $6, $7)";
+    /// New ids continue after the restored ones.
+    const AFTER_RESTORE: &[&str] = &[
+        "SELECT setval(pg_get_serial_sequence('account', 'id'), coalesce(max(id), 0) + 1, false) FROM account",
+        "SELECT setval(pg_get_serial_sequence('user_group', 'id'), coalesce(max(id), 0) + 1, false) FROM user_group",
+        "SELECT setval(pg_get_serial_sequence('channel', 'id'), coalesce(max(id), 0) + 1, false) FROM channel",
+        "SELECT setval(pg_get_serial_sequence('ban', 'id'), coalesce(max(id), 0) + 1, false) FROM ban",
+        "SELECT setval(pg_get_serial_sequence('audit_log', 'id'), coalesce(max(id), 0) + 1, false) FROM audit_log",
+    ];
 
     pub(super) async fn lock(db: &mut Conn) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGE_LOCK).execute(db).await?;
@@ -425,6 +646,28 @@ mod lite {
             last_seen)
         VALUES ($1, $2, '!', $3, unixepoch()) RETURNING id";
     const LAST_SEEN: &str = "SELECT id, last_seen FROM account WHERE last_seen IS NOT NULL";
+    const BACKUP_ACCOUNTS: &str = "SELECT id, name, name_key, password_hash, password_version,
+            disabled, created_at, bot, key_hash, public_key, last_seen
+        FROM account ORDER BY id";
+    const BACKUP_BANS: &str =
+        "SELECT id, name, account_id, ip, reason, created_at, expires_at FROM ban ORDER BY id";
+    const BACKUP_AUDIT: &str =
+        "SELECT id, at, actor_id, actor, action, target, details FROM audit_log ORDER BY id";
+    const NOW: &str = "SELECT unixepoch()";
+    const RESTORE_GROUP: &str = "INSERT INTO user_group (id, name, name_key) VALUES ($1, $2, $3)";
+    const RESTORE_ACCOUNT: &str = "INSERT INTO account (id, name, name_key, password_hash,
+            password_version, disabled, created_at, bot, key_hash, public_key, last_seen)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
+    const RESTORE_CHANNEL: &str =
+        "INSERT INTO channel (id, name, inherit, afk) VALUES ($1, $2, $3, $4)";
+    const RESTORE_BAN: &str = "INSERT INTO ban (id, name, account_id, ip, reason, created_at,
+            expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)";
+    const RESTORE_AUDIT: &str = "INSERT INTO audit_log (id, at, actor_id, actor, action, target,
+            details)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)";
+    /// AUTOINCREMENT remembers the largest id by itself.
+    const AFTER_RESTORE: &[&str] = &[];
 
     include!("store/queries.rs");
 }
@@ -573,7 +816,7 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Unban { .. } => can(Ban),
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
         Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
-        Change::SetMaxUsers { .. } => can(ManageServer),
+        Change::SetMaxUsers { .. } | Change::Restore { .. } => can(ManageServer),
     }
 }
 
@@ -590,7 +833,7 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::Ban { name, .. }
         | Change::Kick { name, .. }
         | Change::Mute { name, .. } => name.clone(),
-        Change::SetMaxUsers { .. } => String::new(),
+        Change::SetMaxUsers { .. } | Change::Restore { .. } => String::new(),
         Change::SetPassword { account_id, .. }
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }

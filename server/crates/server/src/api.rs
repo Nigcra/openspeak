@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{FromRequest, FromRequestParts, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
@@ -20,10 +20,11 @@ use crate::access::{Access, Account, GroupId, StoredChannel, Subject};
 use crate::password;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal};
 use crate::server::{Server, new_bot_key};
-use crate::store::{Actor, AuditEntry, Change};
+use crate::store::{Actor, AuditEntry, Backup, Change};
 use crate::text::clean_reason;
 
 const MAX_AUDIT_ENTRIES: u32 = 200;
+const MAX_BACKUP_BYTES: usize = 256 * 1024 * 1024;
 
 type Shared = State<Arc<Server>>;
 type Result<T, E = Refusal> = std::result::Result<T, E>;
@@ -35,6 +36,9 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/me", get(me))
         .route("/status", get(status))
         .route("/server", get(server_settings).patch(edit_server))
+        .route("/backup", get(backup))
+        // A backup holds the whole audit log, which can be large.
+        .route("/restore", post(restore).layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)))
         .route("/sessions/{id}/move", post(move_session))
         .route("/sessions/{id}/kick", post(kick_session))
         .route("/sessions/{id}/ban", post(ban_session))
@@ -222,6 +226,27 @@ async fn edit_server(
         return Err(Refusal { code: ErrorCode::InvalidRequest, message: message.into() });
     }
     user.change(&server, Change::SetMaxUsers { max_users }).await
+}
+
+/// Everything in the database, to download. Holds password hashes.
+async fn backup(State(server): Shared, user: User) -> Result<Response> {
+    user.read(&server, &[Permission::ManageServer], |_| ())?;
+    let backup = server.store()?.backup().await?;
+    let name = format!("attachment; filename=\"openspeak-backup-{}.json\"", backup.created_at);
+    let mut response = Json(backup).into_response();
+    if let Ok(value) = HeaderValue::from_str(&name) {
+        response.headers_mut().insert(header::CONTENT_DISPOSITION, value);
+    }
+    Ok(response)
+}
+
+async fn restore(
+    State(server): Shared,
+    User(account): User,
+    Body(backup): Body<Backup>,
+) -> Result<Json<Value>> {
+    let saved_as = server.restore(Actor::Account(account), &backup).await?;
+    Ok(Json(json!({ "saved_as": saved_as })))
 }
 
 #[derive(Deserialize)]
