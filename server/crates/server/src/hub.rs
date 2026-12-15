@@ -154,7 +154,7 @@ impl Hub {
         let state = self.lock();
         let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
         users.sort_by_key(|u| u.session_id);
-        (&self.server_name, self.max_users, state.channels(), users)
+        (&self.server_name, state.max_users(self.max_users), state.channels(), users)
     }
 
     pub fn person(&self, id: SessionId) -> Result<Person, Refusal> {
@@ -193,7 +193,7 @@ impl Hub {
                 "nicknames have 1 to 32 printable characters",
             ));
         }
-        if state.sessions.len() >= self.max_users {
+        if state.sessions.len() >= state.max_users(self.max_users) {
             return Err(refuse(ErrorCode::ServerFull, "the server is full"));
         }
         let folded = nickname.to_lowercase();
@@ -214,6 +214,7 @@ impl Hub {
             sharing: false,
             away: false,
             bot,
+            silenced: false,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
         let session = Session {
@@ -265,12 +266,28 @@ impl Hub {
         id: SessionId,
         channel_id: ChannelId,
     ) -> Result<(), Refusal> {
+        let account = self.lock().sessions.get(&by).ok_or(UNKNOWN_USER)?.user.account_id;
+        self.move_user_as(account, id, channel_id)
+    }
+
+    /// Like `move_user`, by an account that need not be connected, such as in the web
+    /// interface.
+    pub fn move_user_as(
+        &self,
+        by: Option<AccountId>,
+        id: SessionId,
+        channel_id: ChannelId,
+    ) -> Result<(), Refusal> {
         let mut state = self.lock();
         if !state.has_channel(channel_id) {
             return Err(UNKNOWN_CHANNEL);
         }
         let from = state.sessions.get(&id).ok_or(UNKNOWN_USER)?.user.channel_id;
-        if ![from, channel_id].iter().all(|c| state.can(by, Permission::MoveUsers, Some(*c))) {
+        let may = |c: ChannelId| {
+            let place = place_of(&state.temporary, c);
+            state.access.can(by, Permission::MoveUsers, place)
+        };
+        if !(may(from) && may(channel_id)) {
             return Err(DENIED);
         }
         self.place(&mut state, id, channel_id);
@@ -353,6 +370,19 @@ impl Hub {
             _ => {}
         }
         self.settle(&mut state);
+    }
+
+    /// Muted by a moderator, whose permission has been checked. Lasts until they leave.
+    pub fn silence(&self, id: SessionId, silenced: bool) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let session = state.sessions.get_mut(&id).ok_or(UNKNOWN_USER)?;
+        if session.user.silenced == silenced {
+            return Ok(());
+        }
+        session.user.silenced = silenced;
+        self.update_route(&state, id);
+        self.broadcast(&mut state, &ServerMessage::UserSilenced { session_id: id, silenced });
+        Ok(())
     }
 
     /// To the AFK channel, if there is one. Not while sharing the screen: whoever shows it to
@@ -983,6 +1013,10 @@ impl State {
         Ok(())
     }
 
+    fn max_users(&self, configured: usize) -> usize {
+        self.access.max_users.unwrap_or(configured)
+    }
+
     fn can(&self, id: SessionId, permission: Permission, channel: Option<ChannelId>) -> bool {
         let place = channel.and_then(|id| place_of(&self.temporary, id));
         self.sessions
@@ -996,7 +1030,7 @@ impl State {
             let place = channel.and_then(|id| place_of(&self.temporary, id));
             self.access.can(user.account_id, permission, place)
         };
-        let silent = user.muted || user.deafened;
+        let silent = user.muted || user.deafened || user.silenced;
         let whisper = session.whisper.as_ref().filter(|_| !silent).map(|w| {
             let mut allowed = w.clone();
             allowed.sessions.retain(|_| can(Permission::Whisper, None));

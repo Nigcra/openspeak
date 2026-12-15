@@ -11,12 +11,18 @@ import { Groups } from "./pages/groups";
 import { MyAccount } from "./pages/me";
 import { Overview } from "./pages/overview";
 import { Rules } from "./pages/rules";
+import { Server } from "./pages/server";
 import { ErrorNote, Field, Loaded, textOf, useAction } from "./ui";
 import "./style.css";
 
 /// Pages with their address, and the permissions of which one is needed to see them.
 const pages: Record<string, { title: Text; needs: Permission[]; page: ComponentType<{ me: Me }> }> = {
   overview: { title: "Overview", needs: [], page: Overview },
+  server: {
+    title: "Server",
+    needs: ["manage_channels", "move_users", "kick", "ban", "mute_users", "manage_server"],
+    page: Server,
+  },
   accounts: { title: "Accounts", needs: ["manage_accounts", "manage_permissions"], page: Accounts },
   bots: { title: "Bots", needs: ["manage_accounts", "manage_permissions"], page: Bots },
   groups: { title: "Groups", needs: ["manage_permissions"], page: Groups },

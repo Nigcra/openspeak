@@ -33,6 +33,8 @@ function title({ action, details }: AuditEntry): string {
     ban: "Banned",
     unban: "Ban lifted",
     kick: "Removed from the server",
+    mute: details.muted ? "Muted" : "Allowed to speak again",
+    set_max_users: "Most people at once changed",
   };
   const text = simple[action];
   return text ? t(text) : action; // Of a newer server.
@@ -54,6 +56,8 @@ function more({ action, details }: AuditEntry): string {
     }
     case "kick":
       return String(details.reason);
+    case "set_max_users":
+      return String(details.max_users);
     default:
       return "";
   }

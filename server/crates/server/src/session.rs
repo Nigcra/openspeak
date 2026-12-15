@@ -195,6 +195,9 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
             server.hub.move_user(id, session_id, channel_id)
         }
         ClientMessage::Kick { session_id, reason } => server.kick(id, session_id, &reason).await,
+        ClientMessage::MuteUser { session_id, muted } => {
+            server.mute_as(server.actor_of(id)?, session_id, muted).await
+        }
         ClientMessage::Ban { session_id, reason, minutes } => {
             server.ban(id, session_id, &reason, minutes).await
         }

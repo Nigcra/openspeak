@@ -75,6 +75,29 @@ async function login(page: Page, name: string, secret = password) {
   await page.getByRole("button", { name: "Log in" }).click();
 }
 
+/// Somebody in the voice client, as far as the web interface can tell. Logs in with a profile: a
+/// key that signs the server's challenge.
+async function person(nickname: string) {
+  const socket = new WebSocket(`${address.replace("http", "ws")}ws`);
+  const say = (type: string, data: object) => socket.send(JSON.stringify({ v: 2, type, data }));
+  const next = () => new Promise<{ type: string; data: Record<string, unknown> }>((done) =>
+    socket.addEventListener("message", (e) => done(JSON.parse(String(e.data))), { once: true }));
+  const challenge = (await next()).data as { nonce: string; server_id: string };
+  const profile = generateKeyPairSync("ed25519");
+  const publicKey = profile.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  const signed = `openspeak login v1\n${challenge.nonce}\n${challenge.server_id}`;
+  const identity = {
+    public_key: publicKey.toString("base64"),
+    signature: sign(null, Buffer.from(signed), profile.privateKey).toString("base64"),
+  };
+  const fingerprint = createHash("sha256").update(publicKey).digest("hex").slice(0, 16).toUpperCase()
+    .match(/.{4}/g)!.join("-");
+  say("hello", { nickname, identity });
+  const welcome = await next();
+  expect(welcome.type).toBe("welcome");
+  return { socket, say, fingerprint, next };
+}
+
 const row = (page: Page, name: string) =>
   page.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
 const open = (page: Page, name: string) =>
@@ -188,7 +211,8 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   const log = page.getByRole("row");
   await expect(log.nth(1)).toContainText(/Chef.*Ban lifted.*Anna/);
   await expect(log.filter({ hasText: "Permission denied" })).toContainText("Join channels");
-  await expect(log.filter({ hasText: "server console" })).toHaveCount(2);
+  // Two accounts, and how many may connect, from the first start.
+  await expect(log.filter({ hasText: "server console" })).toHaveCount(3);
   await picture(page, "7-audit");
 
   await open(page, "Accounts");
@@ -249,21 +273,7 @@ test("an administrator sets up a bot, whose key works once shown", async ({ page
 test("the overview shows who is there", async ({ page }) => {
   await login(page, "Chef");
   await expect(page.getByText("0 of 64")).toBeVisible();
-  const guest = new WebSocket(`${address.replace("http", "ws")}ws`);
-  const say = (type: string, data: object) => guest.send(JSON.stringify({ v: 2, type, data }));
-  // Somebody in the voice client logs in with a profile: a key that signs the challenge.
-  const challenge = await new Promise<{ nonce: string; server_id: string }>((done) =>
-    guest.addEventListener("message", (e) => done(JSON.parse(String(e.data)).data), { once: true }));
-  const profile = generateKeyPairSync("ed25519");
-  const publicKey = profile.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
-  const signed = `openspeak login v1\n${challenge.nonce}\n${challenge.server_id}`;
-  const identity = {
-    public_key: publicKey.toString("base64"),
-    signature: sign(null, Buffer.from(signed), profile.privateKey).toString("base64"),
-  };
-  const fingerprint = createHash("sha256").update(publicKey).digest("hex").slice(0, 16).toUpperCase()
-    .match(/.{4}/g)!.join("-");
-  say("hello", { nickname: "<i>Guest</i>", identity });
+  const { socket: guest, say, fingerprint } = await person("<i>Guest</i>");
   say("set_state", { muted: true, deafened: false });
   say("create_channel", { name: "Corner", temporary: true });
   const corner = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Corner" }) });
@@ -294,10 +304,69 @@ test("the overview shows who is there", async ({ page }) => {
   await picture(page, "2-profile");
 });
 
+test("the server page shows who is where, and moderates them", async ({ page }) => {
+  await login(page, "Chef");
+  const clara = await person("Clara");
+  const david = await person("David");
+  await open(page, "Server");
+  await heading(page, "Server");
+  const tree = page.getByRole("list", { name: "Channels and people" });
+  const node = (name: string) => tree.locator(".node").filter({ has: page.getByText(name, { exact: true }) });
+  await expect(node("Clara")).toBeVisible();
+
+  // Muting, with the person's own menu.
+  const menu = async (name: string, action: string) => {
+    await node(name).locator("summary").click();
+    await node(name).getByRole("button", { name: action, exact: true }).click();
+  };
+  await menu("Clara", "Mute");
+  await expect(node("Clara")).toContainText("muted by a moderator");
+  await picture(page, "10-server-tree");
+  await menu("Clara", "Let speak again");
+  await expect(node("Clara")).not.toContainText("muted by a moderator");
+
+  // Moving: by the menu, and by dragging onto a channel.
+  const dialog = page.getByRole("dialog");
+  await menu("David", "Move…");
+  await dialog.getByLabel("Into").selectOption({ label: "AFK" });
+  await dialog.getByRole("button", { name: "Move" }).click();
+  const channelNode = page.locator(".node.channel").filter({ has: page.getByText("AFK", { exact: true }) });
+  const afk = tree.locator("li").filter({ has: channelNode }).first();
+  await expect(afk).toContainText("David");
+  await node("Clara").dragTo(node("AFK"));
+  await expect(afk).toContainText("Clara");
+
+  // Channels, also inside each other.
+  await page.getByRole("button", { name: "New channel" }).click();
+  await dialog.getByLabel("Name").fill("Games");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(node("Games")).toBeVisible();
+  await node("Games").dragTo(node("AFK"));
+  await expect(afk.locator("ul").locator(".node.channel")).toContainText("Games");
+  await node("Games").dragTo(page.getByText("Drop a channel here", { exact: false }));
+  await expect(afk.locator(".node.channel").filter({ hasText: "Games" })).toHaveCount(0);
+
+  // How many may connect at once.
+  await page.getByLabel("Most people at once").fill("2");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("2 of at most 2")).toBeVisible();
+  await page.getByLabel("Most people at once").fill("64");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("2 of at most 64")).toBeVisible();
+
+  // Removing.
+  await menu("David", "Remove…");
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(node("David")).toHaveCount(0);
+  clara.socket.close();
+  david.socket.close();
+  await expect(node("Clara")).toHaveCount(0);
+});
+
 test("others see only what they may use, and change their password", async ({ page }) => {
   await login(page, "Mod");
   const sections = page.getByRole("navigation").getByRole("link");
-  await expect(sections).toHaveText(["Overview", "Channels", "Bans", "Audit log", "My account"]);
+  await expect(sections).toHaveText(["Overview", "Server", "Channels", "Bans", "Audit log", "My account"]);
   // Addresses of hidden pages lead nowhere.
   await page.goto(`${address}admin/#permissions`);
   await heading(page, "Test <b>server</b>");

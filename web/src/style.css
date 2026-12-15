@@ -345,6 +345,121 @@ tbody th {
   border-top: 1px solid var(--line);
 }
 
+/* The server page: channels with people in them, nested. */
+.tree,
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tree {
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.tree ul {
+  margin-left: 1.1rem;
+  padding-left: 0.6rem;
+  border-left: 1px solid var(--line);
+}
+.node {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  min-height: 2.1rem;
+  padding: 0 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.node:hover {
+  background: var(--selected);
+}
+.node[draggable="true"] {
+  cursor: grab;
+}
+.node.channel .name {
+  font-weight: 600;
+}
+.node.person .name::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--quiet);
+}
+.node[data-target],
+.drop[data-target] {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.tag.warn {
+  color: var(--danger);
+}
+code.tag {
+  font-size: 0.8rem;
+}
+.menu {
+  position: relative;
+  margin-left: auto;
+}
+.menu summary {
+  list-style: none;
+  padding: 0 0.55rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+.menu summary:hover,
+.menu[open] summary {
+  background: var(--line);
+}
+.menu-items {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: calc(100% + 0.2rem);
+  display: grid;
+  min-width: 12rem;
+  padding: 0.3rem;
+  gap: 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+}
+.menu-items button {
+  text-align: left;
+}
+.drop {
+  margin-top: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--quiet);
+}
+.max-users {
+  margin-bottom: 1rem;
+  gap: 0.3rem;
+}
+.max-users label {
+  font-weight: 600;
+}
+.max-users .inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.max-users input {
+  width: 8rem;
+}
+
 /* What is in another channel; --depth says how deep. */
 th.nested {
   padding-left: calc(0.9rem + var(--depth) * 1.4rem);

@@ -161,6 +161,15 @@ pub enum Change {
         account_id: Option<AccountId>,
         reason: String,
     },
+    /// Like `Kick`, only in the audit log: it lasts until the person leaves.
+    Mute {
+        name: String,
+        account_id: Option<AccountId>,
+        muted: bool,
+    },
+    SetMaxUsers {
+        max_users: u32,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -505,7 +514,9 @@ fn nest(access: &Access, parent: ChannelId, levels: usize) -> Result<(), Refusal
 }
 
 fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
-    use Permission::{Ban, Kick, ManageAccounts, ManageChannels, ManagePermissions};
+    use Permission::{
+        Ban, Kick, ManageAccounts, ManageChannels, ManagePermissions, ManageServer, MuteUsers,
+    };
     let account = match actor {
         Actor::Console => return true,
         Actor::Account(id) => Some(id),
@@ -561,6 +572,8 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Ban { account_id, .. } => can(Ban) && outranks(*account_id),
         Change::Unban { .. } => can(Ban),
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
+        Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
+        Change::SetMaxUsers { .. } => can(ManageServer),
     }
 }
 
@@ -575,7 +588,9 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::CreateGroup { name }
         | Change::CreateChannel { name, .. }
         | Change::Ban { name, .. }
-        | Change::Kick { name, .. } => name.clone(),
+        | Change::Kick { name, .. }
+        | Change::Mute { name, .. } => name.clone(),
+        Change::SetMaxUsers { .. } => String::new(),
         Change::SetPassword { account_id, .. }
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }

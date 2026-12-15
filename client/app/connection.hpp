@@ -124,6 +124,7 @@ public:
     void deleteChannel(std::uint32_t channelId);
     void move(const User& user, std::uint32_t channelId);
     void kick(const User& user, const QString& reason);
+    void muteUser(const User& user, bool muted);
     void ban(const User& user, const QString& reason, std::optional<std::uint32_t> minutes);
 
     /// In percent, remembered by nickname while the program runs.

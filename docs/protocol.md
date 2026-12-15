@@ -41,6 +41,7 @@ Losing the media connection ends the session as well.
 | `move_user` | `session_id`, `channel_id` | |
 | `kick` | `session_id`, `reason` (optional) | |
 | `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
+| `mute_user` | `session_id`, `muted` | Keeps somebody from being heard until they leave, or lets them be heard again |
 
 `password` is the server password, if the server has one. `account_password` logs in to the
 account called `nickname` and makes the server password unnecessary. See
@@ -75,6 +76,7 @@ unique regardless of case.
 | `user_left` | `session_id` |
 | `user_moved` | `session_id`, `channel_id` |
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
+| `user_silenced` | `session_id`, `silenced`: muted by a moderator |
 | `user_sharing` | `session_id`, `sharing` |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
 | `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`; `token` only for the sender |
@@ -96,7 +98,7 @@ to; true for at most one). Before a channel is removed, everybody in it is moved
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`. The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`, `silenced` (muted by a moderator). The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,

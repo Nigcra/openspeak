@@ -281,6 +281,32 @@ const de = {
     "Im ersten Channel kommen alle an, deshalb lässt er sich nicht löschen.",
   "You are banned from this server.": "Du bist auf diesem Server gesperrt.",
   "You are banned from this server: {reason}": "Du bist auf diesem Server gesperrt: {reason}",
+  // Server page
+  Server: "Server",
+  "Channels and people": "Channels und Leute",
+  "Actions for {name}": "Aktionen für {name}",
+  "Move…": "Verschieben…",
+  Mute: "Stummschalten",
+  "Let speak again": "Wieder sprechen lassen",
+  "Remove…": "Entfernen…",
+  "Ban…": "Sperren…",
+  Remove: "Entfernen",
+  "Remove {name} from the server?": "{name} vom Server entfernen?",
+  "They can come back at once. Ban them to keep them out.":
+    "Die Person kann sofort wiederkommen. Sperre sie, um sie fernzuhalten.",
+  bot: "Bot",
+  away: "abwesend",
+  "muted by a moderator": "von Moderation stummgeschaltet",
+  "for people who are away": "für Abwesende",
+  "Most people at once": "Höchstens gleichzeitig",
+  "{count} of at most {max}": "{count} von höchstens {max} verbunden",
+  "Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.":
+    "Ziehe Leute auf einen Channel, um sie zu verschieben, und Channels auf Channels, um sie hineinzulegen. Lege einen Channel hier ab, um ihn auf die oberste Ebene zu holen.",
+  "Mute others": "Andere stummschalten",
+  "Change server settings and make backups": "Servereinstellungen ändern und Backups machen",
+  Muted: "Stummgeschaltet",
+  "Allowed to speak again": "Darf wieder sprechen",
+  "Most people at once changed": "Höchstzahl gleichzeitiger Leute geändert",
 } as const;
 
 export type Text = keyof typeof de;

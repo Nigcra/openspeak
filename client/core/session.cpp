@@ -34,6 +34,7 @@ User parseUser(const json& j) {
     user.sharing = j.value("sharing", false);
     user.away = j.value("away", false);
     user.bot = j.value("bot", false);
+    user.silenced = j.value("silenced", false);
     if (const auto it = j.find("fingerprint"); it != j.end() && it->is_string())
         user.fingerprint = *it;
     return user;
@@ -248,6 +249,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 u.deafened = data.at("deafened");
                 u.away = data.value("away", false);
             });
+        } else if (type == "user_silenced") {
+            changeUser(data, [&](User& u) { u.silenced = data.at("silenced"); });
         } else if (type == "user_sharing") {
             const bool sharing = data.at("sharing");
             if (screen && !sharing && data.at("session_id") == ownSessionId())
@@ -579,6 +582,10 @@ void Session::deleteChannel(std::uint32_t channelId) {
 
 void Session::moveUser(std::uint32_t sessionId, std::uint32_t channelId) {
     impl_->send("move_user", {{"session_id", sessionId}, {"channel_id", channelId}});
+}
+
+void Session::muteUser(std::uint32_t sessionId, bool muted) {
+    impl_->send("mute_user", {{"session_id", sessionId}, {"muted", muted}});
 }
 
 void Session::kick(std::uint32_t sessionId, const std::string& reason) {

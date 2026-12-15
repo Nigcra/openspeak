@@ -128,7 +128,18 @@ impl Server {
         let (access, changes) = match &config.store {
             Some(store) => {
                 let changes = store.listen().await?;
-                (store.load().await?, Some(changes))
+                let mut access = store.load().await?;
+                // From then on, it is changed in the web interface.
+                if access.max_users.is_none() {
+                    let max_users = u32::try_from(config.max_users).unwrap_or(u32::MAX);
+                    let change = Change::SetMaxUsers { max_users };
+                    access = store
+                        .change(Actor::Console, &change)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("cannot store the number of users: {e:?}"))?
+                        .1;
+                }
+                (access, Some(changes))
             }
             None => (Access::open(&config.channels, config.afk_channel.as_deref()), None),
         };
@@ -338,7 +349,10 @@ impl Server {
     }
 
     pub async fn kick(&self, by: SessionId, id: SessionId, reason: &str) -> Result<(), Refusal> {
-        let actor = self.actor(by)?;
+        self.kick_as(self.actor(by)?, id, reason).await
+    }
+
+    pub async fn kick_as(&self, actor: Actor, id: SessionId, reason: &str) -> Result<(), Refusal> {
         let person = self.hub.person(id)?;
         let reason = clean_reason(reason);
         let change = Change::Kick {
@@ -347,7 +361,7 @@ impl Server {
             reason: reason.clone(),
         };
         self.moderate(actor, change).await?;
-        info!(session = id, by, "kicked");
+        info!(session = id, ?actor, "kicked");
         self.hub.eject(id, Refusal { code: ErrorCode::Kicked, message: reason.into() });
         Ok(())
     }
@@ -359,15 +373,37 @@ impl Server {
         reason: &str,
         minutes: Option<u32>,
     ) -> Result<(), Refusal> {
-        let actor = self.actor(by)?;
+        self.ban_as(self.actor(by)?, id, reason, minutes).await
+    }
+
+    pub async fn ban_as(
+        &self,
+        actor: Actor,
+        id: SessionId,
+        reason: &str,
+        minutes: Option<u32>,
+    ) -> Result<(), Refusal> {
         let person = self.hub.person(id)?;
         let reason = clean_reason(reason);
         let ip = Some(person.ip);
         let change = Change::ban(person.nickname, person.account_id, ip, reason, minutes);
         // The hub removes everybody the ban applies to.
         self.moderate(actor, change).await?;
-        info!(session = id, by, "banned");
+        info!(session = id, ?actor, "banned");
         Ok(())
+    }
+
+    /// Keeps somebody from being heard until they leave, or lets them be heard again.
+    pub async fn mute_as(&self, actor: Actor, id: SessionId, muted: bool) -> Result<(), Refusal> {
+        let person = self.hub.person(id)?;
+        let change = Change::Mute { name: person.nickname, account_id: person.account_id, muted };
+        self.moderate(actor, change).await?;
+        info!(session = id, ?actor, muted, "muted by a moderator");
+        self.hub.silence(id, muted)
+    }
+
+    pub fn actor_of(&self, session: SessionId) -> Result<Actor, Refusal> {
+        self.actor(session)
     }
 
     pub async fn create_channel(

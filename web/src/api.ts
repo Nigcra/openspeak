@@ -18,6 +18,8 @@ export const permissions = [
   "manage_accounts",
   "manage_permissions",
   "view_audit_log",
+  "mute_users",
+  "manage_server",
 ] as const;
 export type Permission = (typeof permissions)[number];
 /// The others apply to the whole server only.
@@ -105,14 +107,19 @@ export interface Status {
   uptime: number;
   max_users: number;
   slowest_forward_micros: number;
-  channels: { id: number; name: string; temporary: boolean; parent_id: number | null }[];
+  channels: { id: number; name: string; temporary: boolean; parent_id: number | null; afk: boolean }[];
   users: {
     session_id: number;
     nickname: string;
     account_id: number | null;
+    fingerprint: string | null;
     channel_id: number;
     muted: boolean;
     deafened: boolean;
+    away: boolean;
+    bot: boolean;
+    /// Muted by a moderator.
+    silenced: boolean;
   }[];
 }
 export interface Explanation {

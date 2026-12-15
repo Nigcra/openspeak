@@ -671,6 +671,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Sprache wird verbunden…</translation>
     </message>
     <message>
+        <source>A moderator muted you. Others cannot hear you.</source>
+        <translation>Die Moderation hat dich stummgeschaltet. Andere hören dich nicht.</translation>
+    </message>
+    <message>
         <source>You cannot speak in this channel</source>
         <translation>In diesem Channel darfst du nicht sprechen</translation>
     </message>
@@ -747,6 +751,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>abwesend</translation>
     </message>
     <message>
+        <source>muted by a moderator</source>
+        <translation>von der Moderation stummgeschaltet</translation>
+    </message>
+    <message>
         <source>whispering</source>
         <translation>flüstert</translation>
     </message>
@@ -813,6 +821,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Move to</source>
         <translation>Verschieben nach</translation>
+    </message>
+    <message>
+        <source>Let speak again</source>
+        <translation>Wieder sprechen lassen</translation>
+    </message>
+    <message>
+        <source>Mute for everyone</source>
+        <translation>Für alle stummschalten</translation>
     </message>
     <message>
         <source>Remove from server…</source>

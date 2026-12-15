@@ -31,6 +31,12 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
 | `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
+| `GET /server` | | Logged in |
+| `PATCH /server` | `max_users` (1 to 10000) | `manage_server` |
+| `POST /sessions/{id}/move` | `channel_id` | `move_users` where they are and where they go |
+| `POST /sessions/{id}/kick` | `reason` (optional) | `kick` |
+| `POST /sessions/{id}/ban` | `reason`, `minutes` (both optional) | `ban` |
+| `PUT /sessions/{id}/mute` | `muted` | `mute_users` |
 | `GET /groups` | | `manage_accounts` or `manage_permissions` |
 | `POST /groups` | `name` | `manage_permissions` |
 | `PATCH /groups/{id}` | `name` | `manage_permissions` |

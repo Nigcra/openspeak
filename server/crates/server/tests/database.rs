@@ -59,6 +59,8 @@ both!(
     only_real_profiles_get_in,
     names_of_profiles_with_rights_are_protected,
     a_new_profile_takes_over_an_old_one,
+    the_web_interface_moderates_who_is_connected,
+    how_many_may_connect_is_kept,
 );
 
 struct Database {
@@ -1183,4 +1185,85 @@ async fn a_new_profile_takes_over_an_old_one(kind: Kind) {
     let mut ws = Signaling::open(server).await;
     let refused = ws.profile_login("Ben", None, &profile_key("old pc")).await;
     assert_eq!(error_code(refused), ErrorCode::AccountRequired);
+}
+
+async fn the_web_interface_moderates_who_is_connected(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let mut admin = enter(server, "Admin").await;
+    let mut anna = Client::connect(server, "Anna").await;
+    let mut ben = Client::connect(server, "Ben").await;
+    let api = Api::login(server, "Mod").await;
+
+    // Muted by a moderator: nobody hears them, and everybody sees it.
+    api.ok("PUT", &format!("/sessions/{}/mute", anna.id), json!({ "muted": true })).await;
+    let silenced = |m| match m {
+        ServerMessage::UserSilenced { session_id, silenced } => Some((session_id, silenced)),
+        _ => None,
+    };
+    assert_eq!(ben.ws.recv_until(silenced).await, (anna.id, true));
+    assert_eq!(anna.ws.recv_until(silenced).await, (anna.id, true));
+    let [heard] = say(&mut anna, b"psst", [&mut ben]).await;
+    assert!(heard.is_empty(), "{heard:?}");
+    api.ok("PUT", &format!("/sessions/{}/mute", anna.id), json!({ "muted": false })).await;
+    assert_eq!(ben.ws.recv_until(silenced).await, (anna.id, false));
+    let [heard] = say(&mut anna, b"hello", [&mut ben]).await;
+    assert_eq!(heard, [(anna.id, b"hello".to_vec())]);
+    // Not those who rank higher.
+    let path = format!("/sessions/{}/mute", admin.id);
+    assert_eq!(api.err("PUT", &path, json!({ "muted": true })).await, "permission_denied");
+
+    // Moving, kicking and banning, as in the voice client.
+    api.ok("POST", &format!("/sessions/{}/move", ben.id), json!({ "channel_id": TALK })).await;
+    let moved = |m| match m {
+        ServerMessage::UserMoved { session_id, channel_id } => Some((session_id, channel_id)),
+        _ => None,
+    };
+    assert_eq!(admin.ws.recv_until(moved).await, (ben.id, TALK));
+    let path = format!("/sessions/{}/move", admin.id);
+    assert_eq!(api.err("POST", &path, json!({ "channel_id": 999 })).await, "unknown_channel");
+    api.ok("POST", &format!("/sessions/{}/kick", ben.id), json!({ "reason": "go" })).await;
+    assert_eq!(ben.ws.error().await, ErrorCode::Kicked);
+    let path = format!("/sessions/{}/ban", anna.id);
+    api.ok("POST", &path, json!({ "reason": "", "minutes": 5 })).await;
+    assert_eq!(anna.ws.error().await, ErrorCode::Banned);
+    let path = format!("/sessions/{}/kick", admin.id);
+    assert_eq!(api.err("POST", &path, json!({})).await, "permission_denied");
+
+    let log = api.get("/audit").await;
+    let actions: Vec<_> = log.as_array().unwrap().iter().map(|e| e["action"].clone()).collect();
+    for action in ["mute", "kick", "ban"] {
+        assert!(actions.contains(&json!(action)), "{action} in {actions:?}");
+    }
+}
+
+async fn how_many_may_connect_is_kept(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    // What the command line said on the first start.
+    assert_eq!(api.get("/server").await["max_users"], 8);
+
+    // Moderators may not, and nonsense is refused.
+    let moderator = Api::login(server, "Mod").await;
+    let two = json!({ "max_users": 2 });
+    assert_eq!(moderator.err("PATCH", "/server", two.clone()).await, "permission_denied");
+    assert_eq!(api.err("PATCH", "/server", json!({ "max_users": 0 })).await, "invalid_request");
+    api.ok("PATCH", "/server", two).await;
+    let _a = Client::connect(server, "a").await;
+    let _b = Client::connect(server, "b").await;
+    let mut ws = Signaling::open(server).await;
+    assert_eq!(error_code(ws.login("c", None).await), ErrorCode::ServerFull);
+    assert_eq!(api.get("/status").await["max_users"], 2);
+
+    // A restart keeps it, whatever the command line says.
+    drop(api);
+    let store = db.open().await;
+    assert_eq!(store.load().await.unwrap().max_users, Some(2));
 }

@@ -546,6 +546,11 @@ void Connection::move(const User& user, std::uint32_t channelId) {
         session_->moveUser(user.sessionId, channelId);
 }
 
+void Connection::muteUser(const User& user, bool muted) {
+    if (session_)
+        session_->muteUser(user.sessionId, muted);
+}
+
 void Connection::kick(const User& user, const QString& reason) {
     if (session_)
         session_->kick(user.sessionId, reason.toStdString());

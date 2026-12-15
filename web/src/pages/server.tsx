@@ -1,0 +1,339 @@
+// The server as a tree: channels with the people in them, as in the voice client. Refreshed
+// every two seconds. People and channels can be dragged, and every drag has a button as well.
+
+import { type DragEvent, type ReactNode, useState } from "react";
+import { type Channel, type Me, type Status, call, useData } from "../api";
+import { subtree } from "../channels";
+import { t } from "../i18n";
+import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { Durations } from "./accounts";
+
+type Person = Status["users"][number];
+type Place = Status["channels"][number];
+
+/// What is being dragged, in the format of `dataTransfer`.
+const PERSON = "application/x-openspeak-session";
+const CHANNEL = "application/x-openspeak-channel";
+
+export function Server({ me }: { me: Me }) {
+  const status = useData<Status>("/status", 2);
+  const stored = useData<Channel[]>("/channels");
+  const { open, show, close } = useDialog();
+  const { busy, error, run } = useAction();
+  const [target, setTarget] = useState<number | "top" | null>(null);
+  const may = (permission: Me["permissions"][number]) => me.permissions.includes(permission);
+  const reload = () => {
+    status.reload();
+    stored.reload();
+  };
+  const act = (action: () => Promise<unknown>) =>
+    run(async () => {
+      await action();
+      reload();
+    });
+
+  const manageable = (id: number) => stored.data?.find((c) => c.id === id)?.manageable ?? false;
+
+  const createIn = (parent: Place | null) =>
+    show(
+      <Dialog
+        title={parent ? t("New subchannel in {name}", { name: parent.name }) : t("New channel")}
+        action={t("Create")}
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("POST", "/channels", { name: textOf(form, "name").trim(), parent_id: parent?.id ?? null });
+          reload();
+        }}
+      >
+        <NameField />
+      </Dialog>,
+    );
+
+  const rename = (channel: Place) =>
+    show(
+      <Dialog
+        title={t("Rename {name}", { name: channel.name })}
+        action={t("Rename")}
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("PATCH", `/channels/${channel.id}`, { name: textOf(form, "name").trim() });
+          reload();
+        }}
+      >
+        <NameField value={channel.name} />
+      </Dialog>,
+    );
+
+  const remove = (channel: Place) =>
+    show(
+      <Dialog
+        title={t("Delete the channel {name}?", { name: channel.name })}
+        action={t("Delete")}
+        danger
+        onClose={close}
+        onSubmit={async () => {
+          await call("DELETE", `/channels/${channel.id}`);
+          reload();
+        }}
+      >
+        <p>{t("People in it are moved to the first channel. Its permissions are lost.")}</p>
+      </Dialog>,
+    );
+
+  const moveChannel = (channels: Place[], channel: Place, parent: number | null) => {
+    if (subtree(channels, channel.id).includes(parent ?? -1) || channel.parent_id === parent) return;
+    void act(() => call("PATCH", `/channels/${channel.id}`, { parent_id: parent }));
+  };
+  const movePerson = (person: Person, channel: number) => {
+    if (person.channel_id !== channel)
+      void act(() => call("POST", `/sessions/${person.session_id}/move`, { channel_id: channel }));
+  };
+
+  const chooseChannel = (channels: Place[], person: Person) =>
+    show(
+      <Dialog
+        title={t("Move {name}", { name: person.nickname })}
+        action={t("Move")}
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("POST", `/sessions/${person.session_id}/move`, {
+            channel_id: Number(textOf(form, "channel")),
+          });
+          reload();
+        }}
+      >
+        <Field label={t("Into")}>
+          {(a) => (
+            <select {...a} name="channel" defaultValue={person.channel_id} autoFocus>
+              {ordered(channels).map(({ channel, depth }) => (
+                <option key={channel.id} value={channel.id}>
+                  {" ".repeat(depth) + channel.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      </Dialog>,
+    );
+
+  const kick = (person: Person) =>
+    show(
+      <Dialog
+        title={t("Remove {name} from the server?", { name: person.nickname })}
+        action={t("Remove")}
+        danger
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("POST", `/sessions/${person.session_id}/kick`, { reason: textOf(form, "reason") });
+          reload();
+        }}
+      >
+        <p>{t("They can come back at once. Ban them to keep them out.")}</p>
+        <Field label={t("Reason")} hint={t("Optional, shown to the person")}>
+          {(a) => <input {...a} name="reason" maxLength={200} autoComplete="off" autoFocus />}
+        </Field>
+      </Dialog>,
+    );
+
+  const ban = (person: Person) =>
+    show(
+      <Dialog
+        title={t("Ban {name}", { name: person.nickname })}
+        action={t("Ban")}
+        danger
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("POST", `/sessions/${person.session_id}/ban`, {
+            reason: textOf(form, "reason"),
+            minutes: Number(textOf(form, "minutes")) || null,
+          });
+          reload();
+        }}
+      >
+        <Field label={t("Duration")}>{(a) => <Durations {...a} />}</Field>
+        <Field label={t("Reason")} hint={t("Optional, shown to the person")}>
+          {(a) => <input {...a} name="reason" maxLength={200} autoComplete="off" />}
+        </Field>
+      </Dialog>,
+    );
+
+  // Dropping on a channel, or next to the tree for the top level.
+  const dropProps = (channels: Place[], into: number | null) => ({
+    onDragOver: (e: DragEvent) => {
+      const types = e.dataTransfer.types;
+      const fits = into === null ? types.includes(CHANNEL) : types.includes(PERSON) || types.includes(CHANNEL);
+      if (!fits) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setTarget(into ?? "top");
+    },
+    onDragLeave: () => setTarget(null),
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setTarget(null);
+      const session = Number(e.dataTransfer.getData(PERSON));
+      const channel = Number(e.dataTransfer.getData(CHANNEL));
+      const users = status.data?.users ?? [];
+      const person = users.find((u) => u.session_id === session);
+      if (person && into !== null) movePerson(person, into);
+      const moved = channels.find((c) => c.id === channel);
+      if (moved) moveChannel(channels, moved, into);
+    },
+  });
+
+  return (
+    <Page
+      title={t("Server")}
+      action={
+        may("manage_channels") && (
+          <button className="primary" onClick={() => createIn(null)}>
+            {t("New channel")}
+          </button>
+        )
+      }
+    >
+      {open}
+      <ErrorNote>{error ?? stored.error}</ErrorNote>
+      <Loaded from={status}>
+        {(status) => {
+          const channels = status.channels;
+          const tree = (parent: number | null) =>
+            channels.filter((c) => c.parent_id === parent);
+          const branch = (channel: Place) => {
+            const people = status.users
+              .filter((u) => u.channel_id === channel.id)
+              .sort((a, b) => a.nickname.localeCompare(b.nickname, undefined, { numeric: true }));
+            const inside = tree(channel.id);
+            const changeable = !channel.temporary && manageable(channel.id);
+            return (
+              <li key={channel.id}>
+                <div
+                  className="node channel"
+                  data-target={target === channel.id || undefined}
+                  draggable={!channel.temporary && may("manage_permissions")}
+                  onDragStart={(e) => e.dataTransfer.setData(CHANNEL, String(channel.id))}
+                  {...dropProps(channels, channel.id)}
+                >
+                  <span className="name">{channel.name}</span>
+                  {channel.temporary && <span className="tag">{t("temporary")}</span>}
+                  {channel.afk && <span className="tag">{t("for people who are away")}</span>}
+                  <span className="tag">{people.length || ""}</span>
+                  {changeable && (
+                    <Menu label={t("Actions for {name}", { name: channel.name })}>
+                      <button onClick={() => createIn(channel)}>{t("New subchannel")}</button>
+                      <button onClick={() => rename(channel)}>{t("Rename")}</button>
+                      <button className="danger" onClick={() => remove(channel)}>{t("Delete")}</button>
+                    </Menu>
+                  )}
+                </div>
+                {(people.length > 0 || inside.length > 0) && (
+                  <ul>
+                    {people.map((person) => (
+                      <li key={`p${person.session_id}`}>
+                        <div
+                          className="node person"
+                          draggable={may("move_users")}
+                          onDragStart={(e) => e.dataTransfer.setData(PERSON, String(person.session_id))}
+                        >
+                          <span className="name">{person.nickname}</span>
+                          {person.bot && <span className="tag">{t("bot")}</span>}
+                          {person.silenced && <span className="tag warn">{t("muted by a moderator")}</span>}
+                          {(person.deafened || person.muted) && (
+                            <span className="tag">{person.deafened ? t("sound off") : t("microphone off")}</span>
+                          )}
+                          {person.away && <span className="tag">{t("away")}</span>}
+                          {person.fingerprint && <code className="tag">{person.fingerprint}</code>}
+                          <Menu label={t("Actions for {name}", { name: person.nickname })}>
+                            {may("move_users") && (
+                              <button onClick={() => chooseChannel(channels, person)}>{t("Move…")}</button>
+                            )}
+                            {may("mute_users") && (
+                              <button disabled={busy}
+                                onClick={() => void act(() => call("PUT", `/sessions/${person.session_id}/mute`,
+                                  { muted: !person.silenced }))}>
+                                {person.silenced ? t("Let speak again") : t("Mute")}
+                              </button>
+                            )}
+                            {may("kick") && <button onClick={() => kick(person)}>{t("Remove…")}</button>}
+                            {may("ban") && (
+                              <button className="danger" onClick={() => ban(person)}>{t("Ban…")}</button>
+                            )}
+                          </Menu>
+                        </div>
+                      </li>
+                    ))}
+                    {inside.map(branch)}
+                  </ul>
+                )}
+              </li>
+            );
+          };
+          return (
+            <>
+              <MaxUsers status={status} mayChange={may("manage_server")} onChanged={reload} />
+              <ul className="tree" aria-label={t("Channels and people")}>{tree(null).map(branch)}</ul>
+              {may("manage_permissions") && (
+                <p className="drop" data-target={target === "top" || undefined} {...dropProps(channels, null)}>
+                  {t("Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.")}
+                </p>
+              )}
+            </>
+          );
+        }}
+      </Loaded>
+    </Page>
+  );
+}
+
+/// Channels in the order of the tree, for choosing one.
+function ordered(channels: Place[]) {
+  const placed: { channel: Place; depth: number }[] = [];
+  const add = (parent: number | null, depth: number) => {
+    for (const channel of channels.filter((c) => c.parent_id === parent)) {
+      placed.push({ channel, depth });
+      add(channel.id, depth + 1);
+    }
+  };
+  add(null, 0);
+  return placed;
+}
+
+/// A button that opens a short list of actions.
+function Menu(props: { label: string; children: ReactNode }) {
+  return (
+    <details className="menu" onClick={(e) => {
+      // Choosing closes the list.
+      if ((e.target as HTMLElement).tagName === "BUTTON") e.currentTarget.open = false;
+    }}>
+      <summary aria-label={props.label} title={props.label}>⋯</summary>
+      <div className="menu-items">{props.children}</div>
+    </details>
+  );
+}
+
+function MaxUsers(props: { status: Status; mayChange: boolean; onChanged: () => void }) {
+  const { busy, error, run } = useAction();
+  const { status } = props;
+  return (
+    <form className="max-users" onSubmit={(e) => {
+      e.preventDefault();
+      const max = Number(new FormData(e.currentTarget).get("max"));
+      void run(async () => {
+        await call("PATCH", "/server", { max_users: max });
+        props.onChanged();
+      });
+    }}>
+      <label htmlFor="max-users">{t("Most people at once")}</label>
+      <div className="inline">
+        <input id="max-users" name="max" type="number" min={1} max={10000} required key={status.max_users}
+          defaultValue={status.max_users} disabled={!props.mayChange} />
+        {props.mayChange && <button disabled={busy}>{t("Save")}</button>}
+        <span className="quiet">
+          {t("{count} of at most {max}", { count: status.users.length, max: status.max_users })}
+        </span>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </form>
+  );
+}

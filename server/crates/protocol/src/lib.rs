@@ -43,10 +43,14 @@ pub enum Permission {
     ManageAccounts,
     ManagePermissions,
     ViewAuditLog,
+    /// Keeping somebody from being heard until they reconnect.
+    MuteUsers,
+    /// Settings of the whole server, such as how many may connect, and backups.
+    ManageServer,
 }
 
 impl Permission {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Join,
         Self::Speak,
         Self::Whisper,
@@ -61,6 +65,8 @@ impl Permission {
         Self::ManageAccounts,
         Self::ManagePermissions,
         Self::ViewAuditLog,
+        Self::MuteUsers,
+        Self::ManageServer,
     ];
 
     /// Whether rules for a single channel make sense. The others apply to the server.
@@ -199,6 +205,11 @@ pub enum ClientMessage {
         #[serde(default)]
         minutes: Option<u32>,
     },
+    /// Keeps somebody from being heard, or lets them be heard again. Lasts until they leave.
+    MuteUser {
+        session_id: SessionId,
+        muted: bool,
+    },
 }
 
 /// A profile's key for one server, and its signature of [`login_message`].
@@ -262,6 +273,11 @@ pub enum ServerMessage {
     UserSharing {
         session_id: SessionId,
         sharing: bool,
+    },
+    /// Muted by a moderator: not heard, whatever the user does.
+    UserSilenced {
+        session_id: SessionId,
+        silenced: bool,
     },
     /// Who is watching the screen of the receiver, after every change.
     Watchers {
@@ -392,6 +408,9 @@ pub struct User {
     /// A program, logged in with a key.
     #[serde(default)]
     pub bot: bool,
+    /// Muted by a moderator.
+    #[serde(default)]
+    pub silenced: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

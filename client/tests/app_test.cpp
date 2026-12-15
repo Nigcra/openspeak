@@ -1369,7 +1369,7 @@ private Q_SLOTS:
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
         QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 2);
         QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 4);
-        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 5);
+        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 6);
         QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 5);
         QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 4);
 
@@ -1418,6 +1418,18 @@ private Q_SLOTS:
         QCOMPARE(anna.menu(QStringLiteral("Spiele")).size(), 1);
         QTest::qWait(100);
         picture(anna, QStringLiteral("9-permissions"));
+
+        // Muted by a moderator: everybody sees it, and Anna is told why nobody hears her.
+        chef.connection().muteUser(who(chef, "Anna"), true);
+        QTRY_VERIFY(anna.connection().self()->silenced);
+        QTRY_VERIFY(guest.connection().server().users.at(who(guest, "Anna").sessionId).silenced);
+        QVERIFY(anna.get<QLabel>("status")->text().contains(u"moderator", Qt::CaseInsensitive) ||
+                anna.get<QLabel>("status")->text().contains(u"Moderation"));
+        picture(anna, QStringLiteral("17-muted-by-moderator"));
+        anna.connection().muteUser(who(anna, "Chef"), true);  // Not allowed: nothing happens.
+        chef.connection().muteUser(who(chef, "Anna"), false);
+        QTRY_VERIFY(!anna.connection().self()->silenced);
+        QVERIFY(!chef.connection().self()->silenced);
 
         const auto ban = QCoreApplication::translate("openspeak::app::ServerPage", "Ban…");
         chef.choose(QStringLiteral("Gast"), ban, "10-ban", [](QDialog& dialog) {

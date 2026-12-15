@@ -19,6 +19,8 @@ pub struct Access {
     pub accounts: BTreeMap<AccountId, Account>,
     pub rules: Vec<Rule>,
     pub bans: Vec<Ban>,
+    /// How many may be connected at once, if set in the database. `--max-users` otherwise.
+    pub max_users: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

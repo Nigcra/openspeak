@@ -24,8 +24,9 @@ apart.
 Whoever reinstalls Windows or changes computers without exporting the profile comes back as a
 new profile. *Hand over* under *Accounts* gives the new profile the name, groups and bans of the
 old one; the old key stops working.
+
 Accounts belong to any number of groups. A new database has the groups *Admin* (everything) and
-*Moderator* (manage channels, move, kick, ban, read the audit log).
+*Moderator* (manage channels, move, mute, kick, ban, read the audit log).
 
 ## What can be allowed
 
@@ -45,6 +46,8 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | `manage_accounts` | | Create, disable and delete accounts, reset passwords |
 | `manage_permissions` | | Groups, memberships, rules. Includes the ability to get any right |
 | `view_audit_log` | | Read the audit log |
+| `mute_users` | | Keep others from being heard until they leave, see below |
+| `manage_server` | | Change how many may connect at once, and make and restore backups |
 
 ## How rules are combined
 
@@ -107,6 +110,12 @@ previous channel.
 - A change after which nobody could manage permissions any more is refused.
 - Whoever has access to the server machine can always repair things with
   `openspeak-server account`.
+
+## Muting
+
+`mute_users` keeps somebody from being heard, whatever they do, until they leave the server or
+are allowed to speak again. Everybody sees it in the voice client and on the *Server* page of the
+web interface. To keep somebody quiet for longer, take `speak` away from them with a rule.
 
 ## Bans
 

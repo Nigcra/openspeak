@@ -152,6 +152,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
 
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::rebuildTree);
+    // Being muted by a moderator changes what the status says.
+    connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
     connect(&connection_, &Connection::sharingChanged, this, &ServerPage::updateSharing);
     connect(&connection_, &Connection::screenShared, this, [this](const User& user) {
@@ -323,11 +325,13 @@ void ServerPage::updateState() {
     const auto state = connection_.state();
     const bool online = state == Connection::State::Online;
     const auto* self = connection_.self();
+    const bool mutedByModerator = online && self && self->silenced;
     const bool silenced =
         online && self && !connection_.can(permission::kSpeak, self->channelId);
     title_->setText(QString::fromStdString(connection_.server().serverName));
     status_->setText(state == Connection::State::Reconnecting ? tr("Connection lost, trying again…")
                      : online && !connection_.voiceReady()    ? tr("Connecting voice…")
+                     : mutedByModerator                       ? tr("A moderator muted you. Others cannot hear you.")
                      : silenced                               ? tr("You cannot speak in this channel")
                                                               : QString{});
     tree_->setEnabled(online);
@@ -465,7 +469,8 @@ void ServerPage::updateSpeaking() {
 }
 
 void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice) {
-    const auto look = user.away       ? QStringLiteral("away")
+    const auto look = user.silenced   ? QStringLiteral("microphone-off")
+                      : user.away     ? QStringLiteral("away")
                       : user.deafened ? QStringLiteral("headphones-off")
                       : user.muted  ? QStringLiteral("microphone-off")
                       : voice == Voice::Whispering ? QStringLiteral("whisper")
@@ -489,7 +494,7 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
                                                                        : name);
     // Icons alone say nothing to a screen reader.
     item->setData(0, Qt::AccessibleDescriptionRole,
-                  user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
+                  user.silenced ? tr("muted by a moderator") : user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
                   : voice == Voice::Whispering ? tr("whispering")
                   : voice == Voice::Speaking   ? tr("speaking")
                                                : QString{});
@@ -627,6 +632,9 @@ void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
         if (!targets->isEmpty())
             menu.addMenu(targets);
     }
+    if (connection_.can(permission::kMuteUsers))
+        connect(menu.addAction(user.silenced ? tr("Let speak again") : tr("Mute for everyone")),
+                &QAction::triggered, this, [this, user] { connection_.muteUser(user, !user.silenced); });
     if (connection_.can(permission::kKick))
         connect(menu.addAction(tr("Remove from server…")), &QAction::triggered, this,
                 [this, user] { askToKick(user); });

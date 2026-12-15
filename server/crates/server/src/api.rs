@@ -34,6 +34,11 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/login", post(login).delete(logout))
         .route("/me", get(me))
         .route("/status", get(status))
+        .route("/server", get(server_settings).patch(edit_server))
+        .route("/sessions/{id}/move", post(move_session))
+        .route("/sessions/{id}/kick", post(kick_session))
+        .route("/sessions/{id}/ban", post(ban_session))
+        .route("/sessions/{id}/mute", put(mute_session))
         .route("/stats", get(stats))
         .route("/me/password", put(change_own_password))
         .route("/accounts", get(accounts).post(create_account))
@@ -194,6 +199,95 @@ async fn status(State(server): Shared, _: User) -> Json<Value> {
         "users": users,
         "slowest_forward_micros": slowest,
     }))
+}
+
+async fn server_settings(State(server): Shared, _: User) -> Json<Value> {
+    let (name, max_users, ..) = server.hub.overview();
+    Json(json!({ "name": name, "max_users": max_users }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditServer {
+    max_users: u32,
+}
+
+async fn edit_server(
+    State(server): Shared,
+    user: User,
+    Body(EditServer { max_users }): Body<EditServer>,
+) -> Result<StatusCode> {
+    if !(1..=10_000).contains(&max_users) {
+        let message = "between 1 and 10000 may connect at once";
+        return Err(Refusal { code: ErrorCode::InvalidRequest, message: message.into() });
+    }
+    user.change(&server, Change::SetMaxUsers { max_users }).await
+}
+
+#[derive(Deserialize)]
+struct MoveTo {
+    channel_id: ChannelId,
+}
+
+/// The same as in the voice client, for somebody who is connected now.
+async fn move_session(
+    State(server): Shared,
+    User(account): User,
+    Path(session_id): Path<SessionId>,
+    Body(MoveTo { channel_id }): Body<MoveTo>,
+) -> Result<StatusCode> {
+    server.hub.move_user_as(Some(account), session_id, channel_id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct KickSession {
+    #[serde(default)]
+    reason: String,
+}
+
+async fn kick_session(
+    State(server): Shared,
+    User(account): User,
+    Path(session_id): Path<SessionId>,
+    Body(KickSession { reason }): Body<KickSession>,
+) -> Result<StatusCode> {
+    server.kick_as(Actor::Account(account), session_id, &reason).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct BanSession {
+    #[serde(default)]
+    reason: String,
+    /// Forever if missing.
+    #[serde(default)]
+    minutes: Option<u32>,
+}
+
+async fn ban_session(
+    State(server): Shared,
+    User(account): User,
+    Path(session_id): Path<SessionId>,
+    Body(BanSession { reason, minutes }): Body<BanSession>,
+) -> Result<StatusCode> {
+    server.ban_as(Actor::Account(account), session_id, &reason, minutes).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MuteSession {
+    muted: bool,
+}
+
+async fn mute_session(
+    State(server): Shared,
+    User(account): User,
+    Path(session_id): Path<SessionId>,
+    Body(MuteSession { muted }): Body<MuteSession>,
+) -> Result<StatusCode> {
+    server.mute_as(Actor::Account(account), session_id, muted).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The last hour of the server's load, for the overview.

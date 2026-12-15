@@ -28,6 +28,7 @@ struct User {
     bool sharing = false;  ///< Their screen can be watched by those in the same channel.
     bool away = false;  ///< Nobody has used their computer for a while, or they said so.
     bool bot = false;  ///< A program, logged in with a key.
+    bool silenced = false;  ///< Muted by a moderator: not heard until they leave.
 };
 
 struct Channel {
@@ -52,6 +53,7 @@ inline constexpr const char* kManageChannels = "manage_channels";
 inline constexpr const char* kMoveUsers = "move_users";
 inline constexpr const char* kKick = "kick";
 inline constexpr const char* kBan = "ban";
+inline constexpr const char* kMuteUsers = "mute_users";
 }  // namespace permission
 
 /// What we may do, as announced by the server. It decides; this is only for display.
@@ -214,6 +216,8 @@ public:
     void deleteChannel(std::uint32_t channelId);
     void moveUser(std::uint32_t sessionId, std::uint32_t channelId);
     void kick(std::uint32_t sessionId, const std::string& reason);
+    /// Keeps them from being heard until they leave, or lets them be heard again.
+    void muteUser(std::uint32_t sessionId, bool muted);
     /// Forever without `minutes`.
     void ban(std::uint32_t sessionId, const std::string& reason, std::optional<std::uint32_t> minutes);
     ServerState state() const;

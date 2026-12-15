@@ -62,6 +62,8 @@ struct Args {
     /// Password required to connect without an account
     #[arg(long, env = "OPENSPEAK_PASSWORD", hide_env_values = true)]
     password: Option<String>,
+    /// How many may be connected at once. With a database, only the first start uses it;
+    /// afterwards it is changed in the web interface
     #[arg(long, env = "OPENSPEAK_MAX_USERS", default_value_t = 64)]
     max_users: usize,
     /// Most a shared screen may use, in kbit/s. The server sends it to everyone who is
