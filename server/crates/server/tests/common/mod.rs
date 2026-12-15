@@ -30,10 +30,19 @@ pub async fn start_server(password: Option<&str>) -> SocketAddr {
 }
 
 pub async fn start_server_with(password: Option<&str>, store: Option<Store>) -> SocketAddr {
+    start_server_config(password, store, |_| {}).await
+}
+
+/// Lets a test change the configuration before the server starts.
+pub async fn start_server_config(
+    password: Option<&str>,
+    store: Option<Store>,
+    change: impl FnOnce(&mut Config),
+) -> SocketAddr {
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let media_addr = udp.local_addr().unwrap();
     let files = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let config = Config {
+    let mut config = Config {
         name: "test".into(),
         channels: vec!["Lobby".into(), "Talk".into(), "AFK".into()],
         afk_channel: Some("AFK".into()),
@@ -47,7 +56,10 @@ pub async fn start_server_with(password: Option<&str>, store: Option<Store>) -> 
             socket: files,
             ports: None,
         }),
+        metrics_token: None,
+        stats_interval: std::time::Duration::from_secs(10),
     };
+    change(&mut config);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = app(config, udp, media_addr).await.unwrap();

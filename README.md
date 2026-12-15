@@ -30,7 +30,8 @@ its own voice server and native clients.
 - Bots: accounts that log in with a key, with a Python library and examples, and an HTTP request
   for scripts that only want to write something. Bots can play music, which clients play in
   stereo
-- Prometheus metrics
+- Prometheus metrics with a Grafana dashboard, and the load of the last hour in the web
+  interface
 
 See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.
 
@@ -122,8 +123,9 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
 - People who are away are moved to the channel called AFK. `--afk-channel` chooses another one,
   and `--afk-channel ""` none. With a database it is chosen in the web interface instead.
 - The server can hear and see everything it forwards; there is no end-to-end encryption.
-- `/metrics` and `/healthz` are reachable without a password. Block them in a reverse proxy
-  if that bothers you.
+- `/healthz` is reachable without a password. `/metrics` answers only on the server's own
+  machine, unless `--metrics-token` lets Prometheus in from elsewhere; see
+  [docs/monitoring.md](docs/monitoring.md).
 
 ## Accounts
 
@@ -183,6 +185,7 @@ update_translations` in `client/` and translate the new entries in `client/app/i
 - [Accounts and permissions](docs/permissions.md)
 - [HTTP API](docs/api.md)
 - [Bots](docs/bots.md)
+- [Monitoring](docs/monitoring.md)
 - [Roadmap](docs/roadmap.md)
 
 ## License

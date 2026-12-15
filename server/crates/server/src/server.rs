@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use tracing::{error, info, warn};
 
 use crate::access::{Access, ip_key};
 use crate::hub::{Hub, banned};
+use crate::metrics::{Counters, History};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
 use crate::relay::Relay;
@@ -74,6 +76,10 @@ pub struct Config {
     pub trusted_proxy: Option<IpAddr>,
     /// Without it, files cannot be sent.
     pub files: Option<FileRelay>,
+    /// Lets Prometheus read `/metrics` from elsewhere. Without it, only from this machine.
+    pub metrics_token: Option<String>,
+    /// How often the history for the web interface takes a sample; shorter only in tests.
+    pub stats_interval: Duration,
 }
 
 /// Where clients find their public address and, if `ports` are given, a relay, so that they can
@@ -89,6 +95,9 @@ pub struct Server {
     pub hub: Hub,
     pub trusted_proxy: Option<IpAddr>,
     pub started: Instant,
+    pub metrics_token: Option<String>,
+    pub counters: Counters,
+    pub history: History,
     password: Option<String>,
     store: Option<Store>,
     /// Held while the hub takes over a new state, so that an older one cannot win.
@@ -128,6 +137,9 @@ impl Server {
             hub,
             trusted_proxy: config.trusted_proxy,
             started: Instant::now(),
+            metrics_token: config.metrics_token,
+            counters: Counters::default(),
+            history: History::new(config.stats_interval),
             password: config.password,
             store: config.store,
             updating: tokio::sync::Mutex::default(),
@@ -173,6 +185,11 @@ impl Server {
         let _updating = self.updating.lock().await;
         let (id, access) = store.change(actor, &change).await?;
         self.hub.set_access(access);
+        match change {
+            Change::Kick { .. } => self.counters.kicks.fetch_add(1, Relaxed),
+            Change::Ban { .. } => self.counters.bans.fetch_add(1, Relaxed),
+            _ => 0,
+        };
         Ok(id)
     }
 
@@ -414,6 +431,7 @@ impl Server {
     }
 
     fn count_failure(&self, ip: IpAddr) {
+        self.counters.failed_logins.fetch_add(1, Relaxed);
         let mut failures = self.failures();
         failures.retain(|_, (since, _)| since.elapsed() < FAILURE_WINDOW);
         failures.entry(ip_key(ip)).or_insert((Instant::now(), 0)).1 += 1;

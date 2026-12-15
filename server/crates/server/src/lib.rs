@@ -3,6 +3,7 @@
 pub mod access;
 mod api;
 mod hub;
+mod metrics;
 pub mod password;
 mod refusal;
 mod relay;
@@ -14,14 +15,16 @@ mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
 
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRequestParts, State, WebSocketUpgrade};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use openspeak_media::{MediaEvent, MediaHandle};
+use subtle::ConstantTimeEq;
 use tokio::net::UdpSocket;
 
 use crate::server::Server;
@@ -39,6 +42,17 @@ pub async fn app(
 ) -> anyhow::Result<Router> {
     let (media, mut events) = MediaHandle::start(socket, advertised, config.max_screen_kbps);
     let server = Server::start(config, media).await?;
+
+    let sampled = Arc::downgrade(&server);
+    let interval = server.history.interval;
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(interval);
+        loop {
+            every.tick().await;
+            let Some(server) = sampled.upgrade() else { return };
+            server.history.sample(&server);
+        }
+    });
 
     let on_event = server.clone();
     tokio::spawn(async move {
@@ -89,28 +103,26 @@ impl FromRequestParts<Arc<Server>> for ClientIp {
     }
 }
 
-async fn metrics(State(server): State<Arc<Server>>) -> String {
-    let s = server.hub.media().stats();
-    let mut out = String::new();
-    let mut add = |name: &str, kind: &str, value: String| {
-        out.push_str(&format!("# TYPE openspeak_{name} {kind}\nopenspeak_{name} {value}\n"));
+/// With a token configured, only for whoever sends it; otherwise only from this machine.
+async fn metrics(
+    State(server): State<Arc<Server>>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+) -> Response {
+    let allowed = match &server.metrics_token {
+        Some(token) => headers
+            .get(AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .is_some_and(|given| bool::from(given.as_bytes().ct_eq(token.as_bytes()))),
+        None => ip.is_loopback(),
     };
-    let seconds = |micros: u64| (micros as f64 / 1e6).to_string();
-    add("users", "gauge", server.hub.user_count().to_string());
-    add("voice_packets_received_total", "counter", s.packets_in.load(Relaxed).to_string());
-    add("voice_packets_sent_total", "counter", s.packets_out.load(Relaxed).to_string());
-    add("voice_packets_rejected_total", "counter", s.packets_rejected.load(Relaxed).to_string());
-    add("voice_packets_no_slot_total", "counter", s.packets_no_slot.load(Relaxed).to_string());
-    add("screen_bytes_received_total", "counter", s.screen_bytes_in.load(Relaxed).to_string());
-    add("screen_bytes_sent_total", "counter", s.screen_bytes_out.load(Relaxed).to_string());
-    add(
-        "screen_packets_rejected_total",
-        "counter",
-        s.screen_packets_rejected.load(Relaxed).to_string(),
-    );
-    add("voice_forward_seconds_total", "counter", seconds(s.forward_micros_total.load(Relaxed)));
-    add("voice_forward_seconds_max", "gauge", seconds(s.forward_micros_max.load(Relaxed)));
-    out
+    if !allowed {
+        return (StatusCode::UNAUTHORIZED, "set --metrics-token and send it as a bearer token\n")
+            .into_response();
+    }
+    let content = [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")];
+    (content, metrics::prometheus(&server)).into_response()
 }
 
 /// The address this machine uses for outgoing traffic. No packet is sent.

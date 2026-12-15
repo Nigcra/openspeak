@@ -34,6 +34,7 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/login", post(login).delete(logout))
         .route("/me", get(me))
         .route("/status", get(status))
+        .route("/stats", get(stats))
         .route("/me/password", put(change_own_password))
         .route("/accounts", get(accounts).post(create_account))
         .route("/accounts/{id}", patch(edit_account).delete(delete_account))
@@ -191,6 +192,14 @@ async fn status(State(server): Shared, _: User) -> Json<Value> {
         "channels": channels,
         "users": users,
         "slowest_forward_micros": slowest,
+    }))
+}
+
+/// The last hour of the server's load, for the overview.
+async fn stats(State(server): Shared, _: User) -> Json<Value> {
+    Json(json!({
+        "interval": server.history.interval.as_secs_f64(),
+        "samples": server.history.samples(),
     }))
 }
 

@@ -74,12 +74,31 @@ pub struct MediaStats {
     /// Time from reading a voice packet to having sent every copy of it.
     pub forward_micros_total: AtomicU64,
     pub forward_micros_max: AtomicU64,
+    /// How many packets took at most `FORWARD_BUCKETS[i]` microseconds; the last one counts
+    /// all. Not cumulative.
+    pub forward_buckets: [AtomicU64; FORWARD_BUCKETS.len() + 1],
 }
+
+/// Upper bounds of the buckets of forwarding times, in microseconds.
+pub const FORWARD_BUCKETS: [u64; 10] =
+    [50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000];
 
 impl MediaStats {
     fn forwarded(&self, micros: u64) {
         self.forward_micros_total.fetch_add(micros, Relaxed);
         self.forward_micros_max.fetch_max(micros, Relaxed);
+        let bucket =
+            FORWARD_BUCKETS.iter().position(|&b| micros <= b).unwrap_or(FORWARD_BUCKETS.len());
+        self.forward_buckets[bucket].fetch_add(1, Relaxed);
+    }
+
+    /// Packets forwarded so far, in buckets as for Prometheus: cumulative, the last being all.
+    pub fn forward_histogram(&self) -> [u64; FORWARD_BUCKETS.len() + 1] {
+        let mut total = 0;
+        std::array::from_fn(|i| {
+            total += self.forward_buckets[i].load(Relaxed);
+            total
+        })
     }
 }
 

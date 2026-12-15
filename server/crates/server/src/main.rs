@@ -1,6 +1,7 @@
 use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use axum_server::tls_rustls::RustlsConfig;
@@ -73,6 +74,13 @@ struct Args {
     /// then tells where users come from; without this, banning one guest bans them all
     #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY")]
     trusted_proxy: Option<IpAddr>,
+    /// Lets Prometheus read /metrics from other machines, sent as "Authorization: Bearer
+    /// <token>". Without it, /metrics only answers on this machine
+    #[arg(long, env = "OPENSPEAK_METRICS_TOKEN")]
+    metrics_token: Option<String>,
+    /// Seconds between samples of the load shown in the web interface. Only for tests
+    #[arg(long, default_value_t = 10.0, hide = true)]
+    stats_interval: f64,
 }
 
 #[derive(Subcommand)]
@@ -250,6 +258,9 @@ async fn main() -> anyhow::Result<()> {
         store,
         trusted_proxy: args.trusted_proxy,
         files,
+        metrics_token: args.metrics_token.filter(|t| !t.is_empty()),
+        // Also turns NaN into 0.1, which from_secs_f64 would not take.
+        stats_interval: Duration::from_secs_f64(args.stats_interval.max(0.1).clamp(0.1, 3600.0)),
     };
     if !ip.is_loopback() {
         if args.tls_cert.is_none() {

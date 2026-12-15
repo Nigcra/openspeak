@@ -11,6 +11,17 @@
 #
 # Use TLS outside of a trusted network: put cert.pem and key.pem, readable for user 65532,
 # into ./tls and remove the # from the lines below.
+#
+# Prometheus and Grafana with a ready dashboard come along with
+#
+#   docker compose --profile monitoring up -d --build
+#
+# which needs two more settings in .env:
+#
+#   OPENSPEAK_METRICS_TOKEN=<long random letters and digits>
+#   GRAFANA_PASSWORD=<password for the user admin>
+#
+# Grafana is then at http://127.0.0.1:3000 on this machine; see docs/monitoring.md.
 name: openspeak
 services:
   server:
@@ -29,6 +40,7 @@ services:
       OPENSPEAK_ADVERTISE_IP: ${OPENSPEAK_ADVERTISE_IP:?is missing in .env}
       OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:?is missing in .env}
       OPENSPEAK_NAME: ${OPENSPEAK_NAME:-OpenSpeak}
+      OPENSPEAK_METRICS_TOKEN: ${OPENSPEAK_METRICS_TOKEN:-}
       # OPENSPEAK_TLS_CERT: /tls/cert.pem
       # OPENSPEAK_TLS_KEY: /tls/key.pem
     # volumes:
@@ -47,5 +59,52 @@ services:
       interval: 5s
       retries: 12
 
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      TOKEN: ${OPENSPEAK_METRICS_TOKEN:-}
+    # The token goes into a file, where Prometheus reads it.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        test -n "$$TOKEN" || { echo "OPENSPEAK_METRICS_TOKEN is missing in .env"; exit 1; };
+        printf %s "$$TOKEN" > /prometheus/token &&
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml
+        --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=30d
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on: [prometheus]
+    ports:
+      - "127.0.0.1:3000:3000"
+    # Without a password of its own, Grafana would let anyone in with admin/admin.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "GRAFANA_PASSWORD is missing in .env"; exit 1; };
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/openspeak.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/openspeak.json:/var/lib/grafana/dashboards/openspeak.json:ro
+      - grafana:/var/lib/grafana
+
 volumes:
   database:
+  prometheus:
+  grafana:

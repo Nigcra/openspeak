@@ -5,7 +5,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -28,6 +28,7 @@ pub struct Relay {
     secret: String,
     address: SocketAddr,
     relaying: bool,
+    relayed: Arc<AtomicU64>,
 }
 
 impl Relay {
@@ -42,7 +43,9 @@ impl Relay {
         getrandom::fill(&mut random)?;
         let secret: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let relaying = ports.is_some();
+        let relayed = Arc::new(AtomicU64::new(0));
         let generator = Ports {
+            relayed: relayed.clone(),
             bind: socket.local_addr()?.ip(),
             advertised: advertised.ip(),
             next: AtomicU16::new(0),
@@ -59,7 +62,12 @@ impl Relay {
             alloc_close_notify: None,
         })
         .await?;
-        Ok(Self { _server: server, secret, address: advertised, relaying })
+        Ok(Self { _server: server, secret, address: advertised, relaying, relayed })
+    }
+
+    /// Bytes sent on by the relay since the start, of encrypted files.
+    pub fn relayed_bytes(&self) -> u64 {
+        self.relayed.load(Ordering::Relaxed)
     }
 
     /// What a client needs to connect to another one, with new credentials for the relay.
@@ -79,6 +87,7 @@ struct Ports {
     advertised: IpAddr,
     next: AtomicU16,
     ports: Option<RangeInclusive<u16>>,
+    relayed: Arc<AtomicU64>,
 }
 
 #[async_trait]
@@ -104,7 +113,8 @@ impl RelayAddressGenerator for Ports {
         for _ in 0..count {
             let port = ports.start() + self.next.fetch_add(1, Ordering::Relaxed) % count;
             if let Ok(socket) = UdpSocket::bind((self.bind, port)).await {
-                let conn = Filtered { socket, relays: (self.advertised, ports.clone()) };
+                let relays = (self.advertised, ports.clone());
+                let conn = Filtered { socket, relays, relayed: self.relayed.clone() };
                 return Ok((Arc::new(conn), SocketAddr::new(self.advertised, port)));
             }
         }
@@ -117,6 +127,7 @@ impl RelayAddressGenerator for Ports {
 struct Filtered {
     socket: UdpSocket,
     relays: (IpAddr, RangeInclusive<u16>),
+    relayed: Arc<AtomicU64>,
 }
 
 impl Filtered {
@@ -169,7 +180,10 @@ impl Conn for Filtered {
     }
     async fn send(&self, buf: &[u8]) -> webrtc_util::Result<usize> {
         match Conn::remote_addr(&self.socket) {
-            Some(addr) if self.allowed(addr) => Conn::send(&self.socket, buf).await,
+            Some(addr) if self.allowed(addr) => {
+                self.relayed.fetch_add(buf.len() as u64, Ordering::Relaxed);
+                Conn::send(&self.socket, buf).await
+            }
             _ => Ok(buf.len()),
         }
     }
@@ -178,6 +192,7 @@ impl Conn for Filtered {
             // Dropped like any lost packet.
             return Ok(buf.len());
         }
+        self.relayed.fetch_add(buf.len() as u64, Ordering::Relaxed);
         Conn::send_to(&self.socket, buf, target).await
     }
     fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
@@ -208,6 +223,7 @@ mod tests {
         let filtered = Filtered {
             socket: UdpSocket::from_std(socket).unwrap(),
             relays: ("192.168.1.5".parse().unwrap(), 9880..=9889),
+            relayed: Arc::default(),
         };
         for (target, allowed) in [
             (conn("192.168.1.5", 9885), true),

@@ -1,0 +1,76 @@
+# Monitoring
+
+The server counts what it does, but never what people say, who they are or where they come
+from. There are two ways to look at it.
+
+## In the web interface
+
+The overview shows the load of the last hour: who is connected, voice packets per second, how
+long the server needs to pass voice on, the bandwidth for screens and relayed files, lost voice
+packets and failed logins. The server keeps a sample every ten seconds in memory, for an hour;
+after a restart it starts again. Every account that can log in to the web interface sees it.
+
+## With Prometheus and Grafana
+
+`/metrics` has everything in the text format of Prometheus. Without further settings it only
+answers on the server's own machine. To read it from elsewhere, start the server with a token:
+
+```sh
+openspeak-server --metrics-token "$(openssl rand -hex 24)"   # or OPENSPEAK_METRICS_TOKEN
+```
+
+and let Prometheus send it:
+
+```yaml
+scrape_configs:
+  - job_name: openspeak
+    authorization:
+      credentials: <the token>
+    static_configs:
+      - targets: ["voice.example.org:9870"]
+```
+
+Use `https` (`scheme: https`) when the server has TLS, or the token travels in plain text.
+
+With Docker, `compose.yaml` brings Prometheus and Grafana along, ready to use:
+
+```sh
+# in .env: OPENSPEAK_METRICS_TOKEN=<long random letters and digits>, GRAFANA_PASSWORD=<…>
+docker compose --profile monitoring up -d --build
+```
+
+Grafana is then at <http://127.0.0.1:3000> on the server's machine, as user `admin`, with the
+dashboard "OpenSpeak" on its start page. From another computer, reach it through an SSH tunnel
+(`ssh -L 3000:127.0.0.1:3000 server`) rather than opening the port. Prometheus keeps 30 days.
+
+Both refuse to start while their setting is missing: Prometheus could not read the server
+without the token, and Grafana would let anyone in with its default login admin/admin. Grafana takes the password
+only at its first start; change it later in Grafana itself.
+
+Without Docker, the pieces are in [deploy/](../deploy): `prometheus/prometheus.yml` (put the
+token into the file it names), `prometheus/alerts.yml`, and `grafana/openspeak.json` to import
+into any Grafana with a Prometheus data source.
+
+## What is measured
+
+| Metric | Meaning |
+|---|---|
+| `openspeak_people`, `openspeak_bots`, `openspeak_users` | Connected now; users is both |
+| `openspeak_channels`, `openspeak_screens_shared` | Channels, temporary ones included; screens being shared |
+| `openspeak_voice_packets_received_total`, `_sent_total` | Voice in, and copies out to listeners |
+| `openspeak_voice_packets_rejected_total` | Refused for their size or rate |
+| `openspeak_voice_packets_no_slot_total` | Not delivered: the listener had no free stream, too many talked at once |
+| `openspeak_voice_forward_seconds` | Histogram of the time from receiving a voice packet to having sent every copy |
+| `openspeak_voice_forward_seconds_max` | The longest of these since the start |
+| `openspeak_screen_bytes_received_total`, `_sent_total`, `openspeak_screen_packets_rejected_total` | Shared screens |
+| `openspeak_relay_bytes_total` | Encrypted files passed on by the relay |
+| `openspeak_failed_logins_total` | Wrong passwords and bot keys |
+| `openspeak_kicks_total`, `openspeak_bans_total` | Moderation |
+| `openspeak_uptime_seconds`, `openspeak_build_info{version}` | Since when, and which version |
+
+## Alerts
+
+[deploy/prometheus/alerts.yml](../deploy/prometheus/alerts.yml) has four examples: the server
+cannot be reached, voice is passed on slowly, voice is lost because too many talk at once, and
+many logins fail. Adjust the numbers to your server. To be told, Prometheus needs an
+Alertmanager; without one, the alerts show up on its "Alerts" page.

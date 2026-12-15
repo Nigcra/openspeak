@@ -63,6 +63,31 @@ const de = {
   "Change groups": "Gruppen ändern",
   "Groups of {name}": "Gruppen von {name}",
   "Reset password": "Passwort zurücksetzen",
+  // Load on the overview
+  now: "jetzt",
+  "As a table": "Als Tabelle",
+  Time: "Zeit",
+  "The load of the server is shown here once it has been measured for a little while.":
+    "Die Auslastung des Servers erscheint hier, sobald sie eine Weile gemessen wurde.",
+  "Load during the last hour": "Auslastung in der letzten Stunde",
+  "Refused, or not delivered because too many talked at once. Should be 0.":
+    "Abgelehnt oder nicht zugestellt, weil zu viele gleichzeitig sprachen. Sollte 0 sein.",
+  "Lost voice packets": "Verlorene Sprachpakete",
+  "Many can mean that somebody is guessing passwords.":
+    "Viele können bedeuten, dass jemand Passwörter errät.",
+  "Failed logins": "Fehlgeschlagene Anmeldungen",
+  Connected: "Verbunden",
+  People: "Menschen",
+  "Voice packets": "Sprachpakete",
+  "per second": "pro Sekunde",
+  Received: "Empfangen",
+  Sent: "Gesendet",
+  "Time to pass on voice": "Zeit für die Weiterleitung",
+  "99 % of packets within": "99 % der Pakete innerhalb von",
+  "99 %": "99 %",
+  Bandwidth: "Bandbreite",
+  "Shared screens": "Geteilte Bildschirme",
+  "Files through the relay": "Dateien über das Relay",
   // Bots
   "New bot": "Neuer Bot",
   "Key of {name}": "Schlüssel von {name}",

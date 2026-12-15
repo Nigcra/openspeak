@@ -13,6 +13,7 @@ use openspeak_protocol::{
 use tokio::sync::mpsc;
 
 use crate::access::{Access, Ban, StoredChannel};
+use crate::metrics::Counts;
 use crate::refusal::{DENIED, Refusal, refuse};
 use crate::relay::Relay;
 use crate::text::{clean_file_name, clean_message, valid_name};
@@ -128,8 +129,19 @@ impl Hub {
         &self.media
     }
 
-    pub fn user_count(&self) -> usize {
-        self.lock().sessions.len()
+    pub fn counts(&self) -> Counts {
+        let state = self.lock();
+        let bots = state.sessions.values().filter(|s| s.user.bot).count();
+        Counts {
+            people: state.sessions.len() - bots,
+            bots,
+            sharing: state.sessions.values().filter(|s| s.user.sharing).count(),
+            channels: state.access.channels.len() + state.temporary.len(),
+        }
+    }
+
+    pub fn relayed_bytes(&self) -> u64 {
+        self.relay.as_ref().map_or(0, Relay::relayed_bytes)
     }
 
     /// Looks something up in the current permissions, accounts and channels.

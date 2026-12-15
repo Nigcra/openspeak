@@ -1,4 +1,7 @@
 :root {
+  /* Categorical chart colours in their fixed order, checked for colour blindness. */
+  --series-1: light-dark(#257de0, #338ced);
+  --series-2: light-dark(#f47230, #e76624);
   color-scheme: light dark;
   --page: light-dark(#f4f6f6, #15191a);
   --surface: light-dark(#ffffff, #1e2425);
@@ -409,4 +412,113 @@ th.nested {
     display: flex;
     padding-top: 0.4rem;
   }
+}
+
+/* Load on the overview */
+.load {
+  margin: 1.5rem 0;
+}
+.load .facts {
+  margin-bottom: 1rem;
+}
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+.chart {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.chart figcaption {
+  margin-bottom: 0.25rem;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+.swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.25rem;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.plot {
+  position: relative;
+  padding: 1.1rem 0 1.3rem;
+}
+.plot svg {
+  display: block;
+  width: 100%;
+  height: 7.5rem;
+  overflow: visible;
+  touch-action: pan-y;
+}
+.plot .series {
+  fill: none;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.plot .grid,
+.plot .baseline,
+.plot .crosshair {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1px;
+}
+.plot .grid {
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+}
+.plot .baseline {
+  stroke: var(--line);
+}
+.plot .crosshair {
+  stroke: var(--quiet);
+}
+.plot .axis {
+  position: absolute;
+  left: 0;
+  right: 0;
+  color: var(--quiet);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.plot .axis.top {
+  top: 0;
+}
+.plot .axis.bottom {
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+}
+.plot .tooltip {
+  position: absolute;
+  top: 1.1rem;
+  z-index: 1;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.chart details {
+  font-size: 0.9rem;
+}
+.chart details table {
+  margin-top: 0.5rem;
 }

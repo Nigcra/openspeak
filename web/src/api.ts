@@ -77,6 +77,24 @@ export interface AuditEntry {
   target: string;
   details: Record<string, unknown>;
 }
+export interface StatsSample {
+  /// Seconds since 1970; about the interval before.
+  time: number;
+  people: number;
+  bots: number;
+  voice_in_per_second: number;
+  voice_out_per_second: number;
+  voice_lost_per_second: number;
+  forward_p99_ms: number | null;
+  screen_kbps: number;
+  relay_kbps: number;
+  failed_logins: number;
+}
+export interface Stats {
+  /// Seconds between samples.
+  interval: number;
+  samples: StatsSample[];
+}
 export interface Status {
   name: string;
   version: string;

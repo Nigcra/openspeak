@@ -42,7 +42,8 @@ test.beforeAll(async () => {
     });
   });
   address = `http://127.0.0.1:${port}/`;
-  const args = ["--listen", `127.0.0.1:${port}`, "--media-port", "0", "--name", "Test <b>server</b>"];
+  const args = ["--listen", `127.0.0.1:${port}`, "--media-port", "0", "--name", "Test <b>server</b>",
+    "--stats-interval", "0.5"];
   server = spawn(program, ["--database-url", databaseUrl, ...args], { stdio: "ignore" });
   await expect.poll(() => fetch(`${address}healthz`).then((r) => r.ok, () => false)).toBe(true);
 });
@@ -257,6 +258,17 @@ test("the overview shows who is there", async ({ page }) => {
   const corner = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Corner" }) });
   await expect(corner).toContainText("<i>Guest</i>guestmicrophone off");
   await expect(page.getByText("1 of 64")).toBeVisible();
+
+  // The load of the last hour, with a value for every point under the pointer, and as a table.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Load during the last hour" })).toBeVisible();
+  const connected = page.getByRole("figure", { name: "Connected" });
+  await expect(connected.getByRole("listitem")).toHaveText(["People", "Bots"]);
+  await connected.getByRole("img").hover();
+  await expect(connected.locator(".tooltip")).toContainText(/People: \d+\s*Bots: 0/);
+  await picture(page, "2-load");
+  await connected.getByText("As a table").click();
+  await expect(connected.getByRole("row").first()).toHaveText("TimePeopleBots");
   await picture(page, "2-overview");
   guest.close();
   await expect(corner).toHaveCount(0);
@@ -306,7 +318,7 @@ test.describe("in German, on a phone, in the dark", () => {
     await page.getByLabel("Konto").fill("Chef");
     await page.getByLabel("Passwort").fill(password);
     await page.getByRole("button", { name: "Anmelden" }).click();
-    for (const name of ["Übersicht", "Konten", "Gruppen", "Channels", "Rechte", "Sperren", "Protokoll", "Mein Konto"]) {
+    for (const name of ["Übersicht", "Konten", "Bots", "Gruppen", "Channels", "Rechte", "Sperren", "Protokoll", "Mein Konto"]) {
       await open(page, name);
       await expect(page).toHaveTitle(`${name} – OpenSpeak`);
       await expect(page.getByText("Wird geladen…")).toHaveCount(0);

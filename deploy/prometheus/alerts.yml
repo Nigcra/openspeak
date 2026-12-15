@@ -1,0 +1,29 @@
+# Examples to start with: adjust the numbers to your server. They need an Alertmanager to
+# reach anyone; without one, they show up in Prometheus under "Alerts".
+groups:
+  - name: openspeak
+    rules:
+      - alert: OpenSpeakDown
+        expr: up{job="openspeak"} == 0
+        for: 2m
+        annotations:
+          summary: The voice server cannot be reached.
+
+      - alert: OpenSpeakSlowVoice
+        expr: >
+          histogram_quantile(0.99, sum(rate(openspeak_voice_forward_seconds_bucket[5m])) by (le))
+          > 0.005
+        for: 10m
+        annotations:
+          summary: The server needs more than 5 ms to pass on voice. Is the machine overloaded?
+
+      - alert: OpenSpeakVoiceLost
+        expr: rate(openspeak_voice_packets_no_slot_total[5m]) > 1
+        for: 10m
+        annotations:
+          summary: Voice is lost because listeners have no free stream; too many talk at once.
+
+      - alert: OpenSpeakPasswordGuessing
+        expr: increase(openspeak_failed_logins_total[10m]) > 50
+        annotations:
+          summary: Many logins failed. Somebody may be guessing passwords.

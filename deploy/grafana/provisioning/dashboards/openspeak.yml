@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: OpenSpeak
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

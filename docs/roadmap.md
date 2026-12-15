@@ -11,8 +11,8 @@ The order puts technical risk first. Each step should leave something usable.
    Windows that the client updates by itself. Still open: signing the installer.
 4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
    wins, audit log, bans, permanent and temporary channels, HTTP API.
-5. **Administration** (mostly done): web interface (React) on top of the HTTP API, Docker
-   image. Still open: an example dashboard for the Prometheus metrics.
+5. **Administration** (done): web interface (React) on top of the HTTP API with the load of the
+   last hour, Docker image, Prometheus metrics with a Grafana dashboard and example alerts.
 6. **Features**:
    - text messages in channels and between two people (done)
    - subchannels, which take over the permissions of the channel around them (done)
@@ -22,8 +22,10 @@ The order puts technical risk first. Each step should leave something usable.
    - file transfer directly between clients, with the server as encrypted relay (done)
    - bot API: bots log in with a key, a Python library, messages from scripts (done)
    - bots that play sound, such as music, heard in stereo (done)
-7. **Linux client** (last, after the Windows client is finished): global keys for push-to-talk and
-   whispering, away detection on the whole desktop, trying screens and sound cards for real.
+7. **Finishing the Windows client** (next): looking for bugs and fixing them, signing the
+   installer.
+8. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
+   detection on the whole desktop, trying screens and sound cards for real.
 
 ## Known limits of the current state
 

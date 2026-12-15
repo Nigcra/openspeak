@@ -2,6 +2,7 @@ import { type Status, useData } from "../api";
 import { indent, nested } from "../channels";
 import { durationText, locale, t } from "../i18n";
 import { Loaded, Page } from "../ui";
+import { Load } from "./load";
 
 export function Overview() {
   const status = useData<Status>("/status", 3);
@@ -33,6 +34,8 @@ export function Overview() {
               <dd>{status.version}</dd>
             </div>
           </dl>
+          <Load />
+          <h2>{t("Channels")}</h2>
           <ul className="channels">
             {nested(status.channels).map(({ channel, depth }) => {
               const users = status.users.filter((u) => u.channel_id === channel.id);
