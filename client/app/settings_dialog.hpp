@@ -69,8 +69,12 @@ class SettingsDialog : public QDialog {
 public:
     SettingsDialog(const Settings& settings, Audio& audio, QWidget* parent = nullptr);
 
+    /// What came of a check for updates that was asked for here.
+    void showUpdateStatus(const QString& text);
+
 Q_SIGNALS:
     void changed(const openspeak::app::Settings& settings);
+    void updateCheckRequested();
 
 private:
     void collect();
@@ -94,6 +98,8 @@ private:
     QCheckBox* noise_;
     QCheckBox* gain_;
     QSpinBox* awayMinutes_;
+    QCheckBox* checkUpdates_;
+    QLabel* updateStatus_;
     QTimer meterTimer_;
 };
 

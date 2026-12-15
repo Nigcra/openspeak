@@ -1,15 +1,22 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QTimer>
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 #include "app/audio.hpp"
 #include "app/away.hpp"
 #include "app/connection.hpp"
 #include "app/screen_capture.hpp"
 #include "app/settings.hpp"
+#include "app/updates.hpp"
 
+class QLabel;
+class QProgressBar;
+class QPushButton;
 class QStackedWidget;
 
 namespace openspeak::app {
@@ -31,7 +38,19 @@ public:
     Audio& audio() { return audio_; }
     ScreenWindow& screenWindow() { return *screenWindow_; }
 
+    /// Asks whether there is a newer version. Only a check that was `asked` for reports failures
+    /// and offers a version that was skipped.
+    void checkForUpdates(bool asked);
+    /// What starts a downloaded installer and ends the program; tests replace it. True if it started.
+    void setInstaller(std::function<bool(const QString& path)> install) { install_ = std::move(install); }
+
 private:
+    void offerUpdate(const Release& release, bool asked);
+    void installUpdate();
+    /// The bar above everything else that tells about a new version.
+    enum class UpdateStep { Hidden, Offered, Downloading, Ready, Failed };
+    void showUpdate(UpdateStep step, const QString& reason = {});
+
     void connectToServer();
     void openSettings();
     void askWhatToShare();
@@ -49,6 +68,19 @@ private:
     QStackedWidget* pages_;
     ConnectPage* connectPage_;
     ServerPage* serverPage_;
+
+    Updates updates_;
+    QTimer updateTimer_;
+    std::optional<Release> offered_;
+    QString installer_;  ///< Downloaded and checked.
+    std::function<bool(const QString&)> install_;
+    QWidget* updateBar_;
+    QLabel* updateText_;
+    QProgressBar* updateProgress_;
+    QPushButton* updateNow_;
+    QPushButton* updateNotes_;
+    QPushButton* updateLater_;
+    QPushButton* updateSkip_;
 };
 
 }  // namespace openspeak::app

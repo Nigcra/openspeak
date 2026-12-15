@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include "app/icons.hpp"
+#include "app/updates.hpp"
 #include "core/key_watcher.hpp"
 
 namespace openspeak::app {
@@ -224,6 +225,35 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* awayForm = new QFormLayout{away};
     awayForm->addRow(tr("Show me as away after"), awayMinutes_);
 
+    auto* updates = new QGroupBox{tr("Updates")};
+    auto* updatesLayout = new QVBoxLayout{updates};
+    checkUpdates_ = new QCheckBox{tr("Check for new versions automatically")};
+    checkUpdates_->setObjectName("checkUpdates");
+    checkUpdates_->setChecked(settings.checkUpdates);
+    checkUpdates_->setToolTip(tr("Asks GitHub once a day whether there is a new version. Nothing else is sent."));
+    connect(checkUpdates_, &QCheckBox::toggled, this, &SettingsDialog::collect);
+    auto* checkNow = new QPushButton{tr("Check now")};
+    checkNow->setObjectName("checkNow");
+    connect(checkNow, &QPushButton::clicked, this, [this] {
+        updateStatus_->setText(tr("Checking…"));
+        Q_EMIT updateCheckRequested();
+    });
+    updateStatus_ = new QLabel;
+    updateStatus_->setObjectName("updateStatus");
+    updateStatus_->setWordWrap(true);
+    auto* checkRow = new QHBoxLayout;
+    checkRow->addWidget(checkNow);
+    checkRow->addWidget(updateStatus_, 1);
+    updatesLayout->addWidget(checkUpdates_);
+    updatesLayout->addLayout(checkRow);
+    if (updatesForbidden()) {
+        checkUpdates_->setEnabled(false);
+        checkUpdates_->setChecked(false);
+        checkNow->setEnabled(false);
+        updateStatus_->setText(tr("Turned off for this computer at installation."));
+    }
+    updates->setVisible(updatesSupported());
+
     auto* buttons = new QDialogButtonBox{QDialogButtonBox::Close};
     buttons->button(QDialogButtonBox::Close)->setText(tr("Close"));
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -235,7 +265,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     bottom->addWidget(buttons, 1);
 
     auto* layout = new QVBoxLayout{this};
-    for (auto* group : {devices, transmit, processing, away})
+    for (auto* group : {devices, transmit, processing, away, updates})
         layout->addWidget(group);
     layout->addLayout(bottom);
 
@@ -258,8 +288,14 @@ void SettingsDialog::collect() {
     settings_.whisperName = whisperKey_->name();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
     settings_.awayMinutes = awayMinutes_->value();
+    if (checkUpdates_->isEnabled())
+        settings_.checkUpdates = checkUpdates_->isChecked();
     updateMode();
     Q_EMIT changed(settings_);
+}
+
+void SettingsDialog::showUpdateStatus(const QString& text) {
+    updateStatus_->setText(text);
 }
 
 void SettingsDialog::updateMode() {

@@ -64,17 +64,33 @@ Source: "{#Source}\*"; Excludes: "\openspeak.exe"; DestDir: "{app}"; Flags: igno
 Name: "{autoprograms}\OpenSpeak"; Filename: "{app}\openspeak.exe"
 Name: "{autodesktop}\OpenSpeak"; Filename: "{app}\openspeak.exe"; Tasks: desktopicon
 
+[Registry]
+; /NOUPDATECHECK: the IT of a company brings updates, not OpenSpeak itself.
+Root: HKA; Subkey: "Software\OpenSpeak\Policy"; ValueType: dword; ValueName: "NoUpdateCheck"; ValueData: 1; Flags: uninsdeletekey; Check: HasSwitch('/NOUPDATECHECK')
+
 [Run]
 ; Without the rule, other computers in the network cannot reach OpenSpeak directly, for
 ; example to send files. Removed first, so that updates do not add it twice.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenSpeak"" program=""{app}\openspeak.exe"""; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""OpenSpeak"" dir=in action=allow program=""{app}\openspeak.exe"" enable=yes"; StatusMsg: "{cm:Firewall}"; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{app}\openspeak.exe"; Description: "{cm:LaunchProgram,OpenSpeak}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; /RESTARTAPP: OpenSpeak updated itself and comes back afterwards.
+Filename: "{app}\openspeak.exe"; Flags: nowait runasoriginaluser; Check: HasSwitch('/RESTARTAPP')
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenSpeak"" program=""{app}\openspeak.exe"""; Flags: runhidden; RunOnceId: "Firewall"; Check: IsAdminInstallMode
 
 [Code]
+function HasSwitch(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+      Result := True;
+end;
+
 // Settings stay for a later installation, unless the person wants them gone.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin

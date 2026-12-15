@@ -8,7 +8,7 @@ The order puts technical risk first. Each step should leave something usable.
    voices and rooms, and latency measured including sound cards.
 3. **Desktop client** (done for Windows): Qt 6 on top of `openspeak_core`, settings,
    reconnecting, German translation, automatic builds for Windows and Linux, installer for
-   Windows. Still open: signing the installer, checking for updates.
+   Windows that the client updates by itself. Still open: signing the installer.
 4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
    wins, audit log, bans, permanent and temporary channels, HTTP API.
 5. **Administration** (mostly done): web interface (React) on top of the HTTP API, Docker
@@ -37,6 +37,8 @@ The order puts technical risk first. Each step should leave something usable.
   connection sees a picture that stalls, and the server does not adapt it.
 - A shared screen needs a lot of bandwidth at the server, see `--max-screen-kbps`. There is a limit
   per screen, but none for all of them together.
+- Updates come from the GitHub repository, which is private for now, so the client finds none
+  yet. Until the installer is signed, only GitHub's checksum vouches for a download.
 - People cannot register themselves. They change their password in the web interface.
 - The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
   card yet. It has no global keys for push-to-talk and whispering. Capturing screens has not been tried

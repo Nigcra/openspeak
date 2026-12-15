@@ -59,7 +59,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
 **Installer for Windows**, after the client. It downloads Inno Setup into `.tools` and writes
 `client\build\installer\OpenSpeak-Setup-<version>.exe`, which installs for all users or, without
 administrator rights, only for the current one. `/VERYSILENT` installs without questions, with
-`/CURRENTUSER` or `/ALLUSERS`.
+`/CURRENTUSER` or `/ALLUSERS`. The client asks GitHub once a day for a newer release and offers to
+install it, after checking the SHA-256 checksum that GitHub gives for it. `/NOUPDATECHECK` turns
+that off for the computer, for companies that bring updates themselves.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1

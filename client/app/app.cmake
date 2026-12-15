@@ -14,11 +14,12 @@ add_library(openspeak_ui STATIC
     app/server_page.cpp app/server_page.hpp
     app/settings.cpp app/settings.hpp
     app/settings_dialog.cpp app/settings_dialog.hpp
-    app/share_dialog.cpp app/share_dialog.hpp)
+    app/share_dialog.cpp app/share_dialog.hpp
+    app/updates.cpp app/updates.hpp)
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets)
 if(WIN32)
     target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp)
-    target_link_libraries(openspeak_ui PRIVATE d3d11 dwmapi windowsapp)
+    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dwmapi windowsapp wintrust)
 else()
     find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
     target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp)

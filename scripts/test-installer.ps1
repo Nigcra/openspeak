@@ -23,9 +23,11 @@ function Test-That([bool]$Condition, [string]$What) {
     if ($Condition) { Write-Host "ok      $What" } else { Write-Host "FAILED  $What"; $script:failed = $true }
 }
 
-function Install([string]$Mode, [string]$Folder, [string]$Log) {
-    $process = Start-Process $Setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
-        "/$Mode", "/DIR=`"$Folder`"", "/LOG=`"$Log`""
+function Install([string]$Mode, [string]$Folder, [string]$Log, [string[]]$Extra = @()) {
+    # Not -Wait, which would also wait for the OpenSpeak it starts.
+    $process = Start-Process $Setup -PassThru -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+        "/$Mode", "/DIR=`"$Folder`"", "/LOG=`"$Log`"") + $Extra)
+    $process.WaitForExit()
     return $process.ExitCode
 }
 
@@ -41,7 +43,7 @@ function Test-Mode([string]$Mode) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) ('openspeak-install-' + [Guid]::NewGuid())
     $log = "$folder.log"
     try {
-        Test-That ((Install $Mode $folder $log) -eq 0) 'installs'
+        Test-That ((Install $Mode $folder $log @('/NOUPDATECHECK')) -eq 0) 'installs'
         $program = Join-Path $folder 'openspeak.exe'
         foreach ($file in 'openspeak.exe', 'Qt6Core.dll', 'platforms\qwindows.dll', 'iconengines\qsvgicon.dll',
                 'vcruntime140.dll', 'msvcp140.dll', 'translations\qt_de.qm', 'LICENSE.txt', 'licenses\Qt.txt',
@@ -61,7 +63,21 @@ function Test-Mode([string]$Mode) {
         $rule = (netsh advfirewall firewall show rule name=OpenSpeak verbose | Out-String) -like "*$program*"
         Test-That ($rule -eq ($Mode -eq 'ALLUSERS')) "firewall rule only for all users"
 
-        Test-That ((Install $Mode $folder $log) -eq 0) 'installs again over it'
+        $policy = "$hive\Software\OpenSpeak\Policy"
+        Test-That ((Get-ItemProperty $policy -ErrorAction SilentlyContinue).NoUpdateCheck -eq 1) 'without update check when asked'
+
+        # Like an update from the program itself, which starts it again afterwards.
+        Test-That ((Install $Mode $folder $log @('/CLOSEAPPLICATIONS', '/RESTARTAPP')) -eq 0) 'installs again over it'
+        $deadline = (Get-Date).AddSeconds(20)
+        do {
+            # Windows may spell the folder differently (ADMINI~1), but its name is unique.
+            $running = Get-Process openspeak -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -like "*\$(Split-Path -Leaf $folder)\openspeak.exe" }
+            if (-not $running) { Start-Sleep -Milliseconds 500 }
+        } while (-not $running -and (Get-Date) -lt $deadline)
+        Test-That ([bool]$running) 'and starts OpenSpeak again'
+        $running | Stop-Process -Force
+        $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
         if ($Mode -eq 'ALLUSERS') {
             $rules = (netsh advfirewall firewall show rule name=OpenSpeak verbose | Select-String -SimpleMatch $program).Count
             Test-That ($rules -eq 1) 'still with one firewall rule'
@@ -75,6 +91,7 @@ function Test-Mode([string]$Mode) {
         Test-That (-not (Test-Path $folder)) 'leaves no files'
         Test-That (-not (Test-Path "$hive\$uninstallKey")) 'is no longer listed'
         Test-That (-not (Test-Path $shortcut)) 'leaves no start menu entry'
+        Test-That (-not (Test-Path $policy)) 'leaves no policy'
         $rule = (netsh advfirewall firewall show rule name=OpenSpeak verbose | Out-String) -like "*$program*"
         Test-That (-not $rule) 'leaves no firewall rule'
     } finally {

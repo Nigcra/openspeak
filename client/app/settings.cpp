@@ -70,6 +70,8 @@ Settings Settings::load() {
     s.processing.noiseSuppression = flag("processing/noise", true);
     s.processing.automaticGain = flag("processing/gain", true);
     s.awayMinutes = number("away/minutes", s.awayMinutes, 0, 240);
+    s.checkUpdates = flag("updates/check", true);
+    s.skippedVersion = text("updates/skipped", QString{});
     return s;
 }
 
@@ -97,6 +99,8 @@ void Settings::save() const {
     set("processing/noise", processing.noiseSuppression);
     set("processing/gain", processing.automaticGain);
     set("away/minutes", awayMinutes);
+    set("updates/check", checkUpdates);
+    set("updates/skipped", skippedVersion);
 }
 
 }  // namespace openspeak::app

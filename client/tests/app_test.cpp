@@ -26,7 +26,9 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <QCryptographicHash>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QTest>
@@ -53,6 +55,7 @@
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
 #include "app/share_dialog.hpp"
+#include "app/updates.hpp"
 
 using namespace openspeak;
 using namespace openspeak::app;
@@ -72,6 +75,70 @@ void picture(QWidget& widget, const QString& name) {
     if (!folder.isEmpty())
         widget.grab().save(QDir{folder}.filePath(name + QStringLiteral(".png")));
 }
+
+/// JSON written with single quotes, which are easier to read in C++.
+QByteArray json(const char* text) {
+    return QByteArray{text}.replace('\'', '"');
+}
+
+/// Answers like GitHub, from what the test puts into `files`.
+struct FakeWeb : QTcpServer {
+    struct Answer {
+        int status = 200;
+        QByteArray body;
+    };
+    std::map<QString, Answer> files;
+    int requests = 0;
+    QByteArray userAgent;
+
+    FakeWeb() {
+        if (!listen(QHostAddress::LocalHost))
+            qFatal("no port for the fake web server");
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (auto* socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                    auto data = socket->property("data").toByteArray() + socket->readAll();
+                    socket->setProperty("data", data);
+                    if (!data.contains("\r\n\r\n"))
+                        return;
+                    ++requests;
+                    const auto lines = data.split('\n');
+                    for (const auto& line : lines)
+                        if (line.toLower().startsWith("user-agent:"))
+                            userAgent = line.mid(11).trimmed();
+                    const auto path = QString::fromLatin1(lines.first().split(' ').value(1));
+                    const auto found = files.find(path);
+                    const auto answer = found == files.end() ? Answer{404, "{}"} : found->second;
+                    socket->write(QStringLiteral("HTTP/1.1 %1 X\r\nContent-Length: %2\r\nConnection: close\r\n\r\n")
+                                      .arg(answer.status)
+                                      .arg(answer.body.size())
+                                      .toLatin1() +
+                                  answer.body);
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+    QString url(const QString& path) const {
+        return QStringLiteral("http://127.0.0.1:%1%2").arg(serverPort()).arg(path);
+    }
+    /// A release with an installer, whose checksum is `announced` or the real one.
+    void publish(const QString& version, const QByteArray& installer, const QByteArray& announced = {}) {
+        const auto name = QStringLiteral("OpenSpeak-Setup-%1.exe").arg(version);
+        files[QStringLiteral("/") + name] = {200, installer};
+        const auto hash =
+            announced.isEmpty() ? QCryptographicHash::hash(installer, QCryptographicHash::Sha256) : announced;
+        const auto release = QString::fromUtf8(json(
+            "{'tag_name': 'v%1', 'html_url': 'https://example.org/v%1', 'assets': [{'name': '%2', "
+            "'size': %3, 'browser_download_url': '%4', 'digest': 'sha256:%5'}]}"));
+        files[QStringLiteral("/latest")] = {
+            200, release.arg(version, name)
+                     .arg(installer.size())
+                     .arg(url(QStringLiteral("/") + name), QString::fromLatin1(hash.toHex()))
+                     .toUtf8()};
+    }
+};
 
 struct Window : MainWindow {
     Window() : MainWindow{false} {
@@ -433,6 +500,156 @@ private Q_SLOTS:
         QTRY_VERIFY(offered);
         a.connection().close();
         QTRY_VERIFY(!b.connection().offer(offered));
+    }
+
+    void versionsAreCompared() {
+        QVERIFY(isNewer(QStringLiteral("0.1.1"), QStringLiteral("0.1.0")));
+        QVERIFY(isNewer(QStringLiteral("v0.10.0"), QStringLiteral("0.9.0")));
+        QVERIFY(isNewer(QStringLiteral("1.0"), QStringLiteral("0.99.99")));
+        QVERIFY(!isNewer(QStringLiteral("0.1.0"), QStringLiteral("0.1.0")));
+        QVERIFY(!isNewer(QStringLiteral("0.1.0"), QStringLiteral("0.2.0")));
+        QVERIFY(!isNewer(QStringLiteral("0.2.0-beta"), QStringLiteral("0.1.0")));
+        QVERIFY(!isNewer(QStringLiteral("x"), QStringLiteral("0.1.0")));
+
+        const auto release = [](const QByteArray& text) { return parseRelease(text); };
+        const auto full = release(json(
+            "{'tag_name': 'v0.2.0', 'html_url': 'https://github.com/x/y/releases/tag/v0.2.0', "
+            "'assets': [{'name': 'notes.txt'}, {'name': 'OpenSpeak-Setup-0.2.0.exe', 'size': 100, "
+            "'browser_download_url': 'https://github.com/x/y/releases/download/v0.2.0/OpenSpeak-Setup-0.2.0.exe', "
+            "'digest': 'sha256:a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'}]}"));
+        QVERIFY(full);
+        QCOMPARE(full->version, QStringLiteral("0.2.0"));
+        QCOMPARE(full->size, 100);
+        QCOMPARE(full->sha256.toHex(), QByteArray{"a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"});
+        QVERIFY(full->installer.toString().endsWith(QStringLiteral("OpenSpeak-Setup-0.2.0.exe")));
+        // Without a checksum, or from an unencrypted address elsewhere, only the page is offered.
+        const auto unchecked = release(json(
+            "{'tag_name': 'v0.2.0', 'html_url': 'https://example.org', 'assets': [{'name': "
+            "'OpenSpeak-Setup-0.2.0.exe', 'size': 100, 'browser_download_url': 'https://example.org/a.exe'}]}"));
+        QVERIFY(unchecked && unchecked->installer.isEmpty() && !unchecked->page.isEmpty());
+        const auto plain = release(json(
+            "{'tag_name': 'v0.2.0', 'assets': [{'name': 'OpenSpeak-Setup-0.2.0.exe', 'size': 100, "
+            "'browser_download_url': 'http://example.org/a.exe', "
+            "'digest': 'sha256:a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'}]}"));
+        QVERIFY(plain && plain->installer.isEmpty());
+        QVERIFY(!release(json("{'tag_name': 'v0.2.0', 'prerelease': true}")));
+        QVERIFY(!release(json("{'tag_name': 'nightly'}")));
+        QVERIFY(!release("<html>"));
+#ifdef Q_OS_WIN
+        // What the build makes is not signed, but Inno Setup is.
+        QVERIFY(signerOf(QCoreApplication::applicationFilePath()).isEmpty());
+        QVERIFY(!signerOf(QStringLiteral(OPENSPEAK_SOURCE_DIR "/../.tools/innosetup/ISCC.exe")).isEmpty() ||
+                !QFile::exists(QStringLiteral(OPENSPEAK_SOURCE_DIR "/../.tools/innosetup/ISCC.exe")));
+#endif
+    }
+
+    void updatesAreOffered() {
+        if (!updatesSupported())
+            QSKIP("only the Windows client updates itself");
+        FakeWeb web;
+        QByteArray installer(300 * 1024, 'x');
+        web.publish(QStringLiteral("9.0.0"), installer);
+        qputenv("OPENSPEAK_UPDATE_URL", web.url(QStringLiteral("/latest")).toUtf8());
+        Window w;
+        qunsetenv("OPENSPEAK_UPDATE_URL");
+        auto* bar = w.get<QWidget>("updateBar");
+        QVERIFY(!bar->isVisible());
+
+        w.checkForUpdates(false);
+        QTRY_VERIFY(bar->isVisible());
+        QCOMPARE(web.userAgent, QByteArray{"OpenSpeak/" OPENSPEAK_VERSION});
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("OpenSpeak 9.0.0")));
+        picture(w, QStringLiteral("27-update"));
+
+        // A skipped version comes back only when asked for.
+        w.get<QPushButton>("updateSkip")->click();
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(QSettings{}.value(QStringLiteral("updates/skipped")).toString(), QStringLiteral("9.0.0"));
+        auto requests = web.requests;
+        w.checkForUpdates(false);
+        QTRY_VERIFY(web.requests > requests);
+        QTest::qWait(200);
+        QVERIFY(!bar->isVisible());
+        w.checkForUpdates(true);
+        QTRY_VERIFY(bar->isVisible());
+
+        // Downloaded, checked and started.
+        QString started;
+        w.setInstaller([&](const QString& path) {
+            started = path;
+            return true;
+        });
+        w.get<QPushButton>("updateNow")->click();
+        QTRY_VERIFY(!started.isEmpty());
+        QVERIFY(started.endsWith(QStringLiteral("OpenSpeak-Setup-9.0.0.exe")));
+        QFile file{started};
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll() == installer);
+        file.close();
+        QFile::remove(started);
+
+        // An installer that cannot be started stays offered.
+        w.setInstaller([](const QString&) { return false; });
+        w.get<QPushButton>("updateNow")->click();
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("could not be installed")));
+        QVERIFY(bar->isVisible());
+    }
+
+    void changedInstallersAreRefused() {
+        FakeWeb web;
+        Updates updates{web.url(QStringLiteral("/latest")), QStringLiteral("0.1.0")};
+        QSignalSpy available{&updates, &Updates::available};
+        QSignalSpy upToDate{&updates, &Updates::upToDate};
+        QSignalSpy checkFailed{&updates, &Updates::checkFailed};
+        QSignalSpy downloaded{&updates, &Updates::downloaded};
+        QSignalSpy downloadFailed{&updates, &Updates::downloadFailed};
+
+        // Nothing published yet: quiet unless asked.
+        updates.check(false);
+        QTRY_COMPARE(web.requests, 1);
+        QTest::qWait(200);
+        QCOMPARE(checkFailed.size(), 0);
+        updates.check(true);
+        QTRY_COMPARE(checkFailed.size(), 1);
+        web.files[QStringLiteral("/latest")] = {200, "nonsense"};
+        updates.check(true);
+        QTRY_COMPARE(checkFailed.size(), 2);
+
+        web.publish(QStringLiteral("0.1.0"), "same");
+        updates.check(true);
+        QTRY_COMPARE(upToDate.size(), 1);
+
+        const QByteArray real(64 * 1024, 'a');
+        auto changed = real;
+        changed[1000] = 'b';
+        web.publish(QStringLiteral("0.2.0"), changed, QCryptographicHash::hash(real, QCryptographicHash::Sha256));
+        updates.check(true);
+        QTRY_COMPARE(available.size(), 1);
+        const auto release = available.first().first().value<Release>();
+        updates.download(release);
+        QTRY_COMPARE(downloadFailed.size(), 1);
+        QCOMPARE(downloaded.size(), 0);
+        const QDir folder{QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/OpenSpeak")};
+        QVERIFY(!folder.exists(QStringLiteral("OpenSpeak-Setup-0.2.0.exe")));
+        QVERIFY(!folder.exists(QStringLiteral("OpenSpeak-Setup-0.2.0.exe.part")));
+
+        // Bigger than announced stops early.
+        web.files[QStringLiteral("/OpenSpeak-Setup-0.2.0.exe")] = {200, real + real};
+        updates.download(release);
+        QTRY_COMPARE(downloadFailed.size(), 2);
+
+        // What is left from earlier updates goes.
+        QFile old{folder.filePath(QStringLiteral("OpenSpeak-Setup-0.0.9.exe"))};
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.close();
+        removeOldInstallers();
+        QVERIFY(!old.exists());
+
+        // Only encrypted addresses elsewhere.
+        Updates elsewhere{QUrl{QStringLiteral("http://example.org/latest")}, QStringLiteral("0.1.0")};
+        QSignalSpy refused{&elsewhere, &Updates::checkFailed};
+        elsewhere.check(true);
+        QCOMPARE(refused.size(), 1);
     }
 
     void peopleWhisper() {
@@ -932,6 +1149,12 @@ private Q_SLOTS:
         dialog.findChildren<QCheckBox*>().first()->click();
         QCOMPARE(changed.size(), 1);
         QVERIFY(!changed.first().first().value<Settings>().processing.echoCancellation);
+
+        QSignalSpy checkRequested{&dialog, &SettingsDialog::updateCheckRequested};
+        dialog.findChild<QPushButton*>(QStringLiteral("checkNow"))->click();
+        QCOMPARE(checkRequested.size(), 1);
+        dialog.findChild<QCheckBox*>(QStringLiteral("checkUpdates"))->click();
+        QVERIFY(!changed.last().first().value<Settings>().checkUpdates);
     }
 };
 
@@ -939,6 +1162,7 @@ int main(int argc, char** argv) {
     QApplication app{argc, argv};
     QApplication::setOrganizationName(QStringLiteral("OpenSpeakTest"));
     QApplication::setApplicationName(QStringLiteral("OpenSpeakTest"));
+    QApplication::setApplicationVersion(QStringLiteral(OPENSPEAK_VERSION));
     if (argc == 3 && std::string_view{argv[1]} == "--window")
         return showWindow(QString::fromLocal8Bit(argv[2]));
     if (serverProgram().isEmpty()) {

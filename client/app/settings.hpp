@@ -36,6 +36,8 @@ struct Settings {
     QString whisperName;
     VoiceProcessor::Settings processing;
     int awayMinutes = 10;  ///< Without keyboard and mouse; 0 for never.
+    bool checkUpdates = true;
+    QString skippedVersion;  ///< Not offered again.
 
     static Settings load();
     void save() const;

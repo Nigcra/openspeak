@@ -356,6 +356,14 @@
 <context>
     <name>openspeak::app::MainWindow</name>
     <message>
+        <source>What is new?</source>
+        <translation>Was ist neu?</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Diese Version überspringen</translation>
+    </message>
+    <message>
         <source>Your screen is not shared any more: %1</source>
         <translation>Dein Bildschirm wird nicht mehr geteilt: %1</translation>
     </message>
@@ -368,6 +376,18 @@
         <translation>Du bist wieder da</translation>
     </message>
     <message>
+        <source>You have the newest version.</source>
+        <translation>Du hast die neueste Version.</translation>
+    </message>
+    <message>
+        <source>Could not check: %1</source>
+        <translation>Prüfung fehlgeschlagen: %1</translation>
+    </message>
+    <message>
+        <source>OpenSpeak %1 is available, see the main window.</source>
+        <translation>OpenSpeak %1 ist verfügbar, siehe Hauptfenster.</translation>
+    </message>
+    <message>
         <source>Transmits when you speak</source>
         <translation>Sendet, wenn du sprichst</translation>
     </message>
@@ -378,6 +398,58 @@
     <message>
         <source>Always transmits</source>
         <translation>Sendet dauerhaft</translation>
+    </message>
+    <message>
+        <source>Update OpenSpeak</source>
+        <translation>OpenSpeak aktualisieren</translation>
+    </message>
+    <message>
+        <source>Installing OpenSpeak %1 disconnects you for a moment. Install it now?</source>
+        <translation>Beim Installieren von OpenSpeak %1 wirst du kurz getrennt. Jetzt installieren?</translation>
+    </message>
+    <message>
+        <source>the installer could not be started</source>
+        <translation>der Installer konnte nicht gestartet werden</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Später</translation>
+    </message>
+    <message>
+        <source>OpenSpeak %1 is available. You have %2.</source>
+        <translation>OpenSpeak %1 ist verfügbar. Du hast %2.</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Herunterladen</translation>
+    </message>
+    <message>
+        <source>Update now</source>
+        <translation>Jetzt aktualisieren</translation>
+    </message>
+    <message>
+        <source>Downloading OpenSpeak %1…</source>
+        <translation>OpenSpeak %1 wird heruntergeladen…</translation>
+    </message>
+    <message>
+        <source>OpenSpeak %1 is ready to be installed.</source>
+        <translation>OpenSpeak %1 ist bereit zur Installation.</translation>
+    </message>
+    <message>
+        <source>Install now</source>
+        <translation>Jetzt installieren</translation>
+    </message>
+    <message>
+        <source>OpenSpeak %1 could not be installed: %2</source>
+        <translation>OpenSpeak %1 konnte nicht installiert werden: %2</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Erneut versuchen</translation>
     </message>
 </context>
 <context>
@@ -839,6 +911,30 @@
         <translation>Als abwesend zeigen nach</translation>
     </message>
     <message>
+        <source>Updates</source>
+        <translation>Updates</translation>
+    </message>
+    <message>
+        <source>Check for new versions automatically</source>
+        <translation>Automatisch nach neuen Versionen suchen</translation>
+    </message>
+    <message>
+        <source>Asks GitHub once a day whether there is a new version. Nothing else is sent.</source>
+        <translation>Fragt einmal am Tag bei GitHub nach, ob es eine neue Version gibt. Sonst wird nichts gesendet.</translation>
+    </message>
+    <message>
+        <source>Check now</source>
+        <translation>Jetzt suchen</translation>
+    </message>
+    <message>
+        <source>Checking…</source>
+        <translation>Suche…</translation>
+    </message>
+    <message>
+        <source>Turned off for this computer at installation.</source>
+        <translation>Bei der Installation für diesen Computer abgeschaltet.</translation>
+    </message>
+    <message>
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
@@ -876,6 +972,37 @@
     <message>
         <source>Optimize for</source>
         <translation>Optimieren für</translation>
+    </message>
+</context>
+<context>
+    <name>openspeak::app::Updates</name>
+    <message>
+        <source>the address for updates is not encrypted</source>
+        <translation>die Adresse für Updates ist nicht verschlüsselt</translation>
+    </message>
+    <message>
+        <source>no version has been published yet</source>
+        <translation>es wurde noch keine Version veröffentlicht</translation>
+    </message>
+    <message>
+        <source>the answer makes no sense</source>
+        <translation>die Antwort ergibt keinen Sinn</translation>
+    </message>
+    <message>
+        <source>there is no room for it on this computer</source>
+        <translation>auf diesem Computer ist kein Platz dafür</translation>
+    </message>
+    <message>
+        <source>it is bigger than announced</source>
+        <translation>die Datei ist größer als angekündigt</translation>
+    </message>
+    <message>
+        <source>it is not the file that was announced</source>
+        <translation>die Datei ist nicht die angekündigte</translation>
+    </message>
+    <message>
+        <source>it is not signed by the publisher of OpenSpeak</source>
+        <translation>die Datei ist nicht vom Herausgeber von OpenSpeak signiert</translation>
     </message>
 </context>
 </TS>
