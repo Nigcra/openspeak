@@ -1181,7 +1181,7 @@ private Q_SLOTS:
         took.start();
         for (int i = 0; i < kCrowd; ++i)
             crowd.push_back(std::make_unique<Session>(
-                Session::Config{url, "guest" + std::to_string(i), "pw", false, std::nullopt}, engine, quiet));
+                Session::Config{url, "guest" + std::to_string(kCrowd - 1 - i), "pw", false, std::nullopt}, engine, quiet));
         QTRY_COMPARE_WITH_TIMEOUT(w.connection().server().users.size(), std::size_t{kCrowd + 1}, 30000);
         QTRY_COMPARE(w.tree().count(QStringLiteral("guest")), kCrowd);
         const auto arrived = took.restart();
@@ -1192,6 +1192,11 @@ private Q_SLOTS:
                                      w.tree().count(QStringLiteral("guest")) == kCrowd,
                                  20000);
         const auto moved = took.restart();
+        // Listed by name, with numbers in their natural order, not by arrival.
+        QStringList byName;
+        for (int i = 0; i < kCrowd; ++i)
+            byName << QStringLiteral("guest%1").arg(i);
+        QTRY_COMPARE(w.tree(), QStringLiteral("Lobby: Anna (you) | Talk: ") + byName.join(QStringLiteral(", ")));
 
         crowd.clear();
         QTRY_COMPARE_WITH_TIMEOUT(w.connection().server().users.size(), std::size_t{1}, 20000);

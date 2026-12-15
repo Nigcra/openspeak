@@ -1,6 +1,11 @@
 #include "app/server_page.hpp"
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #include <QCheckBox>
+#include <QCollator>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -366,6 +371,9 @@ void ServerPage::rebuildTree() {
 
     tree_->clear();
     userItems_.clear();
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
     const auto add = [&](const auto& self_, QTreeWidgetItem* parent, std::uint32_t id) -> void {
         const auto& info = server.channels.at(id);
         auto* channel = new QTreeWidgetItem{parent, kChannel};
@@ -393,9 +401,17 @@ void ServerPage::rebuildTree() {
         if (currentType == kChannel && currentId == id)
             tree_->setCurrentItem(channel);
 
-        for (const auto& [userId, user] : server.users) {
-            if (user.channelId != id)
-                continue;
+        // People in a channel are listed by name, as people expect, not by arrival.
+        std::vector<std::pair<QString, std::uint32_t>> here;
+        for (const auto& [userId, user] : server.users)
+            if (user.channelId == id)
+                here.emplace_back(QString::fromStdString(user.nickname), userId);
+        std::ranges::sort(here, [&](const auto& a, const auto& b) {
+            const int order = collator.compare(a.first, b.first);
+            return order != 0 ? order < 0 : a.second < b.second;
+        });
+        for (const auto& [name, userId] : here) {
+            const auto& user = server.users.at(userId);
             auto* item = new QTreeWidgetItem{channel, kUser};
             item->setData(0, kIdRole, userId);
             userItems_.insert(userId, item);
