@@ -80,6 +80,7 @@ impl Access {
             Permission::Whisper,
             Permission::Write,
             Permission::ShareScreen,
+            Permission::SendFiles,
             Permission::CreateTemporaryChannels,
         ];
         Self {

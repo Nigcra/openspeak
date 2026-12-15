@@ -18,5 +18,5 @@ LABEL org.opencontainers.image.title="OpenSpeak server" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=server /src/server/target/release/openspeak-server /usr/local/bin/
 ENV OPENSPEAK_LISTEN=0.0.0.0:9870
-EXPOSE 9870/tcp 9871/udp
+EXPOSE 9870/tcp 9871/udp 9872/udp 9880-9979/udp
 ENTRYPOINT ["openspeak-server"]

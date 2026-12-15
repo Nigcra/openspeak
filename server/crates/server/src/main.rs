@@ -6,7 +6,7 @@ use anyhow::{Context, ensure};
 use axum_server::tls_rustls::RustlsConfig;
 use clap::{Parser, Subcommand};
 use openspeak_server::store::{Actor, Change, Store};
-use openspeak_server::{Config, app, detect_ip, password};
+use openspeak_server::{Config, FileRelay, app, detect_ip, password};
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -42,7 +42,6 @@ struct Args {
     /// database, this only counts at the first start
     #[arg(long = "channel", default_values = ["Lobby", "Talk", "AFK"])]
     channels: Vec<String>,
-
     /// Where users who are away are moved to, one of the channels above; empty for nowhere. With
     /// a database it is only used when the channels are created, and chosen in the web interface
     /// later.
@@ -58,6 +57,17 @@ struct Args {
     #[arg(long, env = "OPENSPEAK_MAX_SCREEN_KBPS", default_value_t = 4000,
         value_parser = clap::value_parser!(u32).range(0..=50_000))]
     max_screen_kbps: u32,
+    /// UDP port where clients that send each other files find their public address, on the same
+    /// IP address as --listen
+    #[arg(long, env = "OPENSPEAK_FILE_PORT", default_value_t = 9872)]
+    file_port: u16,
+    /// Turns sending files off
+    #[arg(long, env = "OPENSPEAK_NO_FILES")]
+    no_files: bool,
+    /// UDP ports for relaying files between clients that cannot connect directly, as first-last.
+    /// The files stay encrypted between the clients. "none" for direct connections only
+    #[arg(long, env = "OPENSPEAK_RELAY_PORTS", default_value = "9880-9979", value_parser = parse_ports)]
+    relay_ports: Ports,
     /// IP address of a reverse proxy in front of this server. Its X-Forwarded-For header
     /// then tells where users come from; without this, banning one guest bans them all
     #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY")]
@@ -83,6 +93,24 @@ enum AccountCommand {
     },
     /// Set a new password
     Password { name: String },
+}
+
+/// UDP ports as first-last, or none.
+#[derive(Clone)]
+struct Ports(Option<std::ops::RangeInclusive<u16>>);
+
+fn parse_ports(text: &str) -> Result<Ports, String> {
+    if text == "none" {
+        return Ok(Ports(None));
+    }
+    let bad = || format!("expected first-last, such as 9880-9979, or none, not {text}");
+    let (first, last) = text.split_once('-').ok_or_else(bad)?;
+    let (first, last): (u16, u16) =
+        (first.trim().parse().map_err(|_| bad())?, last.trim().parse().map_err(|_| bad())?);
+    if first == 0 || last < first {
+        return Err(bad());
+    }
+    Ok(Ports(Some(first..=last)))
 }
 
 async fn manage_accounts(store: &Store, command: AccountCommand) -> anyhow::Result<()> {
@@ -173,6 +201,16 @@ async fn main() -> anyhow::Result<()> {
     };
     let advertised = SocketAddr::new(advertised_ip, socket.local_addr()?.port());
 
+    let files = if args.no_files {
+        None
+    } else {
+        let port = args.file_port;
+        let socket = UdpSocket::bind((ip, port))
+            .await
+            .with_context(|| format!("cannot open UDP port {port}"))?;
+        let advertised = SocketAddr::new(advertised_ip, socket.local_addr()?.port());
+        Some(FileRelay { socket, advertised, ports: args.relay_ports.0 })
+    };
     let config = Config {
         name: args.name,
         channels: args.channels,
@@ -182,6 +220,7 @@ async fn main() -> anyhow::Result<()> {
         max_screen_kbps: args.max_screen_kbps,
         store,
         trusted_proxy: args.trusted_proxy,
+        files,
     };
     if !ip.is_loopback() {
         if args.tls_cert.is_none() {

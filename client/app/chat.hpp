@@ -7,14 +7,22 @@
 
 #include "app/connection.hpp"
 
+class QLabel;
 class QLineEdit;
+class QProgressBar;
+class QPushButton;
 class QTabWidget;
 class QTextBrowser;
+class QToolButton;
+class QVBoxLayout;
 
 namespace openspeak::app {
 
+/// Turns a name that somebody else chose into one that can be saved on this system.
+QString safeFileName(const QString& name);
+
 /// What happens in our channel and what people write, with a tab for every person we
-/// write with. Nothing is kept after the program ends.
+/// write with, and files that are offered and sent. Nothing is kept after the program ends.
 class Chat : public QWidget {
     Q_OBJECT
 
@@ -25,6 +33,12 @@ public:
     void addEvent(const QString& text);
     void openConversation(const User& user);
     void clear();
+    /// Offers files to everyone in the channel or to the person of the current tab.
+    void sendFiles(const QStringList& paths);
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private:
     /// A tab. Every one has its own input, so that nothing half written can end up with
@@ -33,6 +47,7 @@ private:
         QWidget* widget = nullptr;
         QTextBrowser* view = nullptr;
         QLineEdit* input = nullptr;
+        QToolButton* file = nullptr;
         QString name;
         std::uint32_t sessionId = 0;  ///< 0 while the person is not connected.
         std::optional<std::uint32_t> accountId;
@@ -41,6 +56,13 @@ private:
     Page createPage(const QString& name);
     Page& pageFor(const User& user);
     void show(const TextMessage& message);
+    void showOffer(const FileOffer& offer);
+    void save(std::uint32_t offerId);
+    void chooseFiles();
+    /// Whether files can be sent from the current tab, and where they would go.
+    bool mayDropFiles() const;
+    void updateTransfers();
+    Page* currentPage();
     void add(Page& page, const QString& html);
     void setUnread(const QWidget* widget, bool unread);
     void updatePages();
@@ -49,6 +71,19 @@ private:
     Connection& connection_;
     QTabWidget* tabs_;
     std::vector<Page> pages_;  ///< In any order, except that the channel comes first.
+
+    /// One for every transfer, in the same order.
+    struct Row {
+        std::uint64_t id = 0;
+        QWidget* widget = nullptr;
+        QLabel* label = nullptr;
+        QProgressBar* progress = nullptr;
+        QPushButton* button = nullptr;
+    };
+    QWidget* transfers_;
+    QVBoxLayout* rowsLayout_;
+    QPushButton* clearTransfers_;
+    std::vector<Row> rows_;
 };
 
 }  // namespace openspeak::app

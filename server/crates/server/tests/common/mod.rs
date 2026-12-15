@@ -9,7 +9,7 @@ use openspeak_protocol::{
     ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, VP9_PAYLOAD_TYPE,
     WHISPERED, decode, encode,
 };
-use openspeak_server::{Config, app, store::Store};
+use openspeak_server::{Config, FileRelay, app, store::Store};
 use str0m::change::SdpAnswer;
 use str0m::media::{Direction, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
@@ -32,6 +32,7 @@ pub async fn start_server(password: Option<&str>) -> SocketAddr {
 pub async fn start_server_with(password: Option<&str>, store: Option<Store>) -> SocketAddr {
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let media_addr = udp.local_addr().unwrap();
+    let files = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let config = Config {
         name: "test".into(),
         channels: vec!["Lobby".into(), "Talk".into(), "AFK".into()],
@@ -41,6 +42,11 @@ pub async fn start_server_with(password: Option<&str>, store: Option<Store>) -> 
         max_screen_kbps: 1000,
         store,
         trusted_proxy: None,
+        files: Some(FileRelay {
+            advertised: files.local_addr().unwrap(),
+            socket: files,
+            ports: None,
+        }),
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();

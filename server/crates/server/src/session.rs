@@ -124,6 +124,14 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::SendPrivateMessage { session_id, text } => {
             server.hub.write_to_user(id, session_id, &text)
         }
+        ClientMessage::OfferFile { channel_id, session_id, name, size, token } => {
+            server.hub.offer_file(id, channel_id, session_id, &name, size, token)
+        }
+        ClientMessage::AcceptFile { offer_id } => server.hub.accept_file(id, offer_id),
+        ClientMessage::CancelFile { offer_id } => server.hub.cancel_file(id, offer_id),
+        ClientMessage::FileSignal { offer_id, session_id, signal } => {
+            server.hub.file_signal(id, offer_id, session_id, signal)
+        }
         ClientMessage::CreateChannel { name, temporary, parent_id } => {
             server.create_channel(id, &name, temporary, parent_id).await
         }

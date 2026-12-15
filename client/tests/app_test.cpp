@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QLabel>
@@ -26,6 +27,8 @@
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTcpServer>
+#include <QTemporaryDir>
+#include <QToolButton>
 #include <QTest>
 #include <QTimer>
 #include <QTranslator>
@@ -189,7 +192,8 @@ private:
         server_.start(serverProgram(),
                       {"--listen", QStringLiteral("127.0.0.1:%1").arg(port_), "--media-port", "0",
                        "--password", "pw", "--name", "Testserver <b>", "--channel", "Lobby",
-                       "--channel", "Talk", "--afk-channel", "Talk"});
+                       "--channel", "Talk", "--afk-channel", "Talk", "--file-port", "0",
+                       "--relay-ports", QStringLiteral("%1-%2").arg(port_ + 1).arg(port_ + 20)});
         QVERIFY(server_.waitForReadyRead(10000));
         QTRY_VERIFY_WITH_TIMEOUT(server_.readAll().contains("listening") || server_.state() == QProcess::Running, 5000);
         QTest::qWait(300);
@@ -350,6 +354,85 @@ private Q_SLOTS:
         Q_EMIT aTabs->tabCloseRequested(1);
         Q_EMIT aTabs->tabCloseRequested(0);
         QCOMPARE(aTabs->count(), 1);
+    }
+
+    void fileNamesAreMadeSafe() {
+        QCOMPARE(safeFileName(QStringLiteral("bericht.pdf")), QStringLiteral("bericht.pdf"));
+        QCOMPARE(safeFileName(QStringLiteral("a<b>:c\"d|e?f*g")), QStringLiteral("a_b__c_d_e_f_g"));
+        QCOMPARE(safeFileName(QStringLiteral("..\\..\\x.exe")), QStringLiteral("file.._.._x.exe"));
+        QCOMPARE(safeFileName(QStringLiteral("notes. . ")), QStringLiteral("notes"));
+        QCOMPARE(safeFileName(QStringLiteral("CON.txt")), QStringLiteral("_CON.txt"));
+        QCOMPARE(safeFileName(QStringLiteral("console.txt")), QStringLiteral("console.txt"));
+        QCOMPARE(safeFileName(QStringLiteral("tab\there")), QStringLiteral("tab_here"));
+        QCOMPARE(safeFileName(QString{}), QStringLiteral("file"));
+    }
+
+    void peopleSendFiles() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        // Big enough that the sender has to wait for the receiver.
+        QByteArray content(3 * 1024 * 1024 + 17, Qt::Uninitialized);
+        for (qsizetype i = 0; i < content.size(); ++i)
+            content[i] = static_cast<char>((i * 7919) >> 3);
+        const auto source = folder.filePath(QStringLiteral("daten.bin"));
+        {
+            QFile file{source};
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(content);
+        }
+
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady() && b.connection().voiceReady(), 10000);
+        QTRY_VERIFY(a.item(QStringLiteral("Ben")));
+        QVERIFY(a.connection().filesSupported());
+        QVERIFY(a.get<QTabWidget>("conversations")->widget(0)->findChild<QToolButton*>()->isEnabled());
+
+        std::uint32_t offered = 0;
+        connect(&b.connection(), &Connection::fileOffered, this, [&](const FileOffer& offer) { offered = offer.offerId; });
+        const auto transfer = [&](bool relayOnly, const QString& target) {
+            offered = 0;
+            a.connection().setRelayOnly(relayOnly);
+            b.connection().setRelayOnly(relayOnly);
+            a.findChild<Chat*>()->sendFiles({source});
+            QTRY_VERIFY(offered);
+            const auto log = b.get<QTextBrowser>("log");
+            QTRY_VERIFY(log->toPlainText().contains(QStringLiteral("Anna offers daten.bin")));
+            QVERIFY(log->toHtml().contains(QStringLiteral("openspeak-file:%1").arg(offered)));
+            QVERIFY(a.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("You offer daten.bin")));
+            const auto before = std::pair{a.connection().transfers().size(), b.connection().transfers().size()};
+            b.connection().acceptFile(offered, target);
+            const auto last = [](Window& w) { return w.connection().transfers().back(); };
+            QTRY_VERIFY(a.connection().transfers().size() > before.first &&
+                        b.connection().transfers().size() > before.second);
+            QTRY_VERIFY_WITH_TIMEOUT(last(b).status != Transfer::Status::Connecting &&
+                                         last(b).status != Transfer::Status::Running,
+                                     30000);
+            QVERIFY2(last(b).status == Transfer::Status::Done, qPrintable(last(b).error));
+            QTRY_VERIFY_WITH_TIMEOUT(last(a).status == Transfer::Status::Done, 10000);
+            QCOMPARE(last(a).relayed, relayOnly);
+            QCOMPARE(last(b).relayed, relayOnly);
+            QCOMPARE(last(b).bytes, static_cast<std::uint64_t>(content.size()));
+            QFile file{target};
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(file.readAll() == content);
+            QVERIFY(!QFile::exists(target + QStringLiteral(".part")));
+        };
+        transfer(false, folder.filePath(QStringLiteral("direkt.bin")));
+        picture(b, QStringLiteral("26-files"));
+        transfer(true, folder.filePath(QStringLiteral("relay.bin")));
+        QVERIFY(b.findChild<QWidget*>(QStringLiteral("transfers"))->isVisible());
+        b.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
+        QVERIFY(b.connection().transfers().empty());
+        QVERIFY(!b.findChild<QWidget*>(QStringLiteral("transfers"))->isVisible());
+
+        // An offer that is taken back cannot be accepted any more.
+        offered = 0;
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_VERIFY(offered);
+        a.connection().close();
+        QTRY_VERIFY(!b.connection().offer(offered));
     }
 
     void peopleWhisper() {

@@ -192,6 +192,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.ownSessionId = data.at("session_id");
                 state.serverName = data.at("server_name");
                 state.maxScreenKbps = data.value("max_screen_kbps", 0);
+                state.files = data.value("files", false);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
@@ -241,6 +242,33 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (type == "private_message")
                 message.to = data.at("to").get<std::uint32_t>();
             notify([&](auto& l) { l.onMessage(message); });
+        } else if (type == "file_offered") {
+            FileOffer offer{data.at("offer_id"), data.at("from"), std::nullopt, std::nullopt,
+                            data.at("name"), data.at("size")};
+            if (const auto channel = data.find("channel_id"); channel != data.end() && !channel->is_null())
+                offer.channelId = channel->get<std::uint32_t>();
+            if (const auto to = data.find("to"); to != data.end() && !to->is_null())
+                offer.to = to->get<std::uint32_t>();
+            if (const auto token = data.find("token"); token != data.end() && !token->is_null())
+                offer.token = token->get<std::uint32_t>();
+            notify([&](auto& l) { l.onFileOffered(offer); });
+        } else if (type == "file_cancelled") {
+            const std::uint32_t id = data.at("offer_id");
+            notify([&](auto& l) { l.onFileCancelled(id); });
+        } else if (type == "file_peer") {
+            FilePeer peer{data.at("offer_id"), data.at("session_id"), data.at("sending"), {}};
+            for (const auto& server : data.at("ice")) {
+                const auto text = [&](const char* key) {
+                    const auto it = server.find(key);
+                    return it != server.end() && it->is_string() ? it->get<std::string>() : std::string{};
+                };
+                peer.ice.push_back({text("address"), text("username"), text("credential")});
+            }
+            notify([&](auto& l) { l.onFilePeer(peer); });
+        } else if (type == "file_signal") {
+            const std::uint32_t id = data.at("offer_id"), from = data.at("from");
+            const auto signal = data.at("signal").get<std::string>();
+            notify([&](auto& l) { l.onFileSignal(id, from, signal); });
         } else if (type == "channel_created" || type == "channel_changed") {
             const auto& channel = data.at("channel");
             changeServer([&] { state.channels[channel.at("id")] = parseChannel(channel); });
@@ -453,6 +481,24 @@ void Session::writeToChannel(std::uint32_t channelId, const std::string& text) {
 
 void Session::writeToUser(std::uint32_t sessionId, const std::string& text) {
     impl_->send("send_private_message", {{"session_id", sessionId}, {"text", text}});
+}
+
+void Session::offerFile(std::optional<std::uint32_t> channelId, std::optional<std::uint32_t> to,
+                        const std::string& name, std::uint64_t size, std::uint32_t token) {
+    impl_->send("offer_file", {{"channel_id", channelId ? json(*channelId) : json{}},
+                               {"session_id", to ? json(*to) : json{}},
+                               {"name", name},
+                               {"size", size},
+                               {"token", token}});
+}
+
+void Session::acceptFile(std::uint32_t offerId) { impl_->send("accept_file", {{"offer_id", offerId}}); }
+
+void Session::cancelFile(std::uint32_t offerId) { impl_->send("cancel_file", {{"offer_id", offerId}}); }
+
+void Session::sendFileSignal(std::uint32_t offerId, std::uint32_t to, const std::string& signal) {
+    // As a string: the server passes it on without looking inside.
+    impl_->send("file_signal", {{"offer_id", offerId}, {"session_id", to}, {"signal", signal}});
 }
 
 void Session::createChannel(const std::string& name, bool temporary,

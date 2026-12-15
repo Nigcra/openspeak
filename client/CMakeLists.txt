@@ -17,6 +17,7 @@ find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 add_library(openspeak_core STATIC
     core/audio_device.cpp
     core/audio_engine.cpp
+    core/file_transfer.cpp
     core/jitter_buffer.cpp
     core/key_watcher.cpp
     core/rtp.cpp

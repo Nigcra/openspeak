@@ -29,6 +29,10 @@ Losing the media connection ends the session as well.
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
 | `watch` | `session_id` (null for nobody) | Whose screen to receive, at most one |
+| `offer_file` | `channel_id` or `session_id`, `name`, `size`, `token` | See [Files](#files) |
+| `accept_file` | `offer_id` | Asks the server to connect to the sender |
+| `cancel_file` | `offer_id` | Takes back an own offer |
+| `file_signal` | `offer_id`, `session_id`, `signal` | For the other side of an accepted offer |
 | `send_channel_message` | `channel_id`, `text` | Only to the channel one is in |
 | `send_private_message` | `session_id`, `text` | |
 | `create_channel` | `name`, `temporary`, `parent_id` (optional) | The creator of a temporary channel joins it |
@@ -48,7 +52,7 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared) |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared), `files` (whether files can be sent) |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
@@ -56,6 +60,10 @@ unique regardless of case.
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_sharing` | `session_id`, `sharing` |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
+| `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`; `token` only for the sender |
+| `file_cancelled` | `offer_id`: it can no longer be accepted |
+| `file_peer` | `offer_id`, `session_id` of the other side, `sending`, `ice` [{`address`, `username`, `credential`}] |
+| `file_signal` | `offer_id`, `from`, `signal` |
 | `channel_message` | `from`: session id, `channel_id`, `text` |
 | `private_message` | `from`, `to`: session ids, `text` |
 | `channel_created`, `channel_changed` | `channel`: Channel |
@@ -127,6 +135,35 @@ Whoever becomes away is moved to the channel marked `afk`, if there is one, and 
 channel when they return. They stay where they are if they changed the channel in between, or if the
 previous channel is gone or they may not join it any more. Nobody is moved while sharing the screen,
 or out of the AFK channel if they were there already.
+
+## Files
+
+Files go directly from one client to another, over a WebRTC data channel that is encrypted from end
+to end (DTLS). The server only introduces the two sides and never stores anything.
+
+1. The sender announces the file with `offer_file`: to its own channel with `channel_id`, or to one
+   person with `session_id`. It needs `send_files` in the channel, or server-wide for a person.
+   Everybody it goes to gets `file_offered`, and so does the sender, with the `token` it chose so
+   that it knows which of its files the `offer_id` stands for. Empty files are refused. Names lose
+   invisible characters and leading dots, `/` and `\` become `_`, and 1 to 255 characters must
+   remain. Offers end with `cancel_file`, when the sender leaves, and after the 64th newer one;
+   those it went to then get `file_cancelled`.
+2. A recipient who wants the file sends `accept_file`. Both sides get `file_peer`, the sender with
+   `sending` true. `ice` lists the STUN and TURN service of the server, with credentials that are
+   valid for 6 hours.
+3. The receiver waits for the data channel that the sender opens. The two exchange the session
+   description (`{"type", "sdp"}`) and candidates (`{"candidate", "mid"}`) in `file_signal`, which
+   the server passes on without looking inside.
+4. The sender writes the file in binary messages, and the receiver answers with the text `done`
+   once `size` bytes have arrived.
+
+The two clients try to reach each other directly first, which works in the same network and through
+most routers. If that fails, the data goes through the TURN relay of the server, still encrypted, so
+that the server cannot read it. A connection to the relay can only reach other relay addresses of
+the server and public addresses, never its own network.
+
+Accepting again starts a new attempt. Every recipient of a channel offer gets a connection of its
+own, so the sender uploads the file once for each of them.
 
 ## Media
 

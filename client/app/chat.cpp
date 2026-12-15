@@ -2,7 +2,20 @@
 
 #include <QApplication>
 #include <QDesktopServices>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QMimeData>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QToolButton>
 #include <QRegularExpression>
 #include <QTabBar>
 #include <QTabWidget>
@@ -19,6 +32,8 @@ namespace {
 
 constexpr int kMaxLength = 2000;  // Of the server.
 constexpr int kMaxLines = 1000;
+/// Links in the log that save an offered file.
+const QString kOfferScheme = QStringLiteral("openspeak-file");
 
 QString escaped(const QString& text) {
     auto html = text.toHtmlEscaped();
@@ -46,7 +61,26 @@ QString messageHtml(const QString& text) {
     return html + escaped(text.sliced(done));
 }
 
+QString sizeText(std::uint64_t bytes) {
+    return QLocale{}.formattedDataSize(static_cast<qint64>(bytes));
+}
+
 }  // namespace
+
+QString safeFileName(const QString& name) {
+    QString safe;
+    for (const auto c : name)
+        safe += c.category() == QChar::Other_Control || QStringLiteral("<>:\"/\\|?*").contains(c) ? u'_' : c;
+    // Windows drops dots and spaces at the end, and some names are devices.
+    while (safe.endsWith(u'.') || safe.endsWith(u' '))
+        safe.chop(1);
+    safe = safe.trimmed();
+    static const QRegularExpression device{QStringLiteral(R"(^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$)"),
+                                           QRegularExpression::CaseInsensitiveOption};
+    if (device.match(safe).hasMatch())
+        safe.prepend(u'_');
+    return safe.isEmpty() || safe.startsWith(u'.') ? QStringLiteral("file") + safe : safe;
+}
 
 Chat::Chat(Connection& connection, QWidget* parent)
     : QWidget{parent}, connection_{connection}, tabs_{new QTabWidget} {
@@ -54,9 +88,23 @@ Chat::Chat(Connection& connection, QWidget* parent)
     tabs_->setDocumentMode(true);
     tabs_->setTabsClosable(true);
     tabs_->setElideMode(Qt::ElideRight);
+    transfers_ = new QWidget;
+    transfers_->setObjectName("transfers");
+    auto* transfersLayout = new QVBoxLayout{transfers_};
+    transfersLayout->setContentsMargins(0, 4, 0, 0);
+    rowsLayout_ = new QVBoxLayout;
+    rowsLayout_->setSpacing(2);
+    transfersLayout->addLayout(rowsLayout_);
+    clearTransfers_ = new QPushButton{tr("Remove finished")};
+    clearTransfers_->setObjectName("clearTransfers");
+    transfersLayout->addWidget(clearTransfers_, 0, Qt::AlignRight);
+    connect(clearTransfers_, &QPushButton::clicked, &connection_, &Connection::clearTransfers);
+
     auto* layout = new QVBoxLayout{this};
     layout->setContentsMargins({});
-    layout->addWidget(tabs_);
+    layout->addWidget(tabs_, 1);
+    layout->addWidget(transfers_);
+    setAcceptDrops(true);
 
     pages_.push_back(createPage(tr("Channel")));
     pages_.front().view->setObjectName("log");
@@ -76,9 +124,12 @@ Chat::Chat(Connection& connection, QWidget* parent)
         widget->deleteLater();
     });
     connect(&connection_, &Connection::messageReceived, this, &Chat::show);
+    connect(&connection_, &Connection::fileOffered, this, &Chat::showOffer);
+    connect(&connection_, &Connection::transfersChanged, this, &Chat::updateTransfers);
     connect(&connection_, &Connection::stateChanged, this, &Chat::updatePages);
     connect(&connection_, &Connection::serverChanged, this, &Chat::updatePages);
     updatePages();
+    updateTransfers();
 }
 
 void Chat::addEvent(const QString& text) {
@@ -110,21 +161,30 @@ Chat::Page Chat::createPage(const QString& name) {
     page.view->setAccessibleName(tr("Messages"));
     page.view->document()->setMaximumBlockCount(kMaxLines);
     page.view->setOpenLinks(false);
-    connect(page.view, &QTextBrowser::anchorClicked, this, [](const QUrl& url) {
+    connect(page.view, &QTextBrowser::anchorClicked, this, [this](const QUrl& url) {
         if (url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http"))
             QDesktopServices::openUrl(url);
+        else if (url.scheme() == kOfferScheme)
+            save(url.path().toUInt());
     });
     page.input = new QLineEdit;
     page.input->setMaxLength(kMaxLength);
     page.input->setAccessibleName(tr("Message"));
     connect(page.input, &QLineEdit::returnPressed, this,
             [this, widget = page.widget] { send(widget); });
+    page.file = new QToolButton;
+    page.file->setText(tr("File…"));
+    page.file->setToolTip(tr("Send a file. You can also drop files here."));
+    connect(page.file, &QToolButton::clicked, this, &Chat::chooseFiles);
 
     auto* layout = new QVBoxLayout{page.widget};
     layout->setContentsMargins(0, 4, 0, 0);
     layout->setSpacing(4);
     layout->addWidget(page.view, 1);
-    layout->addWidget(page.input);
+    auto* inputRow = new QHBoxLayout;
+    inputRow->addWidget(page.input, 1);
+    inputRow->addWidget(page.file);
+    layout->addLayout(inputRow);
     tabs_->addTab(page.widget, tabTitle(name));
     return page;
 }
@@ -192,6 +252,9 @@ void Chat::updatePages() {
         page.input->setEnabled(enabled);
         page.input->setPlaceholderText(hint);
     };
+    const bool files = online && connection_.filesSupported();
+    pages_.front().file->setVisible(files);
+    pages_.front().file->setEnabled(present && connection_.maySendFiles(self->channelId));
     const bool mayWrite = present && connection_.can(permission::kWrite, self->channelId);
     update(pages_.front(), mayWrite,
            mayWrite  ? tr("Message to everyone in %1").arg(QString::fromStdString(channel->second.name))
@@ -209,6 +272,8 @@ void Chat::updatePages() {
             for (const auto& [id, user] : server.users)
                 if (user.accountId == page.accountId)
                     page.sessionId = id;
+        page.file->setVisible(files);
+        page.file->setEnabled(page.sessionId && connection_.maySendFiles(std::nullopt));
         const bool may = connection_.can(permission::kWrite);
         update(page, page.sessionId && may,
                !page.sessionId ? tr("%1 is not connected").arg(page.name)
@@ -228,6 +293,169 @@ void Chat::send(QWidget* widget) {
     else
         connection_.writeTo(page->sessionId, text);
     page->input->clear();
+}
+
+Chat::Page* Chat::currentPage() {
+    const auto page = std::find_if(pages_.begin(), pages_.end(),
+                                   [this](const Page& p) { return p.widget == tabs_->currentWidget(); });
+    return page == pages_.end() ? nullptr : &*page;
+}
+
+bool Chat::mayDropFiles() const {
+    const auto* self = connection_.self();
+    const auto* current = tabs_->currentWidget();
+    if (!self || connection_.state() != Connection::State::Online)
+        return false;
+    if (current == pages_.front().widget)
+        return connection_.maySendFiles(self->channelId);
+    const auto page = std::find_if(pages_.begin(), pages_.end(), [current](const Page& p) { return p.widget == current; });
+    return page != pages_.end() && page->sessionId && connection_.maySendFiles(std::nullopt);
+}
+
+void Chat::sendFiles(const QStringList& paths) {
+    auto* page = currentPage();
+    if (!page || !mayDropFiles())
+        return;
+    const auto to = page == &pages_.front() ? std::nullopt : std::optional{page->sessionId};
+    for (const auto& path : paths)
+        if (!connection_.offerFile(path, to))
+            add(*page, QStringLiteral("<i>%1</i>")
+                           .arg(escaped(tr("%1 cannot be sent: it is empty or cannot be read")
+                                            .arg(QFileInfo{path}.fileName()))));
+}
+
+void Chat::chooseFiles() {
+    const auto paths = QFileDialog::getOpenFileNames(this, tr("Send files"));
+    if (!paths.isEmpty())
+        sendFiles(paths);
+}
+
+void Chat::dragEnterEvent(QDragEnterEvent* event) {
+    const auto urls = event->mimeData()->urls();
+    if (!urls.isEmpty() && std::all_of(urls.begin(), urls.end(), [](const QUrl& u) { return u.isLocalFile(); }) &&
+        mayDropFiles())
+        event->acceptProposedAction();
+}
+
+void Chat::dropEvent(QDropEvent* event) {
+    QStringList paths;
+    for (const auto& url : event->mimeData()->urls())
+        if (url.isLocalFile())
+            paths << url.toLocalFile();
+    sendFiles(paths);
+    event->acceptProposedAction();
+}
+
+void Chat::showOffer(const FileOffer& offer) {
+    const auto& users = connection_.server().users;
+    const auto author = users.find(offer.from);
+    if (author == users.end())
+        return;
+    const bool own = offer.from == connection_.server().ownSessionId;
+    auto* page = &pages_.front();
+    if (offer.to) {
+        const auto other = own ? users.find(*offer.to) : author;
+        if (other == users.end())
+            return;
+        page = &pageFor(other->second);
+    }
+    const auto file = QStringLiteral("%1 (%2)").arg(QString::fromStdString(offer.name), sizeText(offer.size));
+    if (own) {
+        add(*page, QStringLiteral("<i>%1</i>").arg(escaped(tr("You offer %1").arg(file))));
+        return;
+    }
+    add(*page, QStringLiteral("<b>%1</b> %2 <a href=\"%3:%4\">%5</a>")
+                   .arg(QString::fromStdString(author->second.nickname).toHtmlEscaped(),
+                        escaped(tr("offers %1").arg(file)), kOfferScheme)
+                   .arg(offer.offerId)
+                   .arg(tr("Save…")));
+    if (page->widget != tabs_->currentWidget())
+        setUnread(page->widget, true);
+    if (offer.to)
+        QApplication::alert(window());
+}
+
+void Chat::save(std::uint32_t offerId) {
+    const auto* offer = connection_.offer(offerId);
+    if (!offer) {
+        addEvent(tr("This file is not offered any more."));
+        return;
+    }
+    const QDir folder{QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)};
+    const auto path = QFileDialog::getSaveFileName(
+        this, tr("Save file"), folder.filePath(safeFileName(QString::fromStdString(offer->name))));
+    if (!path.isEmpty())
+        connection_.acceptFile(offerId, path);
+}
+
+void Chat::updateTransfers() {
+    const auto& transfers = connection_.transfers();
+    // Rows of transfers that are gone, which are always those that are over.
+    for (auto it = rows_.begin(); it != rows_.end();) {
+        if (std::none_of(transfers.begin(), transfers.end(), [&](const Transfer& t) { return t.id == it->id; })) {
+            it->widget->deleteLater();
+            it = rows_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    bool finished = false;
+    for (const auto& transfer : transfers) {
+        auto row = std::find_if(rows_.begin(), rows_.end(), [&](const Row& r) { return r.id == transfer.id; });
+        if (row == rows_.end()) {
+            Row created{transfer.id, new QWidget, new QLabel, new QProgressBar, new QPushButton};
+            auto* layout = new QHBoxLayout{created.widget};
+            layout->setContentsMargins({});
+            layout->addWidget(created.label, 1);
+            created.progress->setMaximumWidth(120);
+            created.progress->setTextVisible(false);
+            layout->addWidget(created.progress);
+            layout->addWidget(created.button);
+            rowsLayout_->addWidget(created.widget);
+            connect(created.button, &QPushButton::clicked, this, [this, id = transfer.id] {
+                for (const auto& t : connection_.transfers()) {
+                    if (t.id != id)
+                        continue;
+                    if (t.status == Transfer::Status::Done)
+                        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo{t.path}.absolutePath()));
+                    else
+                        connection_.cancelTransfer(id);
+                }
+            });
+            rows_.push_back(created);
+            row = std::prev(rows_.end());
+        }
+        const auto name = transfer.sending ? tr("%1 to %2", "a file, a person") : tr("%1 from %2", "a file, a person");
+        QString status;
+        switch (transfer.status) {
+        case Transfer::Status::Connecting:
+            status = tr("connecting…");
+            break;
+        case Transfer::Status::Running:
+            status = transfer.relayed ? tr("through the server, encrypted") : tr("directly");
+            break;
+        case Transfer::Status::Done:
+            status = transfer.sending ? tr("sent") : tr("saved");
+            break;
+        case Transfer::Status::Failed:
+            status = tr("failed");
+            break;
+        case Transfer::Status::Cancelled:
+            status = tr("cancelled");
+            break;
+        }
+        const bool running = transfer.status == Transfer::Status::Connecting || transfer.status == Transfer::Status::Running;
+        finished = finished || !running;
+        row->label->setText(name.arg(transfer.name, transfer.peerName) + QStringLiteral(" – ") + status);
+        row->label->setToolTip(transfer.error.isEmpty() ? transfer.path : transfer.error);
+        row->progress->setRange(0, 1000);
+        row->progress->setValue(transfer.size ? static_cast<int>(transfer.bytes * 1000 / transfer.size) : 0);
+        row->progress->setVisible(running);
+        row->button->setText(running ? tr("Cancel") : tr("Show"));
+        row->button->setVisible(running || (transfer.status == Transfer::Status::Done && !transfer.sending));
+    }
+    transfers_->setVisible(!transfers.empty());
+    clearTransfers_->setVisible(finished);
 }
 
 }  // namespace openspeak::app

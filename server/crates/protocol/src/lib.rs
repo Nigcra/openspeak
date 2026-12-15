@@ -33,6 +33,8 @@ pub enum Permission {
     /// Text messages: in a channel, or to single people if it is server-wide.
     Write,
     ShareScreen,
+    /// Offering files: in a channel, or to single people if it is server-wide.
+    SendFiles,
     CreateTemporaryChannels,
     ManageChannels,
     MoveUsers,
@@ -44,12 +46,13 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Join,
         Self::Speak,
         Self::Whisper,
         Self::Write,
         Self::ShareScreen,
+        Self::SendFiles,
         Self::CreateTemporaryChannels,
         Self::ManageChannels,
         Self::MoveUsers,
@@ -69,6 +72,7 @@ impl Permission {
                 | Self::Whisper
                 | Self::Write
                 | Self::ShareScreen
+                | Self::SendFiles
                 | Self::ManageChannels
                 | Self::MoveUsers
         )
@@ -133,6 +137,33 @@ pub enum ClientMessage {
         session_id: SessionId,
         text: String,
     },
+    /// Offers a file to everyone in the own channel, or with `session_id` to one person. The file
+    /// itself goes directly between the clients, see `docs/protocol.md`.
+    OfferFile {
+        #[serde(default)]
+        channel_id: Option<ChannelId>,
+        #[serde(default)]
+        session_id: Option<SessionId>,
+        name: String,
+        size: u64,
+        /// Chosen by the sender, who gets it back in `FileOffered` to know which file is meant.
+        #[serde(default)]
+        token: u32,
+    },
+    /// The receiver wants it. Both then get `FilePeer` and connect to each other.
+    AcceptFile {
+        offer_id: u32,
+    },
+    /// By the sender: nobody else can accept it any more. Running transfers go on.
+    CancelFile {
+        offer_id: u32,
+    },
+    /// Passed on to the other side of an accepted offer: what WebRTC needs to connect.
+    FileSignal {
+        offer_id: u32,
+        session_id: SessionId,
+        signal: serde_json::Value,
+    },
     /// Temporary channels disappear with their last user, and the creator joins at once.
     CreateChannel {
         name: String,
@@ -176,6 +207,9 @@ pub enum ServerMessage {
         /// Limit for a shared screen in kbit/s. 0 if screens cannot be shared here.
         #[serde(default)]
         max_screen_kbps: u32,
+        /// Whether files can be sent here.
+        #[serde(default)]
+        files: bool,
     },
     MediaAnswer {
         sdp: String,
@@ -217,6 +251,39 @@ pub enum ServerMessage {
         to: SessionId,
         text: String,
     },
+    /// To the sender, as a confirmation, and to everyone it is for.
+    FileOffered {
+        offer_id: u32,
+        from: SessionId,
+        /// For everyone in it at the time of offering.
+        #[serde(default)]
+        channel_id: Option<ChannelId>,
+        /// For this person.
+        #[serde(default)]
+        to: Option<SessionId>,
+        name: String,
+        size: u64,
+        /// The one of `OfferFile`, only in the confirmation for the sender.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<u32>,
+    },
+    /// The sender has withdrawn it, or left.
+    FileCancelled {
+        offer_id: u32,
+    },
+    /// To both sides when an offer is accepted: whom to connect to and how.
+    FilePeer {
+        offer_id: u32,
+        session_id: SessionId,
+        /// Sends the file if true, receives it otherwise.
+        sending: bool,
+        ice: Vec<IceServer>,
+    },
+    FileSignal {
+        offer_id: u32,
+        from: SessionId,
+        signal: serde_json::Value,
+    },
     ChannelCreated {
         channel: Channel,
     },
@@ -251,6 +318,17 @@ pub struct Channel {
     /// Where users who are away are moved to. At most one channel has it.
     #[serde(default)]
     pub afk: bool,
+}
+
+/// A STUN server, and a TURN relay if `username` is given. Credentials expire after some hours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IceServer {
+    /// IP address and UDP port.
+    pub address: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub credential: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

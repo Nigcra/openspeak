@@ -7,8 +7,8 @@ The order puts technical risk first. Each step should leave something usable.
    time stretching, tests with simulated networks. Still open: listening tests with real
    voices and rooms, and latency measured including sound cards.
 3. **Desktop client** (done for Windows): Qt 6 on top of `openspeak_core`, settings,
-   reconnecting, German translation, automatic builds for Windows and Linux. Still open:
-   global push-to-talk on Linux, installer.
+   reconnecting, German translation, automatic builds for Windows and Linux. Still open for
+   Windows: installer.
 4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
    wins, audit log, bans, permanent and temporary channels, HTTP API.
 5. **Administration** (mostly done): web interface (React) on top of the HTTP API, Docker
@@ -19,8 +19,10 @@ The order puts technical risk first. Each step should leave something usable.
    - whispering to chosen people and channels (done)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
-   - file transfer
+   - file transfer directly between clients, with the server as encrypted relay (done)
    - bot API
+7. **Linux client** (last, after the Windows client is finished): global keys for push-to-talk and
+   whispering, away detection on the whole desktop, trying screens and sound cards for real.
 
 ## Known limits of the current state
 
@@ -28,6 +30,9 @@ The order puts technical risk first. Each step should leave something usable.
 - Failed logins are limited, but not the number of connections or signaling messages.
 - Without a database, channels are fixed at startup, and nothing is stored.
 - Text messages are gone when the program is closed, and there is no way to ignore somebody.
+- Files can only be sent while sender and receiver are both connected. In a channel, the sender
+  uploads the file once for everyone who accepts it. The relay of the server has no limit of its
+  own for bandwidth.
 - Shared screens come without sound. Everybody gets the same quality: a watcher with a slow
   connection sees a picture that stalls, and the server does not adapt it.
 - A shared screen needs a lot of bandwidth at the server, see `--max-screen-kbps`. There is a limit

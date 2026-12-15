@@ -16,6 +16,7 @@ use crate::access::{Access, ip_key};
 use crate::hub::{Hub, banned};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
+use crate::relay::Relay;
 use crate::store::{Actor, Change, Store};
 use crate::text::clean_reason;
 
@@ -38,6 +39,17 @@ pub struct Config {
     pub store: Option<Store>,
     /// A reverse proxy whose `X-Forwarded-For` is believed.
     pub trusted_proxy: Option<IpAddr>,
+    /// Without it, files cannot be sent.
+    pub files: Option<FileRelay>,
+}
+
+/// Where clients find their public address and, if `ports` are given, a relay, so that they can
+/// send each other files.
+pub struct FileRelay {
+    pub socket: tokio::net::UdpSocket,
+    /// Where clients reach `socket`. Relays are on the same IP address.
+    pub advertised: std::net::SocketAddr,
+    pub ports: Option<std::ops::RangeInclusive<u16>>,
 }
 
 pub struct Server {
@@ -71,8 +83,14 @@ impl Server {
             None => (Access::open(&config.channels, config.afk_channel.as_deref()), None),
         };
         anyhow::ensure!(!access.channels.is_empty(), "at least one channel is needed");
+        let relay = match config.files {
+            Some(f) => Some(Relay::start(f.socket, f.advertised, f.ports).await?),
+            None => None,
+        };
+        let hub =
+            Hub::new(config.name, config.max_users, config.max_screen_kbps, access, media, relay);
         let server = Arc::new(Self {
-            hub: Hub::new(config.name, config.max_users, config.max_screen_kbps, access, media),
+            hub,
             trusted_proxy: config.trusted_proxy,
             started: Instant::now(),
             password: config.password,

@@ -1,5 +1,9 @@
 #include "app/connection.hpp"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -83,6 +87,23 @@ struct Connection::Listener : SessionListener {
     }
     void onMessage(const TextMessage& message) override {
         post([message](Connection& c) { Q_EMIT c.messageReceived(message); });
+    }
+    void onFileOffered(const FileOffer& offer) override {
+        post([offer](Connection& c) { c.onFileOffered(offer); });
+    }
+    void onFileCancelled(std::uint32_t offerId) override {
+        post([offerId](Connection& c) {
+            // Kept for an acceptance that is on its way.
+            if (!c.accepted_.contains(offerId))
+                c.offers_.erase(offerId);
+            Q_EMIT c.fileCancelled(offerId);
+        });
+    }
+    void onFilePeer(const FilePeer& peer) override {
+        post([peer](Connection& c) { c.onFilePeer(peer); });
+    }
+    void onFileSignal(std::uint32_t offerId, std::uint32_t from, const std::string& signal) override {
+        post([offerId, from, signal](Connection& c) { c.onFileSignal(offerId, from, signal); });
     }
     void onWatchersChanged(const std::set<std::uint32_t>& watchers) override {
         post([watchers](Connection& c) {
@@ -286,6 +307,190 @@ void Connection::writeTo(std::uint32_t sessionId, const QString& text) {
         session_->writeToUser(sessionId, text.toStdString());
 }
 
+bool Connection::maySendFiles(std::optional<std::uint32_t> channel) const {
+    return filesSupported() && (channel ? can(permission::kSendFiles, *channel) : can(permission::kSendFiles));
+}
+
+bool Connection::offerFile(const QString& path, std::optional<std::uint32_t> to) {
+    const QFileInfo info{path};
+    const auto* me = self();
+    if (!session_ || !me || !info.isFile() || !info.isReadable() || info.size() <= 0)
+        return false;
+    const auto token = ++lastToken_;
+    const OwnFile file{info.absoluteFilePath(), info.fileName(), static_cast<std::uint64_t>(info.size())};
+    pendingOffers_[token] = file;
+    session_->offerFile(to ? std::nullopt : std::optional{me->channelId}, to, file.name.toStdString(),
+                        file.size, token);
+    return true;
+}
+
+const FileOffer* Connection::offer(std::uint32_t offerId) const {
+    const auto it = offers_.find(offerId);
+    return it == offers_.end() ? nullptr : &it->second;
+}
+
+void Connection::acceptFile(std::uint32_t offerId, const QString& path) {
+    if (!session_ || !offers_.contains(offerId))
+        return;
+    accepted_[offerId] = path;
+    session_->acceptFile(offerId);
+}
+
+void Connection::onFileOffered(const FileOffer& offer) {
+    if (offer.from == server_.ownSessionId) {
+        if (!offer.token)
+            return;
+        const auto pending = pendingOffers_.find(*offer.token);
+        if (pending == pendingOffers_.end())
+            return;
+        ownOffers_[offer.offerId] = pending->second;
+        pendingOffers_.erase(pending);
+    } else {
+        offers_[offer.offerId] = offer;
+    }
+    Q_EMIT fileOffered(offer);
+}
+
+void Connection::onFilePeer(const FilePeer& peer) {
+    Transfer transfer;
+    transfer.id = ++lastTransfer_;
+    transfer.offerId = peer.offerId;
+    transfer.peer = peer.sessionId;
+    transfer.sending = peer.sending;
+    const auto user = server_.users.find(peer.sessionId);
+    transfer.peerName = user != server_.users.end() ? QString::fromStdString(user->second.nickname) : QString{};
+    if (peer.sending) {
+        const auto own = ownOffers_.find(peer.offerId);
+        if (own == ownOffers_.end())
+            return;
+        transfer.name = own->second.name;
+        transfer.path = own->second.path;
+        transfer.size = own->second.size;
+    } else {
+        const auto path = accepted_.find(peer.offerId);
+        const auto offer = offers_.find(peer.offerId);
+        if (path == accepted_.end() || offer == offers_.end())
+            return;
+        transfer.name = QString::fromStdString(offer->second.name);
+        transfer.path = path->second;
+        transfer.size = offer->second.size;
+        accepted_.erase(path);
+    }
+    const auto id = transfer.id;
+    // Events come from network threads. Once the transfer is destroyed, none come any more,
+    // and those still queued find nothing.
+    const auto later = [this, id](auto handler) {
+        return [this, id, handler](auto... args) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, id, handler, args...] {
+                    if (auto* t = this->transfer(id); t && running_.contains(id))
+                        handler(*t, args...);
+                },
+                Qt::QueuedConnection);
+        };
+    };
+    FileTransfer::Events events;
+    events.signal = later([this](Transfer& t, const std::string& signal) {
+        if (session_)
+            session_->sendFileSignal(t.offerId, t.peer, signal);
+    });
+    events.connected = later([this](Transfer& t, bool relayed) {
+        t.status = Transfer::Status::Running;
+        t.relayed = relayed;
+        Q_EMIT transfersChanged();
+    });
+    events.progress = later([this](Transfer& t, std::uint64_t bytes) {
+        t.bytes = bytes;
+        Q_EMIT transfersChanged();
+    });
+    events.finished = later([this](Transfer& t, const std::string& error) { onTransferEnded(t.id, error); });
+
+    transfers_.push_back(transfer);
+    const auto file = peer.sending ? transfer.path : transfer.path + QStringLiteral(".part");
+    try {
+        running_[id] = std::make_unique<FileTransfer>(
+            peer.sending ? FileTransfer::Direction::Send : FileTransfer::Direction::Receive,
+            std::filesystem::path{file.toStdWString()}, transfer.size, peer.ice, std::move(events), relayOnly_);
+    } catch (const std::exception& e) {
+        transfers_.back().status = Transfer::Status::Failed;
+        transfers_.back().error = QString::fromUtf8(e.what());
+    }
+    Q_EMIT transfersChanged();
+}
+
+void Connection::onFileSignal(std::uint32_t offerId, std::uint32_t from, const std::string& signal) {
+    for (auto it = transfers_.rbegin(); it != transfers_.rend(); ++it)
+        if (it->offerId == offerId && it->peer == from) {
+            if (const auto running = running_.find(it->id); running != running_.end())
+                running->second->signal(signal);
+            return;
+        }
+}
+
+Transfer* Connection::transfer(std::uint64_t id) {
+    const auto it = std::find_if(transfers_.begin(), transfers_.end(), [id](const Transfer& t) { return t.id == id; });
+    return it == transfers_.end() ? nullptr : &*it;
+}
+
+void Connection::onTransferEnded(std::uint64_t id, const std::string& error) {
+    auto* t = transfer(id);
+    if (!t)
+        return;
+    const auto part = t->path + QStringLiteral(".part");
+    if (!t->sending && error.empty()) {
+        // The person agreed to replace an existing file when choosing the name.
+        QFile::remove(t->path);
+        if (!QFile::rename(part, t->path)) {
+            t->status = Transfer::Status::Failed;
+            t->error = QStringLiteral("the file cannot be saved there");
+        }
+    } else if (!t->sending) {
+        QFile::remove(part);
+    }
+    if (t->status != Transfer::Status::Failed) {
+        t->status = error.empty() ? Transfer::Status::Done : Transfer::Status::Failed;
+        t->error = QString::fromStdString(error);
+        if (error.empty())
+            t->bytes = t->size;
+    }
+    // The receiver's answer still has to reach the sender.
+    if (auto node = running_.extract(id))
+        QTimer::singleShot(5000, this, [transfer = std::shared_ptr<FileTransfer>(std::move(node.mapped()))] {});
+    Q_EMIT transfersChanged();
+}
+
+void Connection::cancelTransfer(std::uint64_t id) {
+    auto* t = transfer(id);
+    if (!t || !running_.erase(id))
+        return;
+    t->status = Transfer::Status::Cancelled;
+    if (!t->sending)
+        QFile::remove(t->path + QStringLiteral(".part"));
+    Q_EMIT transfersChanged();
+}
+
+void Connection::clearTransfers() {
+    std::erase_if(transfers_, [this](const Transfer& t) { return !running_.contains(t.id); });
+    Q_EMIT transfersChanged();
+}
+
+void Connection::endTransfers() {
+    for (const auto& [id, running] : running_)
+        if (auto* t = transfer(id)) {
+            t->status = Transfer::Status::Failed;
+            t->error = QStringLiteral("the connection to the server ended");
+            if (!t->sending)
+                QFile::remove(t->path + QStringLiteral(".part"));
+        }
+    running_.clear();
+    pendingOffers_.clear();
+    ownOffers_.clear();
+    offers_.clear();
+    accepted_.clear();
+    Q_EMIT transfersChanged();
+}
+
 void Connection::createChannel(const QString& name, bool temporary,
                                std::optional<std::uint32_t> parent) {
     if (session_)
@@ -341,6 +546,11 @@ void Connection::setVolumeOf(const User& user, int percent) {
 void Connection::start() {
     session_.reset();
     clearWhisper();  // Ids only mean something within one connection.
+    // So do offers. Transfers that are connected already go on without the server.
+    pendingOffers_.clear();
+    ownOffers_.clear();
+    offers_.clear();
+    accepted_.clear();
     listener_ = std::make_unique<Listener>(*this);
     try {
         session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_);
@@ -358,6 +568,7 @@ void Connection::stop() {
     server_ = {};
     clearWhisper();
     endScreens();
+    endTransfers();
 }
 
 void Connection::setState(State state) {

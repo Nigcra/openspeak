@@ -22,6 +22,8 @@ services:
     ports:
       - "9870:9870/tcp"
       - "9871:9871/udp"
+      - "9872:9872/udp"
+      - "9880-9979:9880-9979/udp"
     environment:
       OPENSPEAK_DATABASE_URL: postgres://openspeak:${POSTGRES_PASSWORD:?is missing in .env}@db/openspeak
       OPENSPEAK_ADVERTISE_IP: ${OPENSPEAK_ADVERTISE_IP:?is missing in .env}

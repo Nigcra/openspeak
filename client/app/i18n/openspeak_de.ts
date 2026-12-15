@@ -23,6 +23,10 @@
 <context>
     <name>openspeak::app::Chat</name>
     <message>
+        <source>Remove finished</source>
+        <translation>Fertige entfernen</translation>
+    </message>
+    <message>
         <source>Channel</source>
         <translation>Channel</translation>
     </message>
@@ -33,6 +37,14 @@
     <message>
         <source>Message</source>
         <translation>Nachricht</translation>
+    </message>
+    <message>
+        <source>File…</source>
+        <translation>Datei…</translation>
+    </message>
+    <message>
+        <source>Send a file. You can also drop files here.</source>
+        <translation>Eine Datei senden. Du kannst Dateien auch hierher ziehen.</translation>
     </message>
     <message>
         <source>Message to everyone in %1</source>
@@ -53,6 +65,80 @@
     <message>
         <source>Message to %1</source>
         <translation>Nachricht an %1</translation>
+    </message>
+    <message>
+        <source>%1 cannot be sent: it is empty or cannot be read</source>
+        <translation>%1 kann nicht gesendet werden: Die Datei ist leer oder nicht lesbar</translation>
+    </message>
+    <message>
+        <source>Send files</source>
+        <translation>Dateien senden</translation>
+    </message>
+    <message>
+        <source>You offer %1</source>
+        <translation>Du bietest %1 an</translation>
+    </message>
+    <message>
+        <source>offers %1</source>
+        <translation>bietet %1 an</translation>
+    </message>
+    <message>
+        <source>Save…</source>
+        <translation>Speichern…</translation>
+    </message>
+    <message>
+        <source>This file is not offered any more.</source>
+        <translation>Diese Datei wird nicht mehr angeboten.</translation>
+    </message>
+    <message>
+        <source>Save file</source>
+        <translation>Datei speichern</translation>
+    </message>
+    <message>
+        <source>%1 to %2</source>
+        <comment>a file, a person</comment>
+        <translation>%1 an %2</translation>
+    </message>
+    <message>
+        <source>%1 from %2</source>
+        <comment>a file, a person</comment>
+        <translation>%1 von %2</translation>
+    </message>
+    <message>
+        <source>connecting…</source>
+        <translation>verbinde…</translation>
+    </message>
+    <message>
+        <source>through the server, encrypted</source>
+        <translation>verschlüsselt über den Server</translation>
+    </message>
+    <message>
+        <source>directly</source>
+        <translation>direkt</translation>
+    </message>
+    <message>
+        <source>sent</source>
+        <translation>gesendet</translation>
+    </message>
+    <message>
+        <source>saved</source>
+        <translation>gespeichert</translation>
+    </message>
+    <message>
+        <source>failed</source>
+        <translation>fehlgeschlagen</translation>
+    </message>
+    <message>
+        <source>cancelled</source>
+        <translation>abgebrochen</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Anzeigen</translation>
     </message>
 </context>
 <context>

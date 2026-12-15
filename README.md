@@ -17,6 +17,8 @@ its own voice server and native clients.
 - Text messages in channels and between two people; the server keeps none of them
 - Whispering to chosen people or channels while a key is held, without the own channel hearing it
 - Screen sharing: whole screens or single windows, for those in the channel who want to watch
+- Files directly between clients, encrypted from end to end; through the server's relay when
+  there is no direct way, and never stored there
 - Away detection: whoever leaves the computer alone for a while is shown as away and moved to
   the AFK channel, and back when they return
 - Channel isolation, mute and deafen enforced by the server
@@ -89,7 +91,9 @@ For other machines, listen on all interfaces and set a password:
 openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem --tls-key key.pem
 ```
 
-- Open TCP 9870 (signaling) and UDP 9871 (voice) in the firewall.
+- Open TCP 9870 (signaling) and UDP 9871 (voice) in the firewall, and for files UDP 9872 (STUN
+  and TURN) and UDP 9880-9979 (relay). `--file-port` and `--relay-ports` change them,
+  `--relay-ports none` allows only direct transfers and `--no-files` turns files off.
 - Behind NAT or in a container, pass the public address with `--advertise-ip`.
 - **Use TLS outside of a trusted network.** Voice is always encrypted, but the keys are
   authenticated through the signaling connection. Without TLS, someone in between can read

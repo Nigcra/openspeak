@@ -1,7 +1,7 @@
 //! Who is connected and in which channel. Every change is applied, broadcast and
 //! passed to the media plane under one lock, so all clients see the same order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,7 +14,8 @@ use tokio::sync::mpsc;
 
 use crate::access::{Access, Ban, StoredChannel};
 use crate::refusal::{DENIED, Refusal, refuse};
-use crate::text::{clean_message, valid_name};
+use crate::relay::Relay;
+use crate::text::{clean_file_name, clean_message, valid_name};
 
 /// Messages a client may have outstanding before it is considered stuck.
 pub const OUTBOX_CAPACITY: usize = 256;
@@ -28,14 +29,21 @@ const MESSAGE_INTERVAL: Duration = Duration::from_secs(1);
 /// People and channels somebody may whisper to at once.
 const MAX_WHISPER_TARGETS: usize = 64;
 
+/// Files somebody has offered and that can still be accepted or are being sent. The oldest one
+/// is withdrawn when there are more.
+const MAX_OFFERS: usize = 64;
+
 const UNKNOWN_CHANNEL: Refusal = refuse(ErrorCode::UnknownChannel, "no such channel");
 const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not connected any more");
+const UNKNOWN_OFFER: Refusal = refuse(ErrorCode::NotFound, "this file is not offered any more");
 
 pub struct Hub {
     server_name: String,
     max_users: usize,
     max_screen_kbps: u32,
     media: MediaHandle,
+    /// Without it, files cannot be sent.
+    relay: Option<Relay>,
     state: Mutex<State>,
 }
 
@@ -45,6 +53,19 @@ struct State {
     next_temporary: ChannelId,
     last_session: SessionId,
     sessions: HashMap<SessionId, Session>,
+    last_offer: u32,
+    offers: BTreeMap<u32, Offer>,
+}
+
+/// A file somebody wants to send. The file itself never reaches the server.
+struct Offer {
+    from: SessionId,
+    /// Who may accept it: those it was offered to at that time.
+    recipients: BTreeSet<SessionId>,
+    /// Who has accepted it, and may therefore exchange signals with the sender.
+    accepted: BTreeSet<SessionId>,
+    /// Withdrawn: nobody can accept it any more, but running transfers go on.
+    cancelled: bool,
 }
 
 #[derive(Clone)]
@@ -88,6 +109,7 @@ impl Hub {
         max_screen_kbps: u32,
         access: Access,
         media: MediaHandle,
+        relay: Option<Relay>,
     ) -> Self {
         assert!(!access.channels.is_empty(), "at least one channel is needed");
         let state = State {
@@ -96,8 +118,10 @@ impl Hub {
             next_temporary: FIRST_TEMPORARY,
             last_session: 0,
             sessions: HashMap::new(),
+            last_offer: 0,
+            offers: BTreeMap::new(),
         };
-        Self { server_name, max_users, max_screen_kbps, media, state: Mutex::new(state) }
+        Self { server_name, max_users, max_screen_kbps, media, relay, state: Mutex::new(state) }
     }
 
     pub fn media(&self) -> &MediaHandle {
@@ -197,6 +221,7 @@ impl Hub {
             channels: state.channels(),
             users,
             max_screen_kbps: self.max_screen_kbps,
+            files: self.relay.is_some(),
         });
         self.settle(&mut state);
         Ok(id)
@@ -409,6 +434,15 @@ impl Hub {
         self.broadcast(state, &ServerMessage::UserSharing { session_id: id, sharing });
     }
 
+    fn forget_offers_of(&self, state: &mut State, sender: SessionId) {
+        let offers: Vec<_> =
+            state.offers.iter().filter(|(_, o)| o.from == sender).map(|(id, _)| *id).collect();
+        for id in offers {
+            self.withdraw(state, id);
+            state.offers.remove(&id);
+        }
+    }
+
     fn forget_screen_of(&self, state: &mut State, sharer: SessionId) {
         let watchers = state.watchers_of(sharer);
         for id in watchers {
@@ -448,6 +482,143 @@ impl Hub {
         self.send(&mut state, &message, |user| [by, to].contains(&user.session_id));
         self.settle(&mut state);
         Ok(())
+    }
+
+    /// Announces a file to everyone in the channel the sender is in, or to one person.
+    pub fn offer_file(
+        &self,
+        by: SessionId,
+        channel_id: Option<ChannelId>,
+        to: Option<SessionId>,
+        name: &str,
+        size: u64,
+        token: u32,
+    ) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        if self.relay.is_none() {
+            return Err(refuse(ErrorCode::Unavailable, "files cannot be sent on this server"));
+        }
+        let recipients: BTreeSet<_> = match (channel_id, to) {
+            (Some(channel), None) => {
+                if state.sessions.get(&by).is_none_or(|s| s.user.channel_id != channel) {
+                    return Err(refuse(
+                        ErrorCode::UnknownChannel,
+                        "you are not in this channel any more",
+                    ));
+                }
+                state
+                    .sessions
+                    .values()
+                    .filter(|s| s.user.channel_id == channel && s.user.session_id != by)
+                    .map(|s| s.user.session_id)
+                    .collect()
+            }
+            (None, Some(to)) if to != by && state.sessions.contains_key(&to) => [to].into(),
+            (None, Some(_)) => return Err(UNKNOWN_USER),
+            _ => {
+                let message = "a file goes either to a channel or to a person";
+                return Err(refuse(ErrorCode::InvalidRequest, message));
+            }
+        };
+        if !state.can(by, Permission::SendFiles, channel_id) {
+            return Err(DENIED);
+        }
+        let name = clean_file_name(name)
+            .ok_or(refuse(ErrorCode::InvalidRequest, "file names have 1 to 255 characters"))?;
+        if size == 0 {
+            return Err(refuse(ErrorCode::InvalidRequest, "empty files are not sent"));
+        }
+        state.spend(by)?;
+        let mine: Vec<_> =
+            state.offers.iter().filter(|(_, o)| o.from == by).map(|(id, _)| *id).collect();
+        if let Some(oldest) = mine.first().filter(|_| mine.len() >= MAX_OFFERS) {
+            self.withdraw(&mut state, *oldest);
+        }
+        state.last_offer += 1;
+        let offer_id = state.last_offer;
+        let mut message = ServerMessage::FileOffered {
+            offer_id,
+            from: by,
+            channel_id,
+            to,
+            name,
+            size,
+            token: None,
+        };
+        self.send(&mut state, &message, |user| recipients.contains(&user.session_id));
+        if let ServerMessage::FileOffered { token: mine, .. } = &mut message {
+            *mine = Some(token);
+        }
+        self.send(&mut state, &message, |user| user.session_id == by);
+        let offer = Offer { from: by, recipients, accepted: BTreeSet::new(), cancelled: false };
+        state.offers.insert(offer_id, offer);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// Connects sender and receiver, who then exchange signals. Accepting again starts anew,
+    /// for example after a failed attempt.
+    pub fn accept_file(&self, by: SessionId, offer_id: u32) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let offer = state.offers.get_mut(&offer_id).ok_or(UNKNOWN_OFFER)?;
+        if offer.cancelled || !offer.recipients.contains(&by) {
+            return Err(UNKNOWN_OFFER);
+        }
+        offer.accepted.insert(by);
+        let from = offer.from;
+        let relay = self.relay.as_ref().expect("offers need the relay");
+        for (to, session_id, sending) in [(from, by, true), (by, from, false)] {
+            let message =
+                ServerMessage::FilePeer { offer_id, session_id, sending, ice: relay.ice() };
+            self.send(&mut state, &message, |user| user.session_id == to);
+        }
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    pub fn cancel_file(&self, by: SessionId, offer_id: u32) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        if state.offers.get(&offer_id).is_none_or(|o| o.from != by) {
+            return Err(UNKNOWN_OFFER);
+        }
+        self.withdraw(&mut state, offer_id);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// Passes on what the two clients of an accepted offer need to connect.
+    pub fn file_signal(
+        &self,
+        by: SessionId,
+        offer_id: u32,
+        to: SessionId,
+        signal: serde_json::Value,
+    ) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let offer = state.offers.get(&offer_id).ok_or(UNKNOWN_OFFER)?;
+        let paired = (offer.from == by && offer.accepted.contains(&to))
+            || (offer.from == to && offer.accepted.contains(&by));
+        if !paired {
+            return Err(UNKNOWN_OFFER);
+        }
+        let message = ServerMessage::FileSignal { offer_id, from: by, signal };
+        self.send(&mut state, &message, |user| user.session_id == to);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// Nobody can accept it any more. It is forgotten unless somebody is receiving it.
+    fn withdraw(&self, state: &mut State, offer_id: u32) {
+        let Some(offer) = state.offers.get_mut(&offer_id) else { return };
+        let first = !std::mem::replace(&mut offer.cancelled, true);
+        let recipients = offer.recipients.clone();
+        if offer.accepted.is_empty() {
+            state.offers.remove(&offer_id);
+        }
+        if first {
+            let message = ServerMessage::FileCancelled { offer_id };
+            self.send(state, &message, |user| recipients.contains(&user.session_id));
+        }
     }
 
     /// Safe to call more than once for the same session.
@@ -567,6 +738,7 @@ impl Hub {
         if state.sessions.remove(&id).is_some() {
             self.media.disconnect(id);
             self.forget_screen_of(state, id);
+            self.forget_offers_of(state, id);
             self.broadcast(state, &ServerMessage::UserLeft { session_id: id });
         }
     }
@@ -647,6 +819,7 @@ impl Hub {
             }
             self.media.disconnect(session_id);
             self.forget_screen_of(state, session_id);
+            self.forget_offers_of(state, session_id);
             let left = ServerMessage::UserLeft { session_id };
             let more =
                 state.sessions.iter().filter(|(_, s)| s.outbox.try_send(left.clone()).is_err());
@@ -707,6 +880,12 @@ impl State {
         }
         let text = clean_message(text)
             .ok_or(refuse(ErrorCode::InvalidRequest, "messages have 1 to 2000 characters"))?;
+        self.spend(by)?;
+        Ok(text)
+    }
+
+    /// Text messages and offered files come from the same allowance.
+    fn spend(&mut self, by: SessionId) -> Result<(), Refusal> {
         let session = self.sessions.get_mut(&by).ok_or(UNKNOWN_USER)?;
         let now = Instant::now();
         let until = session.messages_until.max(now) + MESSAGE_INTERVAL;
@@ -717,7 +896,7 @@ impl State {
             ));
         }
         session.messages_until = until;
-        Ok(text)
+        Ok(())
     }
 
     fn can(&self, id: SessionId, permission: Permission, channel: Option<ChannelId>) -> bool {

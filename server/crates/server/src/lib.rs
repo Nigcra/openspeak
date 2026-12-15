@@ -5,6 +5,7 @@ mod api;
 mod hub;
 pub mod password;
 mod refusal;
+mod relay;
 mod server;
 mod session;
 pub mod store;
@@ -23,8 +24,8 @@ use axum::routing::get;
 use openspeak_media::{MediaEvent, MediaHandle};
 use tokio::net::UdpSocket;
 
-pub use crate::server::Config;
 use crate::server::Server;
+pub use crate::server::{Config, FileRelay};
 
 /// Large enough for any SDP offer, small enough to be harmless.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;

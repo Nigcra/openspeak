@@ -3,6 +3,7 @@
 const MAX_NAME_CHARS: usize = 32;
 const MAX_REASON_CHARS: usize = 200;
 const MAX_MESSAGE_CHARS: usize = 2000;
+const MAX_FILE_NAME_CHARS: usize = 255;
 
 /// Names end up in terminals and user lists, so anything that could alter how
 /// surrounding text is displayed is refused.
@@ -34,6 +35,18 @@ pub fn clean_message(text: &str) -> Option<String> {
     (!text.is_empty() && text.chars().count() <= MAX_MESSAGE_CHARS).then(|| text.to_owned())
 }
 
+/// A file name without folders. `None` if nothing is left or if it is too long. Receivers
+/// still have to make it safe for their own system.
+pub fn clean_file_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| !invisible(*c))
+        .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })
+        .collect();
+    let name = name.trim().trim_start_matches('.').trim();
+    (!name.is_empty() && name.chars().count() <= MAX_FILE_NAME_CHARS).then(|| name.to_owned())
+}
+
 fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
@@ -51,6 +64,16 @@ mod tests {
         }
         for bad in ["", " a", "a\nb", "\u{1b}[31mred", "evil\u{202E}txt", &"x".repeat(33)] {
             assert!(!valid_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn file_names() {
+        assert_eq!(clean_file_name("../etc/passwd").unwrap(), "_etc_passwd");
+        assert_eq!(clean_file_name("bericht\u{202E}fdp.exe").unwrap(), "berichtfdp.exe");
+        assert_eq!(clean_file_name("C:\\x\\y.txt").unwrap(), "C:_x_y.txt");
+        for bad in ["", " ", "..", &"x".repeat(256)] {
+            assert!(clean_file_name(bad).is_none(), "{bad:?}");
         }
     }
 

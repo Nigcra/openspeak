@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "core/file_transfer.hpp"
+
 namespace openspeak {
 
 class AudioEngine;
@@ -39,6 +41,8 @@ inline constexpr const char* kSpeak = "speak";
 inline constexpr const char* kWhisper = "whisper";
 inline constexpr const char* kWrite = "write";  ///< Server-wide it covers private messages.
 inline constexpr const char* kShareScreen = "share_screen";
+/// Server-wide it covers single people.
+inline constexpr const char* kSendFiles = "send_files";
 inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
 inline constexpr const char* kManageChannels = "manage_channels";
 inline constexpr const char* kMoveUsers = "move_users";
@@ -67,6 +71,7 @@ struct ServerState {
     Permissions permissions;
     /// Limit for a shared screen. 0 if the server does not support it.
     int maxScreenKbps = 0;
+    bool files = false;  ///< Whether files can be sent.
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
     /// place, even if its parent is not known.
@@ -77,6 +82,26 @@ struct TextMessage {
     std::uint32_t from = 0;
     std::optional<std::uint32_t> to;  ///< Missing if it is for everyone in our channel.
     std::string text;
+};
+
+/// A file somebody wants to send, to our channel or to one person.
+struct FileOffer {
+    std::uint32_t offerId = 0;
+    std::uint32_t from = 0;
+    std::optional<std::uint32_t> channelId;
+    std::optional<std::uint32_t> to;
+    std::string name;  ///< Without folders, but not necessarily valid on this system.
+    std::uint64_t size = 0;
+    /// Only in our own offers: what we passed to Session::offerFile.
+    std::optional<std::uint32_t> token;
+};
+
+/// Somebody has accepted our offer, or we theirs: connect to them.
+struct FilePeer {
+    std::uint32_t offerId = 0;
+    std::uint32_t sessionId = 0;
+    bool sending = false;
+    std::vector<IceServer> ice;
 };
 
 enum class CloseReason {
@@ -109,6 +134,17 @@ public:
     virtual void onWatchersChanged(const std::set<std::uint32_t>&) {}
     /// Includes what we have written ourselves.
     virtual void onMessage(const TextMessage&) {}
+    /// Includes what we offer ourselves.
+    virtual void onFileOffered(const FileOffer&) {}
+    /// Nobody can accept it any more.
+    virtual void onFileCancelled(std::uint32_t offerId) { (void)offerId; }
+    virtual void onFilePeer(const FilePeer&) {}
+    /// For the FileTransfer with `from` for this offer.
+    virtual void onFileSignal(std::uint32_t offerId, std::uint32_t from, const std::string& json) {
+        (void)offerId;
+        (void)from;
+        (void)json;
+    }
     /// Channels or our permissions are different from before.
     virtual void onServerChanged(const ServerState&) {}
     /// Something we asked for did not work. `code` is empty for errors of our own.
@@ -156,6 +192,14 @@ public:
     /// Fails if we are not in that channel any more.
     void writeToChannel(std::uint32_t channelId, const std::string& text);
     void writeToUser(std::uint32_t sessionId, const std::string& text);
+    /// To everyone in our channel, or to one person. `token` comes back in our FileOffer, so
+    /// that we know which file it is about.
+    void offerFile(std::optional<std::uint32_t> channelId, std::optional<std::uint32_t> to,
+                   const std::string& name, std::uint64_t size, std::uint32_t token);
+    void acceptFile(std::uint32_t offerId);
+    /// Withdraws our offer. Running transfers go on.
+    void cancelFile(std::uint32_t offerId);
+    void sendFileSignal(std::uint32_t offerId, std::uint32_t to, const std::string& signal);
     void createChannel(const std::string& name, bool temporary,
                        std::optional<std::uint32_t> parent = std::nullopt);
     /// Includes its subchannels.

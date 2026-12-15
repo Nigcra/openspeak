@@ -5,10 +5,12 @@
 #include <QObject>
 #include <QTimer>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <vector>
 
 #include "app/audio.hpp"
 #include "app/settings.hpp"
@@ -16,6 +18,23 @@
 #include "core/session.hpp"
 
 namespace openspeak::app {
+
+/// A file on its way to somebody or from somebody, for display.
+struct Transfer {
+    enum class Status { Connecting, Running, Done, Failed, Cancelled };
+    std::uint64_t id = 0;
+    std::uint32_t offerId = 0;
+    std::uint32_t peer = 0;
+    QString peerName;
+    QString name;
+    QString path;  ///< Where it is read from, or saved to.
+    bool sending = false;
+    std::uint64_t size = 0;
+    std::uint64_t bytes = 0;
+    Status status = Status::Connecting;
+    bool relayed = false;  ///< Through the server, as no direct connection was possible.
+    QString error;         ///< English, for the log.
+};
 
 /// The connection to a server as seen by the user interface: lives on its thread,
 /// survives interruptions by connecting again, and keeps mute state, channel and
@@ -82,6 +101,23 @@ public:
     void watch(std::optional<std::uint32_t> sessionId);
     std::optional<std::uint32_t> watching() const { return watching_; }
 
+    /// Whether files can be sent on this server, and whether we may: to our channel, or to
+    /// single people without `channel`.
+    bool filesSupported() const { return server_.files; }
+    bool maySendFiles(std::optional<std::uint32_t> channel) const;
+    /// Offers the file to everyone in our channel, or to one person. False if it cannot be read.
+    bool offerFile(const QString& path, std::optional<std::uint32_t> to);
+    /// What somebody else offers that we can still accept.
+    const FileOffer* offer(std::uint32_t offerId) const;
+    /// Receives the file into `path`, which is replaced once everything has arrived.
+    void acceptFile(std::uint32_t offerId, const QString& path);
+    const std::vector<Transfer>& transfers() const { return transfers_; }
+    void cancelTransfer(std::uint64_t id);
+    /// Forgets those that are over.
+    void clearTransfers();
+    /// For tests, which have no other way to try the relay of the server.
+    void setRelayOnly(bool relayOnly) { relayOnly_ = relayOnly; }
+
     void writeToChannel(const QString& text);  ///< The one we are in.
     void writeTo(std::uint32_t sessionId, const QString& text);
     void createChannel(const QString& name, bool temporary,
@@ -110,6 +146,10 @@ Q_SIGNALS:
     void userLeft(const openspeak::User& user);
     void userMoved(const openspeak::User& user, std::uint32_t fromChannel);
     void messageReceived(const openspeak::TextMessage& message);
+    /// Includes our own.
+    void fileOffered(const openspeak::FileOffer& offer);
+    void fileCancelled(std::uint32_t offerId);
+    void transfersChanged();
     void problem(const QString& message);
     /// The connection ended for good. `reason` is empty if the user wanted it.
     void closed(const QString& reason);
@@ -128,6 +168,13 @@ private:
     void endScreens();
     void onPicture(std::uint32_t sharer, const VideoFrame& frame);
     void onWelcome(const ServerState& server);
+    void onFileOffered(const FileOffer& offer);
+    void onFilePeer(const FilePeer& peer);
+    void onFileSignal(std::uint32_t offerId, std::uint32_t from, const std::string& signal);
+    Transfer* transfer(std::uint64_t id);
+    /// Called on the thread of the window, with what FileTransfer reported.
+    void onTransferEnded(std::uint64_t id, const std::string& error);
+    void endTransfers();
     void onClosed(const Closed& closed);
     QString explain(const Closed& closed) const;
     /// Text for an error code of the server; `message` if there is none.
@@ -145,6 +192,21 @@ private:
     QHash<QString, int> volumes_;
     std::set<std::uint32_t> whisperUsers_;
     std::set<std::uint32_t> whisperChannels_;
+
+    struct OwnFile {
+        QString path;
+        QString name;
+        std::uint64_t size = 0;
+    };
+    std::map<std::uint32_t, OwnFile> pendingOffers_;  ///< By token, until the server confirms.
+    std::uint32_t lastToken_ = 0;
+    std::map<std::uint32_t, OwnFile> ownOffers_;      ///< By offer.
+    std::map<std::uint32_t, FileOffer> offers_;       ///< Of others, by offer.
+    std::map<std::uint32_t, QString> accepted_;       ///< Where to save what we have accepted.
+    std::vector<Transfer> transfers_;
+    std::map<std::uint64_t, std::unique_ptr<FileTransfer>> running_;
+    std::uint64_t lastTransfer_ = 0;
+    bool relayOnly_ = false;
 
     bool wantsToShare_ = false;
     bool shareRequested_ = false;  ///< But not confirmed by the server yet.

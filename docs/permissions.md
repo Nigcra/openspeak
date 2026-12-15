@@ -21,6 +21,7 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | `whisper` | yes | Whisper to everyone in a channel. Server-wide it also covers single people |
 | `write` | yes | Write to everyone in a channel. Server-wide it also covers private messages |
 | `share_screen` | yes | Show the own screen to those in the same channel who want to see it |
+| `send_files` | yes | Offer files to the own channel. Server-wide it also covers single people |
 | `manage_channels` | yes | Create, rename and delete channels |
 | `move_users` | yes | Move others; needed in both channels |
 | `create_temporary_channels` | | Create channels that disappear when empty |
@@ -48,7 +49,7 @@ for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
 *allow* rules no longer count there; then allow `join`, `speak`,
-`whisper`, `write` and `share_screen` to those who should get in.
+`whisper`, `write`, `share_screen` and `send_files` to those who should get in.
 Denies still count. This also applies to admins, who can add a rule for themselves.
 
 **Subchannels** have the permissions of the channel around them, and rules of their own in
@@ -72,7 +73,8 @@ Example: members only in a channel, but Bob may not speak anywhere:
 
 `speak` and `whisper` are separate: somebody who may not speak in a channel can still whisper from
 there. To silence somebody completely, deny both. When whispering was added, existing rules for
-`speak` were copied to `whisper`, and later to `share_screen` in the same way. Watching a screen needs
+`speak` were copied to `whisper`, and later to `share_screen` in the same way. Rules for `write`
+were copied to `send_files` when files were added. Watching a screen needs
 no permission of its own: whoever is in the channel may.
 
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
