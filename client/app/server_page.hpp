@@ -22,6 +22,9 @@ class ServerPage : public QWidget {
     Q_OBJECT
 
 public:
+    /// What a person dragged in the tree carries: their session id.
+    static constexpr const char* kSessionMime = "application/x-openspeak-session";
+
     ServerPage(Connection& connection, Audio& audio, QWidget* parent = nullptr);
 
     void setTransmitHint(const QString& hint);

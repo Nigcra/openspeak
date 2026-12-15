@@ -1,6 +1,7 @@
 #include "app/server_page.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -9,7 +10,11 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDrag>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QEvent>
+#include <QMimeData>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -38,6 +43,94 @@ enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
 constexpr int kMaxReason = 200;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
 constexpr int kWhispererMs = 3000;
+
+/// The tree, where people can be dragged onto channels to move them.
+class ChannelTree : public QTreeWidget {
+public:
+    /// Whether the person with this session may be moved into this channel.
+    std::function<bool(std::uint32_t session, std::uint32_t channel)> mayMove;
+    std::function<void(std::uint32_t session, std::uint32_t channel)> move;
+
+    ChannelTree() {
+        setDragEnabled(true);
+        setAcceptDrops(true);
+        setDropIndicatorShown(false);
+    }
+
+    /// Forgets the highlighted channel, whose item is about to go.
+    void forgetTarget() { target_ = nullptr; }
+
+protected:
+    void startDrag(Qt::DropActions) override {
+        const auto* item = currentItem();
+        if (!item || item->type() != kUser)
+            return;
+        auto* data = new QMimeData;
+        data->setData(QString{ServerPage::kSessionMime}, QByteArray::number(item->data(0, kIdRole).toUInt()));
+        auto* drag = new QDrag{this};
+        drag->setMimeData(data);
+        drag->setPixmap(item->icon(0).pixmap(iconSize()));
+        drag->exec(Qt::MoveAction);
+        highlight(nullptr);
+    }
+
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        event->setAccepted(event->mimeData()->hasFormat(QString{ServerPage::kSessionMime}));
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        auto* channel = target(event);
+        highlight(channel);
+        if (channel) {
+            event->setDropAction(Qt::MoveAction);
+            event->accept();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent*) override { highlight(nullptr); }
+
+    void dropEvent(QDropEvent* event) override {
+        highlight(nullptr);
+        auto* channel = target(event);
+        if (!channel) {
+            event->ignore();
+            return;
+        }
+        move(session(event), channel->data(0, kIdRole).toUInt());
+        event->setDropAction(Qt::MoveAction);
+        event->accept();
+    }
+
+private:
+    static std::uint32_t session(const QDropEvent* event) {
+        return event->mimeData()->data(QString{ServerPage::kSessionMime}).toUInt();
+    }
+
+    /// The channel under the pointer, also when it points at somebody in it, if the person may
+    /// go there.
+    QTreeWidgetItem* target(const QDropEvent* event) const {
+        auto* item = itemAt(event->position().toPoint());
+        if (item && item->type() == kUser)
+            item = item->parent();
+        if (!item || item->type() != kChannel || !event->mimeData()->hasFormat(QString{ServerPage::kSessionMime}))
+            return nullptr;
+        return mayMove && mayMove(session(event), item->data(0, kIdRole).toUInt()) ? item : nullptr;
+    }
+
+    void highlight(QTreeWidgetItem* channel) {
+        if (channel == target_)
+            return;
+        if (target_)
+            target_->setBackground(0, {});
+        target_ = channel;
+        if (target_)
+            target_->setBackground(0, palette().color(QPalette::Highlight).lighter(170));
+    }
+
+    QTreeWidgetItem* target_ = nullptr;
+};
 
 /// A small window with a form.
 struct Question : QDialog {
@@ -69,7 +162,20 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     status_ = new QLabel;
     status_->setObjectName("status");
 
-    tree_ = new QTreeWidget;
+    auto* tree = new ChannelTree;
+    tree->mayMove = [this](std::uint32_t session, std::uint32_t channel) {
+        const auto& users = connection_.server().users;
+        const auto user = users.find(session);
+        return connection_.state() == Connection::State::Online && user != users.end() &&
+               user->second.channelId != channel && connection_.can(permission::kMoveUsers, user->second.channelId) &&
+               connection_.can(permission::kMoveUsers, channel);
+    };
+    tree->move = [this](std::uint32_t session, std::uint32_t channel) {
+        const auto& users = connection_.server().users;
+        if (const auto user = users.find(session); user != users.end())
+            connection_.move(user->second, channel);
+    };
+    tree_ = tree;
     tree_->setObjectName("tree");
     tree_->setColumnCount(2);
     tree_->setHeaderHidden(true);
@@ -373,6 +479,7 @@ void ServerPage::rebuildTree() {
     const int currentType = current ? current->type() : 0;
     const auto currentId = current ? current->data(0, kIdRole).toUInt() : 0;
 
+    static_cast<ChannelTree*>(tree_)->forgetTarget();
     tree_->clear();
     userItems_.clear();
     QCollator collator;
@@ -381,6 +488,7 @@ void ServerPage::rebuildTree() {
     const auto add = [&](const auto& self_, QTreeWidgetItem* parent, std::uint32_t id) -> void {
         const auto& info = server.channels.at(id);
         auto* channel = new QTreeWidgetItem{parent, kChannel};
+        channel->setFlags(channel->flags() & ~Qt::ItemIsDragEnabled);
         const bool open = connection_.state() != Connection::State::Online ||
                           connection_.can(permission::kJoin, id);
         channel->setText(0, QString::fromStdString(info.name));
@@ -418,6 +526,11 @@ void ServerPage::rebuildTree() {
             const auto& user = server.users.at(userId);
             auto* item = new QTreeWidgetItem{channel, kUser};
             item->setData(0, kIdRole, userId);
+            // Dragged onto another channel by whoever may move them.
+            auto flags = item->flags() & ~(Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
+            if (connection_.can(permission::kMoveUsers, id))
+                flags |= Qt::ItemIsDragEnabled;
+            item->setFlags(flags);
             userItems_.insert(userId, item);
             updateUserItem(item, user, Voice::Silent);
             // Names can repeat; the fingerprint of the profile tells people apart.

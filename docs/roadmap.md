@@ -23,8 +23,13 @@ The order puts technical risk first. Each step should leave something usable.
    - bot API: bots log in with a key, a Python library, messages from scripts (done)
    - bots that play sound, such as music, heard in stereo (done)
 7. **Finishing the Windows client** (next): looking for bugs and fixing them, signing the
-   installer.
-8. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
+   installer. From the first test on real machines: voice activation that tells a voice from
+   the room, moving people by dragging them, sharing screens at 60 frames per second and up to
+   1440p, then encoding them on the graphics card, and files with speed, time left, a checksum,
+   whole folders and a limit of transfers at once.
+8. **Web client**: talking, listening and writing in the browser, without installing
+   anything. Planned before it is built.
+9. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
    detection on the whole desktop, trying screens and sound cards for real.
 
 ## Known limits of the current state

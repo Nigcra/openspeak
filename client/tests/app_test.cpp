@@ -42,6 +42,8 @@
 #include <QTimer>
 #include <QTranslator>
 #include <QTreeWidget>
+#include <QMimeData>
+#include <QDropEvent>
 #include <QUuid>
 
 #include <chrono>
@@ -181,6 +183,23 @@ struct Window : MainWindow {
     QTreeWidgetItem* item(const QString& text) {
         const auto found = get<QTreeWidget>("tree")->findItems(text, Qt::MatchExactly | Qt::MatchRecursive);
         return found.isEmpty() ? nullptr : found.first();
+    }
+    /// Drops the person with this session onto an entry of the tree, as if dragged there.
+    /// Tells whether the tree took it.
+    bool drop(std::uint32_t session, const QString& text) {
+        auto* tree = get<QTreeWidget>("tree");
+        const auto at = QPointF{tree->visualItemRect(item(text)).center()};
+        QMimeData data;
+        data.setData(QString{ServerPage::kSessionMime}, QByteArray::number(session));
+        QDragEnterEvent enter{at.toPoint(), Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
+        QCoreApplication::sendEvent(tree->viewport(), &enter);
+        QDragMoveEvent move{at.toPoint(), Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
+        QCoreApplication::sendEvent(tree->viewport(), &move);
+        if (!move.isAccepted())
+            return false;
+        QDropEvent drop{at, Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
+        QCoreApplication::sendEvent(tree->viewport(), &drop);
+        return drop.isAccepted();
     }
     /// What the context menu of an entry offers.
     QStringList menu(const QString& text) {
@@ -1380,9 +1399,15 @@ private Q_SLOTS:
         QTRY_VERIFY(anna.tree().contains(QStringLiteral("Ecke & Co: Gast")));
         chef.connection().createChannel(QStringLiteral("Spiele"), false);
         QTRY_VERIFY(anna.tree().contains(QStringLiteral("Spiele: ")));
-        chef.connection().move(who(chef, "Gast"), 2);
+        // Dragging somebody onto a channel moves them, for whoever may.
+        QVERIFY(!guest.drop(who(guest, "Gast").sessionId, QStringLiteral("Talk")));
+        QVERIFY(anna.item(QStringLiteral("Gast")) && chef.item(QStringLiteral("Gast")));
+        QVERIFY(!(anna.item(QStringLiteral("Gast"))->flags() & Qt::ItemIsDragEnabled));
+        QVERIFY(chef.item(QStringLiteral("Gast"))->flags() & Qt::ItemIsDragEnabled);
+        QVERIFY(chef.drop(who(chef, "Gast").sessionId, QStringLiteral("Talk")));
         QTRY_VERIFY(guest.connection().self()->channelId == 2);
         QTRY_VERIFY(!anna.tree().contains(QStringLiteral("Ecke & Co")));
+        QVERIFY(!chef.drop(who(chef, "Gast").sessionId, QStringLiteral("Talk")));
 
         // Subchannels, of both kinds and of the same name as others.
         const auto inside = QCoreApplication::translate("openspeak::app::ServerPage", "Create subchannel…");
