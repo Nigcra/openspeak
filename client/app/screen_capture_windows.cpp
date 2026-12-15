@@ -15,7 +15,9 @@
 #include <array>
 #include <chrono>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 #include <thread>
 
 #include "app/screen_capture.hpp"
@@ -32,6 +34,8 @@ constexpr auto kPixels = winrt::Windows::Graphics::DirectX::DirectXPixelFormat::
 constexpr int kBuffers = 2;
 /// A picture that has not changed is passed on this often, for those who begin to watch.
 constexpr std::chrono::milliseconds kRepeat{250};
+/// How long a picture cut off by a window that became larger may stay, see Grabber::stale.
+constexpr std::chrono::milliseconds kCropped{200};
 
 bool canBeShown(HWND window) {
     if (!IsWindowVisible(window) || window == GetShellWindow() ||
@@ -115,6 +119,7 @@ public:
             throw winrt::hresult_error{E_FAIL, latest_->error};
         if (!std::exchange(latest_->fresh, false))
             return false;
+        arrived_ = Clock::now();
         auto wanted = describe(latest_->texture.get());
         if (!readable_ || wanted.Width != size_.Width || wanted.Height != size_.Height) {
             size_ = wanted;
@@ -127,6 +132,14 @@ public:
         }
         latest_->context->CopyResource(readable_.get(), latest_->texture.get());
         return true;
+    }
+
+    /// True while the latest picture is cut off and none has followed for a while. The buffers are
+    /// larger now, but Windows sends the next picture only when the window changes again, and a
+    /// new Grabber starts with a whole one.
+    bool stale() const {
+        const std::lock_guard lock{latest_->mutex};
+        return latest_->cropped && Clock::now() - arrived_ >= kCropped;
     }
 
     /// Does nothing before the first picture.
@@ -161,6 +174,7 @@ private:
             // While a window becomes smaller, only a part of the buffer is used.
             const auto width = std::min(buffer.Width, static_cast<UINT>(std::max(content.Width, 0)));
             const auto height = std::min(buffer.Height, static_cast<UINT>(std::max(content.Height, 0)));
+            cropped = std::cmp_less(buffer.Width, content.Width) || std::cmp_less(buffer.Height, content.Height);
             if (width > 0 && height > 0) {
                 if (!texture || describe(texture.get()).Width != width || describe(texture.get()).Height != height) {
                     D3D11_TEXTURE2D_DESC wanted{};
@@ -189,6 +203,7 @@ private:
         winrt::com_ptr<ID3D11Texture2D> texture;
         winrt::Windows::Graphics::SizeInt32 poolSize{};
         bool fresh = false;
+        bool cropped = false;
         winrt::hstring error;
     };
 
@@ -197,6 +212,7 @@ private:
     capture::GraphicsCaptureSession session_{nullptr};
     winrt::com_ptr<ID3D11Texture2D> readable_;
     D3D11_TEXTURE2D_DESC size_{};
+    Clock::time_point arrived_ = Clock::now();
 };
 
 }  // namespace
@@ -247,7 +263,7 @@ void ScreenCapture::start(const Source& source, int fps) {
         };
         winrt::init_apartment();
         try {
-            Grabber grabber{window, monitor};
+            std::optional<Grabber> grabber{std::in_place, window, monitor};
             const std::chrono::microseconds interval{1'000'000 / fps};
             Clock::time_point submitted;
             auto next = Clock::now();
@@ -256,11 +272,15 @@ void ScreenCapture::start(const Source& source, int fps) {
                     fail(run);
                     break;
                 }
-                const bool changed = grabber.update();
+                if (grabber->stale()) {
+                    grabber.reset();
+                    grabber.emplace(window, monitor);
+                }
+                const bool changed = grabber->update();
                 const auto now = Clock::now();
                 if (engine_.wanted() && (changed || now - submitted >= kRepeat)) {
                     submitted = now;
-                    grabber.submitTo(engine_);
+                    grabber->submitTo(engine_);
                 }
                 next = std::max(next + interval, Clock::now());
                 std::this_thread::sleep_until(next);

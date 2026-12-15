@@ -614,7 +614,8 @@ private Q_SLOTS:
             const std::lock_guard lock{mutex};
             return QSize{seen.width, seen.height};
         };
-        QTRY_VERIFY(size().width() >= 600 && size().height() < 300);
+        QTRY_VERIFY2(size().width() >= 600 && size().height() < 300,
+                     qPrintable(QStringLiteral("%1 x %2").arg(size().width()).arg(size().height())));
         {
             const std::lock_guard lock{mutex};
             qInfo("%d x %d, %d pictures", seen.width, seen.height, count);
