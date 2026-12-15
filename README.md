@@ -190,6 +190,7 @@ update_translations` in `client/` and translate the new entries in `client/app/i
 - [HTTP API](docs/api.md)
 - [Bots](docs/bots.md)
 - [Monitoring](docs/monitoring.md)
+- [Testing the Windows client by hand](docs/testing-windows.md) (German)
 - [Roadmap](docs/roadmap.md)
 
 ## License
