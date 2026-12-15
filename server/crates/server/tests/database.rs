@@ -61,6 +61,7 @@ both!(
     a_new_profile_takes_over_an_old_one,
     the_web_interface_moderates_who_is_connected,
     how_many_may_connect_is_kept,
+    the_limit_for_screens_is_kept_and_reaches_everyone,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
 );
@@ -1268,6 +1269,48 @@ async fn how_many_may_connect_is_kept(kind: Kind) {
     drop(api);
     let store = db.open().await;
     assert_eq!(store.load().await.unwrap().max_users, Some(2));
+}
+
+async fn the_limit_for_screens_is_kept_and_reaches_everyone(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    // What the command line said on the first start.
+    assert_eq!(api.get("/server").await["max_screen_kbps"], 1000);
+    let mut ws = Signaling::open(server).await;
+    let welcome = ws.login("Pia", None).await;
+    assert!(matches!(welcome, ServerMessage::Welcome { max_screen_kbps: 1000, .. }));
+
+    // Moderators may not, and nonsense is refused.
+    let moderator = Api::login(server, "Mod").await;
+    let more = json!({ "max_screen_kbps": 20000 });
+    assert_eq!(moderator.err("PATCH", "/server", more.clone()).await, "permission_denied");
+    for wrong in [
+        json!({ "max_screen_kbps": 0 }),
+        json!({ "max_screen_kbps": 60000 }),
+        json!({ "max_screen_kbps": 2000, "max_users": 5 }),
+        json!({}),
+    ] {
+        assert_eq!(api.err("PATCH", "/server", wrong).await, "invalid_request");
+    }
+    api.ok("PATCH", "/server", more).await;
+    // Whoever is connected learns it at once.
+    let limit = ws
+        .recv_until(|m| match m {
+            ServerMessage::ScreenLimit { max_screen_kbps } => Some(max_screen_kbps),
+            _ => None,
+        })
+        .await;
+    assert_eq!(limit, 20000);
+    assert_eq!(api.get("/server").await["max_screen_kbps"], 20000);
+
+    // A restart keeps it, whatever the command line says.
+    drop(api);
+    let store = db.open().await;
+    assert_eq!(store.load().await.unwrap().max_screen_kbps, Some(20000));
 }
 
 impl Kind {

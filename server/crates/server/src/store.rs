@@ -272,6 +272,9 @@ pub enum Change {
     SetMaxUsers {
         max_users: u32,
     },
+    SetMaxScreenKbps {
+        max_screen_kbps: u32,
+    },
     /// Only for the audit log of what was restored, see [`Store::restore`].
     Restore {
         saved_as: String,
@@ -816,7 +819,9 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Unban { .. } => can(Ban),
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
         Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
-        Change::SetMaxUsers { .. } | Change::Restore { .. } => can(ManageServer),
+        Change::SetMaxUsers { .. } | Change::SetMaxScreenKbps { .. } | Change::Restore { .. } => {
+            can(ManageServer)
+        }
     }
 }
 
@@ -833,7 +838,9 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::Ban { name, .. }
         | Change::Kick { name, .. }
         | Change::Mute { name, .. } => name.clone(),
-        Change::SetMaxUsers { .. } | Change::Restore { .. } => String::new(),
+        Change::SetMaxUsers { .. } | Change::SetMaxScreenKbps { .. } | Change::Restore { .. } => {
+            String::new()
+        }
         Change::SetPassword { account_id, .. }
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }

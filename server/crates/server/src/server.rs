@@ -139,6 +139,15 @@ impl Server {
                         .map_err(|e| anyhow::anyhow!("cannot store the number of users: {e:?}"))?
                         .1;
                 }
+                if access.max_screen_kbps.is_none() && config.max_screen_kbps > 0 {
+                    let change =
+                        Change::SetMaxScreenKbps { max_screen_kbps: config.max_screen_kbps };
+                    access = store
+                        .change(Actor::Console, &change)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("cannot store the limit for screens: {e:?}"))?
+                        .1;
+                }
                 (access, Some(changes))
             }
             None => (Access::open(&config.channels, config.afk_channel.as_deref()), None),

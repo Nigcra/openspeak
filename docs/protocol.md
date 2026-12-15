@@ -78,6 +78,7 @@ unique regardless of case.
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
 | `user_sharing` | `session_id`, `sharing` |
+| `screen_limit` | `max_screen_kbps`: the new limit for shared screens, never 0. Whether screens can be shared at all stays as `welcome` said |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
 | `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`; `token` only for the sender |
 | `file_cancelled` | `offer_id`: it can no longer be accepted |

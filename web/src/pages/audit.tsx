@@ -35,6 +35,7 @@ function title({ action, details }: AuditEntry): string {
     kick: "Removed from the server",
     mute: details.muted ? "Muted" : "Allowed to speak again",
     set_max_users: "Most people at once changed",
+    set_max_screen_kbps: "Most a shared screen may use changed",
     restore: "Backup restored",
   };
   const text = simple[action];
@@ -59,6 +60,8 @@ function more({ action, details }: AuditEntry): string {
       return String(details.reason);
     case "set_max_users":
       return String(details.max_users);
+    case "set_max_screen_kbps":
+      return `${Number(details.max_screen_kbps) / 1000} Mbit/s`;
     default:
       return "";
   }

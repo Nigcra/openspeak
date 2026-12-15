@@ -21,6 +21,9 @@ pub struct Access {
     pub bans: Vec<Ban>,
     /// How many may be connected at once, if set in the database. `--max-users` otherwise.
     pub max_users: Option<usize>,
+    /// The most a shared screen may use in kbit/s, if set in the database. `--max-screen-kbps`
+    /// otherwise.
+    pub max_screen_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

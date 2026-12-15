@@ -55,8 +55,10 @@ struct VideoEncoder::Impl {
         if (vpx_codec_enc_init(&codec, vpx_codec_vp9_cx(), &config, 0) != VPX_CODEC_OK)
             throw std::runtime_error("cannot start the video encoder");
         open = true;
-        vpx_codec_control(&codec, VP8E_SET_CPUUSED, 8);
-        vpx_codec_control(&codec, VP9E_SET_TILE_COLUMNS, 2);
+        // The fastest setting is needed for 60 per second, and costs a little sharpness.
+        vpx_codec_control(&codec, VP8E_SET_CPUUSED, fps >= 60 ? 9 : 8);
+        // As many as the width allows, so that every thread has its part of the picture.
+        vpx_codec_control(&codec, VP9E_SET_TILE_COLUMNS, 3);
         vpx_codec_control(&codec, VP9E_SET_ROW_MT, 1);
         vpx_codec_control(&codec, VP9E_SET_AQ_MODE, 3);
         vpx_codec_control(&codec, VP9E_SET_FRAME_PARALLEL_DECODING, 0);

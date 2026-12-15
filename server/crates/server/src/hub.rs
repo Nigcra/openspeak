@@ -122,7 +122,16 @@ impl Hub {
             last_offer: 0,
             offers: BTreeMap::new(),
         };
+        let limit = state.max_screen_kbps(max_screen_kbps);
+        if limit != max_screen_kbps {
+            media.set_max_screen_kbps(limit);
+        }
         Self { server_name, max_users, max_screen_kbps, media, relay, state: Mutex::new(state) }
+    }
+
+    /// The most a shared screen may use now, in kbit/s. 0 if screens cannot be shared.
+    pub fn max_screen_kbps(&self) -> u32 {
+        self.lock().max_screen_kbps(self.max_screen_kbps)
     }
 
     pub fn media(&self) -> &MediaHandle {
@@ -238,7 +247,7 @@ impl Hub {
             server_name: self.server_name.clone(),
             channels: state.channels(),
             users,
-            max_screen_kbps: self.max_screen_kbps,
+            max_screen_kbps: state.max_screen_kbps(self.max_screen_kbps),
             files: self.relay.is_some(),
         });
         self.settle(&mut state);
@@ -758,6 +767,13 @@ impl Hub {
         let old = std::mem::replace(&mut state.access, new);
         let access = state.access.clone();
 
+        let limit = state.max_screen_kbps(self.max_screen_kbps);
+        let old_limit = old.max_screen_kbps.unwrap_or(self.max_screen_kbps);
+        if self.max_screen_kbps > 0 && limit != old_limit {
+            self.media.set_max_screen_kbps(limit);
+            self.broadcast(&mut state, &ServerMessage::ScreenLimit { max_screen_kbps: limit });
+        }
+
         for (id, channel) in &access.channels {
             let before = old.channels.get(id);
             fn shown(c: &StoredChannel) -> (&String, Option<ChannelId>, bool) {
@@ -1025,6 +1041,14 @@ impl State {
 
     fn max_users(&self, configured: usize) -> usize {
         self.access.max_users.unwrap_or(configured)
+    }
+
+    /// What the database says, unless screens were turned off when the server started.
+    fn max_screen_kbps(&self, configured: u32) -> u32 {
+        if configured == 0 {
+            return 0;
+        }
+        self.access.max_screen_kbps.filter(|&k| k > 0).unwrap_or(configured)
     }
 
     fn can(&self, id: SessionId, permission: Permission, channel: Option<ChannelId>) -> bool {

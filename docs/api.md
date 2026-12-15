@@ -32,7 +32,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
 | `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
 | `GET /server` | | Logged in |
-| `PATCH /server` | `max_users` (1 to 10000) | `manage_server` |
+| `PATCH /server` | `max_users` (1 to 10000) or `max_screen_kbps` (500 to 50000) | `manage_server` |
 | `GET /backup` | | `manage_server` |
 | `POST /restore` | a backup, as `GET /backup` gives it | `manage_server` |
 | `POST /sessions/{id}/move` | `channel_id` | `move_users` where they are and where they go |
@@ -74,6 +74,8 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
   one at once, and disconnects the bot.
 - `/accounts/{id}/permissions` lists for every permission whether it is `allowed` and the `rule`
   that decides, or null if there is none. Without `channel_id` it is about the whole server.
+- `GET /server` answers `name`, `max_users` and `max_screen_kbps`, which is 0 if screens were
+  turned off when the server started; then it cannot be changed either.
 - `/backup` answers with a file to save (`Content-Disposition`), with everything the database
   keeps. `/restore` replaces all of it with the backup, after saving the state before next to the
   database, and answers `{"saved_as": "openspeak-before-restore-….json"}`. It refuses a backup

@@ -107,6 +107,7 @@ enum Command {
     SetRoute { session: SessionId, route: Route },
     Disconnect { session: SessionId },
     BotSound { session: SessionId, payload: Vec<u8> },
+    SetMaxScreenKbps { kbps: u32 },
 }
 
 #[derive(Clone)]
@@ -145,6 +146,12 @@ impl MediaHandle {
     /// Takes effect before any later call on this handle; may precede `connect`.
     pub fn set_route(&self, session: SessionId, route: Route) {
         let _ = self.commands.send(Command::SetRoute { session, route });
+    }
+
+    /// A new limit for every shared screen, from now on. Not 0: whether screens can be shared
+    /// is decided when a client connects.
+    pub fn set_max_screen_kbps(&self, kbps: u32) {
+        let _ = self.commands.send(Command::SetMaxScreenKbps { kbps });
     }
 
     /// A packet of Opus from a bot, which has no media connection. It is passed on like voice,

@@ -164,6 +164,15 @@ impl Engine {
                     self.drive(session, Instant::now()).await;
                 }
             }
+            Command::SetMaxScreenKbps { kbps } => {
+                if self.max_screen_kbps > 0 && kbps > 0 {
+                    self.max_screen_kbps = kbps;
+                    let now = Instant::now();
+                    for peer in self.peers.values_mut() {
+                        peer.screen_limiter = RateLimiter::video(kbps, now);
+                    }
+                }
+            }
             Command::SetRoute { session, route } => {
                 let watching = route.watching;
                 let before = self.routes.insert(session, route);

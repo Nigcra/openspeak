@@ -272,6 +272,7 @@ export function Server({ me }: { me: Me }) {
           return (
             <>
               <MaxUsers status={status} mayChange={may("manage_server")} onChanged={reload} />
+              {may("manage_server") && <ScreenLimit />}
               <ul className="tree" aria-label={t("Channels and people")}>{tree(null).map(branch)}</ul>
               {may("manage_permissions") && (
                 <p className="drop" data-target={target === "top" || undefined} {...dropProps(channels, null)}>
@@ -332,6 +333,36 @@ function MaxUsers(props: { status: Status; mayChange: boolean; onChanged: () => 
         {props.mayChange && <button disabled={busy}>{t("Save")}</button>}
         <span className="quiet">
           {t("{count} of at most {max}", { count: status.users.length, max: status.max_users })}
+        </span>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </form>
+  );
+}
+
+/// How much a shared screen may use. Whoever is connected gets the new limit at once.
+function ScreenLimit() {
+  const settings = useData<{ max_screen_kbps: number }>("/server");
+  const { busy, error, run } = useAction();
+  const kbps = settings.data?.max_screen_kbps;
+  if (kbps === undefined) return null;
+  if (kbps === 0) return <p className="quiet">{t("Sharing screens was turned off when the server started.")}</p>;
+  return (
+    <form className="max-users" onSubmit={(e) => {
+      e.preventDefault();
+      const mbps = Number(new FormData(e.currentTarget).get("mbps"));
+      void run(async () => {
+        await call("PATCH", "/server", { max_screen_kbps: Math.round(mbps * 1000) });
+        settings.reload();
+      });
+    }}>
+      <label htmlFor="screen-limit">{t("Most a shared screen may use (Mbit/s)")}</label>
+      <div className="inline">
+        <input id="screen-limit" name="mbps" type="number" min={0.5} max={50} step={0.5} required key={kbps}
+          defaultValue={kbps / 1000} />
+        <button disabled={busy}>{t("Save")}</button>
+        <span className="quiet">
+          {t("Everyone watching needs this much from the server. 12 is enough for 1440p at 60 frames per second.")}
         </span>
       </div>
       <ErrorNote>{error}</ErrorNote>

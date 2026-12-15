@@ -207,26 +207,49 @@ async fn status(State(server): Shared, _: User) -> Json<Value> {
 
 async fn server_settings(State(server): Shared, _: User) -> Json<Value> {
     let (name, max_users, ..) = server.hub.overview();
-    Json(json!({ "name": name, "max_users": max_users }))
+    let max_screen_kbps = server.hub.max_screen_kbps();
+    Json(json!({ "name": name, "max_users": max_users, "max_screen_kbps": max_screen_kbps }))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditServer {
-    max_users: u32,
+    max_users: Option<u32>,
+    max_screen_kbps: Option<u32>,
 }
 
 async fn edit_server(
     State(server): Shared,
     user: User,
-    Body(EditServer { max_users }): Body<EditServer>,
+    Body(edit): Body<EditServer>,
 ) -> Result<StatusCode> {
-    if !(1..=10_000).contains(&max_users) {
-        let message = "between 1 and 10000 may connect at once";
-        return Err(Refusal { code: ErrorCode::InvalidRequest, message: message.into() });
+    let invalid = |message: &'static str| Refusal {
+        code: ErrorCode::InvalidRequest,
+        message: message.into(),
+    };
+    match edit {
+        EditServer { max_users: Some(max_users), max_screen_kbps: None } => {
+            if !(1..=10_000).contains(&max_users) {
+                return Err(invalid("between 1 and 10000 may connect at once"));
+            }
+            user.change(&server, Change::SetMaxUsers { max_users }).await
+        }
+        EditServer { max_users: None, max_screen_kbps: Some(max_screen_kbps) } => {
+            if server.hub.max_screen_kbps() == 0 {
+                return Err(invalid("screens were turned off when the server started"));
+            }
+            if !(MIN_SCREEN_KBPS..=MAX_SCREEN_KBPS).contains(&max_screen_kbps) {
+                return Err(invalid("a screen may use between 500 and 50000 kbit/s"));
+            }
+            user.change(&server, Change::SetMaxScreenKbps { max_screen_kbps }).await
+        }
+        _ => Err(invalid("one of max_users and max_screen_kbps, and only one")),
     }
-    user.change(&server, Change::SetMaxUsers { max_users }).await
 }
+
+/// What a shared screen may use, in kbit/s.
+const MIN_SCREEN_KBPS: u32 = 500;
+const MAX_SCREEN_KBPS: u32 = 50_000;
 
 /// Everything in the database, to download. Holds password hashes.
 async fn backup(State(server): Shared, user: User) -> Result<Response> {

@@ -1093,8 +1093,20 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Text und Bilder (15 pro Sekunde)</translation>
     </message>
     <message>
-        <source>Videos and games (30 per second)</source>
-        <translation>Videos und Spiele (30 pro Sekunde)</translation>
+        <source>Videos (30 per second)</source>
+        <translation>Videos (30 pro Sekunde)</translation>
+    </message>
+    <message>
+        <source>Games (60 per second)</source>
+        <translation>Spiele (60 pro Sekunde)</translation>
+    </message>
+    <message>
+        <source>Up to 1080p</source>
+        <translation>Bis 1080p</translation>
+    </message>
+    <message>
+        <source>Up to 1440p</source>
+        <translation>Bis 1440p</translation>
     </message>
     <message>
         <source>Everybody in your channel can watch, including whoever joins it later. Sharing ends when you change the channel.</source>
@@ -1111,6 +1123,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Optimize for</source>
         <translation>Optimieren für</translation>
+    </message>
+    <message>
+        <source>Sharpness</source>
+        <translation>Schärfe</translation>
     </message>
 </context>
 <context>

@@ -320,6 +320,12 @@ const de = {
     "Die Datei enthält die Passwort-Hashes aller Konten. Bewahre sie so auf, dass nur du sie lesen kannst.",
   "Download backup": "Backup herunterladen",
   "Backup restored": "Backup wiederhergestellt",
+  "Sharing screens was turned off when the server started.":
+    "Das Teilen von Bildschirmen wurde beim Start des Servers abgeschaltet.",
+  "Most a shared screen may use (Mbit/s)": "Höchstens pro geteiltem Bildschirm (Mbit/s)",
+  "Everyone watching needs this much from the server. 12 is enough for 1440p at 60 frames per second.":
+    "So viel braucht jeder Zuschauer vom Server. 12 reichen für 1440p mit 60 Bildern pro Sekunde.",
+  "Most a shared screen may use changed": "Höchstwert für geteilte Bildschirme geändert",
 } as const;
 
 export type Text = keyof typeof de;

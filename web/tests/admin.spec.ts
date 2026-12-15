@@ -221,7 +221,7 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await expect(log.nth(1)).toContainText(/Chef.*Ban lifted.*Anna/);
   await expect(log.filter({ hasText: "Permission denied" })).toContainText("Join channels");
   // Two accounts, and how many may connect, from the first start.
-  await expect(log.filter({ hasText: "server console" })).toHaveCount(3);
+  await expect(log.filter({ hasText: "server console" })).toHaveCount(4);
   await picture(page, "7-audit");
 
   await open(page, "Accounts");
@@ -356,12 +356,24 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await expect(afk.locator(".node.channel").filter({ hasText: "Games" })).toHaveCount(0);
 
   // How many may connect at once.
-  await page.getByLabel("Most people at once").fill("2");
-  await page.getByRole("button", { name: "Save" }).click();
+  const most = page.getByLabel("Most people at once");
+  const saveMost = page.locator("form").filter({ has: most }).getByRole("button", { name: "Save" });
+  await most.fill("2");
+  await saveMost.click();
   await expect(page.getByText("2 of at most 2")).toBeVisible();
-  await page.getByLabel("Most people at once").fill("64");
-  await page.getByRole("button", { name: "Save" }).click();
+  await most.fill("64");
+  await saveMost.click();
   await expect(page.getByText("2 of at most 64")).toBeVisible();
+
+  // How much a shared screen may use.
+  const limit = page.getByLabel("Most a shared screen may use (Mbit/s)");
+  await expect(limit).toHaveValue("12");
+  await limit.fill("20");
+  await page.locator("form").filter({ has: limit }).getByRole("button", { name: "Save" }).click();
+  await expect(limit).toHaveValue("20");
+  expect((await (await page.request.get(`${address}api/v1/server`, {
+    headers: { Authorization: `Bearer ${await page.evaluate(() => sessionStorage.getItem("openspeak-token"))}` },
+  })).json()).max_screen_kbps).toBe(20000);
 
   // Removing.
   await menu("David", "Remove…");

@@ -67,8 +67,10 @@ struct Args {
     #[arg(long, env = "OPENSPEAK_MAX_USERS", default_value_t = 64)]
     max_users: usize,
     /// Most a shared screen may use, in kbit/s. The server sends it to everyone who is
-    /// watching, so its own connection needs a multiple of that. 0 turns sharing off
-    #[arg(long, env = "OPENSPEAK_MAX_SCREEN_KBPS", default_value_t = 4000,
+    /// watching, so its own connection needs a multiple of that. With a database it counts only
+    /// at the first start; the "Server" page of the web interface changes it afterwards. 0 turns
+    /// sharing off
+    #[arg(long, env = "OPENSPEAK_MAX_SCREEN_KBPS", default_value_t = 12_000,
         value_parser = clap::value_parser!(u32).range(0..=50_000))]
     max_screen_kbps: u32,
     /// UDP port where clients that send each other files find their public address, on the same

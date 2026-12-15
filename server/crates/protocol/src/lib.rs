@@ -279,6 +279,11 @@ pub enum ServerMessage {
         session_id: SessionId,
         silenced: bool,
     },
+    /// The most a shared screen may use from now on, in kbit/s, when the administrator changes
+    /// it. Never 0: whether screens can be shared at all does not change while connected.
+    ScreenLimit {
+        max_screen_kbps: u32,
+    },
     /// Who is watching the screen of the receiver, after every change.
     Watchers {
         session_ids: Vec<SessionId>,

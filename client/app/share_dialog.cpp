@@ -1,10 +1,13 @@
 #include "app/share_dialog.hpp"
 
+#include <algorithm>
+
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QSettings>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -32,7 +35,16 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
     quality_ = new QComboBox;
     quality_->setObjectName("quality");
     quality_->addItem(tr("Text and pictures (15 per second)"), 15);
-    quality_->addItem(tr("Videos and games (30 per second)"), 30);
+    quality_->addItem(tr("Videos (30 per second)"), 30);
+    quality_->addItem(tr("Games (60 per second)"), 60);
+    resolution_ = new QComboBox;
+    resolution_->setObjectName("resolution");
+    resolution_->addItem(tr("Up to 1080p"), 1080);
+    resolution_->addItem(tr("Up to 1440p"), 1440);
+    // What was chosen last time.
+    const QSettings settings;
+    quality_->setCurrentIndex(std::max(0, quality_->findData(settings.value("share/fps", 15).toInt())));
+    resolution_->setCurrentIndex(std::max(0, resolution_->findData(settings.value("share/height", 1080).toInt())));
 
     auto* hint = new QLabel{tr("Everybody in your channel can watch, including whoever joins it later. "
                                "Sharing ends when you change the channel.")};
@@ -48,6 +60,12 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
 
     auto* form = new QFormLayout;
     form->addRow(tr("Optimize for"), quality_);
+    form->addRow(tr("Sharpness"), resolution_);
+    connect(this, &QDialog::accepted, this, [this] {
+        QSettings settings;
+        settings.setValue("share/fps", quality_->currentData());
+        settings.setValue("share/height", resolution_->currentData());
+    });
     auto* layout = new QVBoxLayout{this};
     layout->addWidget(list_, 1);
     layout->addLayout(form);
@@ -62,6 +80,9 @@ ScreenCapture::Source ShareDialog::source() const {
 ScreenEngine::Quality ShareDialog::quality() const {
     ScreenEngine::Quality quality;
     quality.fps = quality_->currentData().toInt();
+    // In either orientation, see fromBgra().
+    quality.maxHeight = resolution_->currentData().toInt();
+    quality.maxWidth = quality.maxHeight * 16 / 9;
     return quality;
 }
 

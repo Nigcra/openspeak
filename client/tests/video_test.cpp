@@ -143,6 +143,33 @@ TEST_CASE("screens are encoded quickly and stay readable") {
     CHECK_FALSE(decoder.decode({}));
 }
 
+TEST_CASE("a 1440p screen in motion is encoded quickly") {
+    VideoEncoder encoder;
+    encoder.setTarget(12000, 60);
+    constexpr int kWidth = 2560, kHeight = 1440, kFrames = 120;
+    std::vector<VideoFrame> frames;
+    for (int i = 0; i < 8; ++i)
+        frames.push_back(scrolled(kWidth, kHeight, i * 9));
+    double encodeMs = 0, slowest = 0;
+    std::size_t bytes = 0;
+    for (int i = 0; i < kFrames; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto encoded = encoder.encode(frames[static_cast<std::size_t>(i) % frames.size()], i * 17, i == 0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (i >= 10) {
+            encodeMs += ms / (kFrames - 10);
+            slowest = std::max(slowest, ms);
+        }
+        if (encoded)
+            bytes += encoded->data.size();
+    }
+    MESSAGE("2560x1440 at 60: encode " << encodeMs << " ms on average, " << slowest << " ms at most, "
+                                       << bytes * 8 / 2000 << " kbit/s");
+    // About 17 ms on a server processor of 2016 at 2.2 GHz, which is just enough for 60 per second.
+    // Desktops are faster; slower machines leave out frames instead of falling behind.
+    CHECK(encodeMs < 25);
+}
+
 TEST_CASE("frames are put together in spite of loss and disorder") {
     VideoPacketizer sender{42};
     VideoAssembler receiver;

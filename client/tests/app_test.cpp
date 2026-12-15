@@ -886,10 +886,21 @@ private Q_SLOTS:
         dialog.setAttribute(Qt::WA_DontShowOnScreen);
         dialog.show();
         dialog.findChild<QListWidget*>()->setCurrentRow(2);
-        dialog.findChild<QComboBox*>()->setCurrentIndex(1);
+        QCOMPARE(dialog.quality().fps, 15);
+        QCOMPARE(dialog.quality().maxHeight, 1080);
+        dialog.findChild<QComboBox*>("quality")->setCurrentIndex(2);
+        dialog.findChild<QComboBox*>("resolution")->setCurrentIndex(1);
         QCOMPARE(dialog.source().name, sources[2].name);
-        QCOMPARE(dialog.quality().fps, 30);
+        QCOMPARE(dialog.quality().fps, 60);
+        QCOMPARE(dialog.quality().maxWidth, 2560);
+        QCOMPARE(dialog.quality().maxHeight, 1440);
         picture(dialog, QStringLiteral("25-share"));
+        // Offered again the next time.
+        dialog.accept();
+        ShareDialog again{sources};
+        QCOMPARE(again.quality().fps, 60);
+        QCOMPARE(again.quality().maxHeight, 1440);
+        QSettings{}.remove(QStringLiteral("share"));
     }
 
     void closedWindowsAreNoticed() {
@@ -1370,6 +1381,11 @@ private Q_SLOTS:
         QVERIFY(chefAccount && adminGroup);
         api("PUT", QStringLiteral("/accounts/%1/groups/%2").arg(chefAccount).arg(adminGroup));
         QTRY_VERIFY(chef.connection().can(permission::kKick, 1));
+
+        // A new limit for shared screens reaches everybody at once.
+        QCOMPARE(anna.connection().server().maxScreenKbps, 12000);
+        api("PATCH", QStringLiteral("/server"), json("{'max_screen_kbps': 20000}"));
+        QTRY_COMPARE(anna.connection().server().maxScreenKbps, 20000);
 
         // A bot that is not connected writes through the HTTP API, like a script would.
         QNetworkRequest request{QUrl{QStringLiteral("http://127.0.0.1:%1/api/v1/messages").arg(port_)}};

@@ -120,8 +120,10 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
   authenticated through the signaling connection. Without TLS, someone in between can read
   the password and intercept voice. For a self-signed certificate, give clients the
   certificate: "Choose certificate…" in the desktop client, `--ca` on the command line.
-- A shared screen uses up to 4 Mbit/s, and the server sends that to every watcher.
-  `--max-screen-kbps` changes the limit, and 0 turns screen sharing off.
+- A shared screen uses up to 12 Mbit/s, enough for 1440p at 60 frames per second, and the
+  server sends that to every watcher. The "Server" page of the web interface changes the limit
+  while people are connected; `--max-screen-kbps` sets it at the first start, or without a
+  database, and 0 turns screen sharing off.
 - People who are away are moved to the channel called AFK. `--afk-channel` chooses another one,
   and `--afk-channel ""` none. With a database it is chosen in the web interface instead.
 - The server can hear and see everything it forwards; there is no end-to-end encryption.

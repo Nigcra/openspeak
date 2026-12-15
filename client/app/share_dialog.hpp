@@ -23,6 +23,7 @@ private:
     QList<ScreenCapture::Source> sources_;
     QListWidget* list_;
     QComboBox* quality_;
+    QComboBox* resolution_;
 };
 
 }  // namespace openspeak::app

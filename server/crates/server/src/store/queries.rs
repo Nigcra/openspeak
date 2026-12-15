@@ -35,6 +35,10 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         sqlx::query_scalar("SELECT value FROM setting WHERE name = 'max_users'")
             .fetch_optional(&mut *db)
             .await?;
+    let max_screen_kbps: Option<String> =
+        sqlx::query_scalar("SELECT value FROM setting WHERE name = 'max_screen_kbps'")
+            .fetch_optional(&mut *db)
+            .await?;
 
     Ok(Access {
         channels: channels
@@ -83,6 +87,7 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
             })
             .collect(),
         max_users: max_users.and_then(|v| v.parse().ok()),
+        max_screen_kbps: max_screen_kbps.and_then(|v| v.parse().ok()),
     })
 }
 
@@ -165,6 +170,11 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
         )
         .bind(max_users.to_string()),
+        Change::SetMaxScreenKbps { max_screen_kbps } => sqlx::query(
+            "INSERT INTO setting (name, value) VALUES ('max_screen_kbps', $1)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        )
+        .bind(max_screen_kbps.to_string()),
 
         Change::SetPassword { account_id, password_hash } => {
             sqlx::query("UPDATE account SET password_hash = $2, password_version = password_version + 1 WHERE id = $1")
