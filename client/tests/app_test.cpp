@@ -1088,7 +1088,10 @@ private Q_SLOTS:
         QTimer clock;
         connect(&clock, &QTimer::timeout, this, [&] {
             ++second;
-            a.connection().writeToChannel(QStringLiteral("tick %1").arg(second));
+            // Chat and offered files share an allowance of one a second. Writing every second
+            // would use it up, as timers may fire a little early, and refuse the files.
+            if (second % 5 == 0)
+                a.connection().writeToChannel(QStringLiteral("tick %1").arg(second));
             // Files and the screen in the first 40 seconds of every minute, moving afterwards.
             if (second % 60 == 45)
                 b.connection().join(2);
