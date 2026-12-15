@@ -9,7 +9,10 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
 
+#include <atomic>
+#include <functional>
 #include <stdexcept>
+#include <utility>
 
 #include "core/audio_engine.hpp"
 #include "core/rtp.hpp"
@@ -24,14 +27,19 @@ void check(ma_result result, const std::string& what) {
         throw std::runtime_error(what + ": " + ma_result_description(result));
 }
 
+using Lost = std::function<void(bool microphone)>;
+
 class Device {
 public:
+    explicit Device(const Lost& lost) : lost_{lost} {}
     ~Device() { close(); }
 
     void open(ma_context& context, ma_device_type type, const ma_device_id* id,
               AudioEngine& engine) {
         close();
         const bool capture = type == ma_device_type_capture;
+        engine_ = &engine;
+        capture_ = capture;
         auto config = ma_device_config_init(type);
         // Only the side matching `type` is looked at.
         config.capture.pDeviceID = config.playback.pDeviceID = id;
@@ -42,12 +50,14 @@ public:
         config.sampleRate = kSampleRate;
         config.periodSizeInMilliseconds = kPeriodMs;
         config.performanceProfile = ma_performance_profile_low_latency;
-        config.pUserData = &engine;
+        config.pUserData = this;
         config.dataCallback = capture ? onCapture : onPlayback;
+        config.notificationCallback = onNotification;
 
         const std::string name = capture ? "microphone" : "speaker";
         check(ma_device_init(&context, &config, &device_), "cannot open the " + name);
         open_ = true;
+        closing_ = false;
         if (const auto result = ma_device_start(&device_); result != MA_SUCCESS) {
             close();
             check(result, "cannot start the " + name);
@@ -55,23 +65,34 @@ public:
     }
 
     void close() {
+        // Stopping on purpose is no loss.
+        closing_ = true;
         if (open_)
             ma_device_uninit(&device_);
         open_ = false;
     }
 
 private:
+    static Device& of(ma_device* device) { return *static_cast<Device*>(device->pUserData); }
+
     static void onCapture(ma_device* device, void*, const void* in, ma_uint32 frames) {
-        static_cast<AudioEngine*>(device->pUserData)
-            ->capture({static_cast<const float*>(in), frames});
+        of(device).engine_->capture({static_cast<const float*>(in), frames});
     }
     static void onPlayback(ma_device* device, void* out, const void*, ma_uint32 frames) {
-        static_cast<AudioEngine*>(device->pUserData)
-            ->renderStereo({static_cast<float*>(out), std::size_t{frames} * 2});
+        of(device).engine_->renderStereo({static_cast<float*>(out), std::size_t{frames} * 2});
+    }
+    static void onNotification(const ma_device_notification* notification) {
+        auto& self = of(notification->pDevice);
+        if (notification->type == ma_device_notification_type_stopped && !self.closing_ && self.lost_)
+            self.lost_(self.capture_);
     }
 
+    const Lost& lost_;
     ma_device device_{};
+    AudioEngine* engine_ = nullptr;
+    bool capture_ = false;
     bool open_ = false;
+    std::atomic<bool> closing_ = false;
 };
 
 struct Found {
@@ -121,8 +142,10 @@ struct AudioDevices::Impl {
 
     AudioEngine& engine;
     ma_context context{};
-    Device microphone;
-    Device speaker;
+    // Before the devices, which refer to it.
+    Lost lost;
+    Device microphone{lost};
+    Device speaker{lost};
 };
 
 AudioDevices::AudioDevices(AudioEngine& engine) : impl_{std::make_unique<Impl>(engine)} {}
@@ -141,5 +164,6 @@ void AudioDevices::stop() {
     impl_->microphone.close();
     impl_->speaker.close();
 }
+void AudioDevices::setOnLost(std::function<void(bool microphone)> lost) { impl_->lost = std::move(lost); }
 
 }  // namespace openspeak

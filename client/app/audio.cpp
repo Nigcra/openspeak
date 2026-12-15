@@ -25,7 +25,13 @@ Audio::Audio(bool useDevices, QObject* parent) : QObject{parent}, engine_{{}} {
         devices_ = std::make_unique<AudioDevices>(engine_);
     } catch (const std::runtime_error&) {
         // No sound system at all. Reported when somebody wants to use it.
+        return;
     }
+    devices_->setOnLost([this](bool microphone) {
+        QMetaObject::invokeMethod(this, [this, microphone] { deviceLost(microphone); }, Qt::QueuedConnection);
+    });
+    retry_.setInterval(3000);
+    connect(&retry_, &QTimer::timeout, this, &Audio::tryChosenDevices);
 }
 
 Audio::~Audio() {
@@ -87,45 +93,120 @@ void Audio::watchKeys() {
 void Audio::setUsers(int users) {
     const int before = std::exchange(users_, users);
     if (before == 0 && users > 0) {
+        losses_ = 0;
         openSpeaker();
         openMicrophone();
     } else if (users == 0 && devices_) {
         devices_->stop();
     }
+    updateRetry();
     watchKeys();
 }
 
-void Audio::openMicrophone() {
+void Audio::deviceLost(bool microphone) {
+    if (users_ == 0 || !devices_)
+        return;
+    log::warning(microphone ? "the microphone stopped by itself" : "the speaker stopped by itself");
+    if (!lossesSince_.isValid() || lossesSince_.elapsed() > 30000) {
+        lossesSince_.start();
+        losses_ = 0;
+    }
+    if (++losses_ > 3) {
+        log::error("giving up on a device that keeps stopping");
+        Q_EMIT problem(microphone ? tr("The microphone keeps stopping. Others will not hear you. Choose another "
+                                       "one in the settings.")
+                                  : tr("The speaker keeps stopping. You will not hear anybody. Choose another one "
+                                       "in the settings."));
+        return;
+    }
+    if (microphone)
+        openMicrophone();
+    else
+        openSpeaker();
+}
+
+void Audio::tryChosenDevices() {
+    if (users_ == 0 || !devices_)
+        return;
+    // Quietly, and only when the device is listed again: otherwise this would report every time.
+    if (microphoneMissing_ && (settings_.microphone.isEmpty() ? !microphones().isEmpty()
+                                                              : microphones().contains(settings_.microphone))) {
+        openMicrophone(true);
+        if (!microphoneMissing_ && !settings_.microphone.isEmpty())
+            Q_EMIT problem(tr("The microphone “%1” is used again.").arg(settings_.microphone));
+    }
+    if (speakerMissing_ &&
+        (settings_.speaker.isEmpty() ? !speakers().isEmpty() : speakers().contains(settings_.speaker))) {
+        openSpeaker(true);
+        if (!speakerMissing_ && !settings_.speaker.isEmpty())
+            Q_EMIT problem(tr("The speaker “%1” is used again.").arg(settings_.speaker));
+    }
+}
+
+void Audio::updateRetry() {
+    if (users_ > 0 && (microphoneMissing_ || speakerMissing_))
+        retry_.start();
+    else
+        retry_.stop();
+}
+
+void Audio::openMicrophone(bool quietly) {
     if (!devices_)
         return;
     const auto index = microphones().indexOf(settings_.microphone);
-    if (index < 0 && !settings_.microphone.isEmpty())
+    microphoneMissing_ = index < 0 && !settings_.microphone.isEmpty();
+    if (microphoneMissing_ && !quietly)
         Q_EMIT problem(tr("The microphone “%1” is not connected. Using the system default.")
                          .arg(settings_.microphone));
     try {
         devices_->useMicrophone(index < 0 ? std::nullopt : std::optional{static_cast<std::size_t>(index)});
         log::info("microphone: " + (index < 0 ? std::string{"system default"} : settings_.microphone.toStdString()));
     } catch (const std::runtime_error& e) {
-        log::error(std::string{"the microphone cannot be opened: "} + e.what());
-        Q_EMIT problem(tr("The microphone cannot be opened. Others will not hear you. "
-                        "Check the privacy settings of your system."));
+        microphoneMissing_ = true;
+        // A try that failed must not leave nothing where the default worked before.
+        if (quietly && index >= 0) {
+            try {
+                devices_->useMicrophone(std::nullopt);
+            } catch (const std::runtime_error&) {
+                // Then nothing is there at all, which was reported before.
+            }
+        }
+        if (!quietly) {
+            log::error(std::string{"the microphone cannot be opened: "} + e.what());
+            Q_EMIT problem(tr("The microphone cannot be opened. Others will not hear you. "
+                            "Check the privacy settings of your system."));
+        }
     }
+    updateRetry();
 }
 
-void Audio::openSpeaker() {
+void Audio::openSpeaker(bool quietly) {
     if (!devices_)
         return;
     const auto index = speakers().indexOf(settings_.speaker);
-    if (index < 0 && !settings_.speaker.isEmpty())
+    speakerMissing_ = index < 0 && !settings_.speaker.isEmpty();
+    if (speakerMissing_ && !quietly)
         Q_EMIT problem(tr("The speaker “%1” is not connected. Using the system default.")
                          .arg(settings_.speaker));
     try {
         devices_->useSpeaker(index < 0 ? std::nullopt : std::optional{static_cast<std::size_t>(index)});
         log::info("speaker: " + (index < 0 ? std::string{"system default"} : settings_.speaker.toStdString()));
     } catch (const std::runtime_error& e) {
-        log::error(std::string{"the speaker cannot be opened: "} + e.what());
-        Q_EMIT problem(tr("The speaker cannot be opened. You will not hear anybody."));
+        speakerMissing_ = true;
+        // A try that failed must not leave nothing where the default worked before.
+        if (quietly && index >= 0) {
+            try {
+                devices_->useSpeaker(std::nullopt);
+            } catch (const std::runtime_error&) {
+                // Then nothing is there at all, which was reported before.
+            }
+        }
+        if (!quietly) {
+            log::error(std::string{"the speaker cannot be opened: "} + e.what());
+            Q_EMIT problem(tr("The speaker cannot be opened. You will not hear anybody."));
+        }
     }
+    updateRetry();
 }
 
 }  // namespace openspeak::app

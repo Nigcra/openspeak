@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,6 +34,10 @@ public:
     void useSpeaker(std::optional<std::size_t> index);
     /// Closes both devices, so that the system no longer shows the microphone as in use.
     void stop();
+    /// Called on a thread of the sound system when an open device stops by itself, for example
+    /// because it was unplugged; with true for the microphone. A device that was chosen by name
+    /// stays stopped, while the system default follows the system. Set before opening devices.
+    void setOnLost(std::function<void(bool microphone)> lost);
 
 private:
     struct Impl;

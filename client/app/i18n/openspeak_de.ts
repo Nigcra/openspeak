@@ -4,6 +4,22 @@
 <context>
     <name>openspeak::app::Audio</name>
     <message>
+        <source>The microphone keeps stopping. Others will not hear you. Choose another one in the settings.</source>
+        <translation>Das Mikrofon hört immer wieder auf. Andere hören dich nicht. Wähle in den Einstellungen ein anderes.</translation>
+    </message>
+    <message>
+        <source>The speaker keeps stopping. You will not hear anybody. Choose another one in the settings.</source>
+        <translation>Der Lautsprecher hört immer wieder auf. Du hörst niemanden. Wähle in den Einstellungen einen anderen.</translation>
+    </message>
+    <message>
+        <source>The microphone “%1” is used again.</source>
+        <translation>Das Mikrofon „%1“ wird wieder verwendet.</translation>
+    </message>
+    <message>
+        <source>The speaker “%1” is used again.</source>
+        <translation>Der Lautsprecher „%1“ wird wieder verwendet.</translation>
+    </message>
+    <message>
         <source>The microphone “%1” is not connected. Using the system default.</source>
         <translation>Das Mikrofon „%1“ ist nicht angeschlossen. Es wird das Standardgerät verwendet.</translation>
     </message>

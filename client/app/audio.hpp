@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QObject>
+#include <QElapsedTimer>
 #include <QStringList>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -53,8 +55,14 @@ Q_SIGNALS:
 
 private:
     void setUsers(int users);
-    void openMicrophone();
-    void openSpeaker();
+    /// A device stopped by itself, as if it had been unplugged.
+    void deviceLost(bool microphone);
+    /// `quietly` when only trying whether a device is back.
+    void openMicrophone(bool quietly = false);
+    void openSpeaker(bool quietly = false);
+    /// Goes back to the chosen devices once they are there again.
+    void tryChosenDevices();
+    void updateRetry();
     void watchKeys();
 
     /// A key that is only watched while it is needed.
@@ -68,6 +76,13 @@ private:
     std::unique_ptr<AudioDevices> devices_;
     Settings settings_;
     int users_ = 0;
+    // Whether the chosen device is not in use, because it is missing or would not open.
+    bool microphoneMissing_ = false;
+    bool speakerMissing_ = false;
+    QTimer retry_;
+    // A device that keeps stopping is given up after a few times.
+    QElapsedTimer lossesSince_;
+    int losses_ = 0;
     mutable std::mutex whisperMutex_;  // Keys report on threads of their own.
     bool whisperButton_ = false;
     bool whisperKeyDown_ = false;

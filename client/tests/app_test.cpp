@@ -1034,6 +1034,7 @@ private Q_SLOTS:
 
     /// Two people who talk, write, move, send files and share their screen for as many minutes as
     /// OPENSPEAK_SOAK_MINUTES says. Memory and handles of the process must not keep growing.
+    /// QtTest stops every test after 5 minutes: set QTEST_FUNCTION_TIMEOUT in milliseconds, too.
     void runsForHours() {
         const int minutes = qEnvironmentVariableIntValue("OPENSPEAK_SOAK_MINUTES");
         if (minutes < 3)
