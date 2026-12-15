@@ -1,7 +1,9 @@
 # Accounts and permissions
 
-Accounts need a PostgreSQL database (`--database-url`). Without one, everybody is a guest who
-may join, speak, whisper, write, share their screen and create temporary channels.
+Accounts are kept in the server's database, an SQLite file or PostgreSQL (`--database-url`). The
+first start creates the account `admin` in the group *Admin* with a random password, shown once in
+the console. With `--no-database`, everybody is a guest who may join, speak, whisper, write, send
+files, share their screen and create temporary channels.
 
 ## Who somebody is
 

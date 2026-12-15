@@ -1,16 +1,29 @@
-# Runs the server with a database. Put the settings into a file named .env next to this one:
+# Runs the server, which keeps accounts, permissions and channels in an SQLite file in the
+# volume "data". Put the settings into a file named .env next to this one:
 #
-#   POSTGRES_PASSWORD=<letters and digits only>
 #   OPENSPEAK_ADVERTISE_IP=<address under which clients reach this machine>
 #   OPENSPEAK_PASSWORD=<password for guests>
 #
 # Then:
 #
 #   docker compose up -d --build
-#   docker compose exec server openspeak-server account add Alice --group Admin
+#   docker compose logs server
+#
+# At the first start the log shows the password of the account "admin", once. A new one:
+#
+#   docker compose exec server openspeak-server account password admin
 #
 # Use TLS outside of a trusted network: put cert.pem and key.pem, readable for user 65532,
 # into ./tls and remove the # from the lines below.
+#
+# PostgreSQL instead of the SQLite file comes along with
+#
+#   docker compose --profile postgres up -d --build
+#
+# which needs two more settings in .env:
+#
+#   POSTGRES_PASSWORD=<letters and digits only>
+#   OPENSPEAK_DATABASE_URL=postgres://openspeak:<the same password>@db/openspeak
 #
 # Prometheus and Grafana with a ready dashboard come along with
 #
@@ -30,28 +43,32 @@ services:
     depends_on:
       db:
         condition: service_healthy
+        # Only there with the profile postgres.
+        required: false
     ports:
       - "9870:9870/tcp"
       - "9871:9871/udp"
       - "9872:9872/udp"
       - "9880-9979:9880-9979/udp"
     environment:
-      OPENSPEAK_DATABASE_URL: postgres://openspeak:${POSTGRES_PASSWORD:?is missing in .env}@db/openspeak
+      OPENSPEAK_DATABASE_URL: ${OPENSPEAK_DATABASE_URL:-sqlite:///data/openspeak.db}
       OPENSPEAK_ADVERTISE_IP: ${OPENSPEAK_ADVERTISE_IP:?is missing in .env}
       OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:?is missing in .env}
       OPENSPEAK_NAME: ${OPENSPEAK_NAME:-OpenSpeak}
       OPENSPEAK_METRICS_TOKEN: ${OPENSPEAK_METRICS_TOKEN:-}
       # OPENSPEAK_TLS_CERT: /tls/cert.pem
       # OPENSPEAK_TLS_KEY: /tls/key.pem
-    # volumes:
+    volumes:
+      - data:/data
     #   - ./tls:/tls:ro
 
   db:
     image: postgres:18
+    profiles: [postgres]
     restart: unless-stopped
     environment:
       POSTGRES_USER: openspeak
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - database:/var/lib/postgresql
     healthcheck:
@@ -105,6 +122,7 @@ services:
       - grafana:/var/lib/grafana
 
 volumes:
+  data:
   database:
   prometheus:
   grafana:

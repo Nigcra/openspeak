@@ -1,17 +1,21 @@
-//! Accounts, groups, permissions, channels, bans and the audit log in PostgreSQL.
+//! Accounts, groups, permissions, channels, bans and the audit log, in SQLite or PostgreSQL.
 //!
 //! Every change goes through [`Store::change`], which checks whether it is allowed and
 //! writes the audit log in the same transaction. Nothing else writes to these tables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::str::FromStr;
+use std::time::Duration;
 
 use anyhow::Context;
 use openspeak_protocol::{AccountId, ChannelId, ErrorCode, Permission};
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::postgres::{PgListener, PgPoolOptions};
-use sqlx::{PgConnection, PgPool};
+use sqlx::SqliteConnection;
+use sqlx::postgres::{PgListener, PgPool, PgPoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::types::Json;
 
 use crate::access::{Access, Account, Ban, GroupId, Rule, StoredChannel, Subject, ip_key};
 use crate::refusal::{DENIED, NOT_FOUND, Refusal, refuse};
@@ -21,12 +25,26 @@ use crate::text::valid_name;
 const CHANGED: &str = "openspeak_changed";
 /// Any constant; makes changes wait for each other.
 const CHANGE_LOCK: i64 = 0x6f70_656e_7370_6b31;
+/// How often a running server looks for changes by others in an SQLite file.
+const SQLITE_POLL: Duration = Duration::from_millis(500);
+/// Starts a transaction in SQLite that writes, and so waits for other writers at once instead
+/// of failing later.
+const WRITE: &str = "BEGIN IMMEDIATE";
 /// How many channels can be inside each other.
 const MAX_DEPTH: usize = 5;
 
+/// Where the server keeps what it knows if nothing else is said.
+pub const DEFAULT_URL: &str = "sqlite://openspeak.db";
+
 #[derive(Clone)]
 pub struct Store {
-    pool: PgPool,
+    db: Db,
+}
+
+#[derive(Clone)]
+enum Db {
+    Postgres(PgPool),
+    Sqlite(SqlitePool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +156,7 @@ pub enum Change {
     },
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 pub struct AuditEntry {
     pub id: i64,
     /// Seconds since 1970.
@@ -150,64 +168,117 @@ pub struct AuditEntry {
     pub details: Value,
 }
 
+/// Tells a running server about changes, also those made by other processes.
+pub enum Changes {
+    Postgres(PgListener),
+    /// SQLite cannot tell, so it is asked from time to time.
+    Sqlite {
+        db: SqliteConnection,
+        version: i64,
+    },
+}
+
+impl Changes {
+    /// Returns when something may have changed. After an error, changes may have been missed.
+    pub async fn next(&mut self) -> Result<(), sqlx::Error> {
+        match self {
+            // `None` is a lost connection, after which changes may have been missed as well.
+            Self::Postgres(listener) => listener.try_recv().await.map(drop),
+            Self::Sqlite { db, version } => loop {
+                tokio::time::sleep(SQLITE_POLL).await;
+                // Differs whenever another connection has written in between.
+                let now: i64 =
+                    sqlx::query_scalar("PRAGMA data_version").fetch_one(&mut *db).await?;
+                if std::mem::replace(version, now) != now {
+                    return Ok(());
+                }
+            },
+        }
+    }
+}
+
 impl Store {
-    /// Connects and brings the tables up to date. `first_channels` are created if there
-    /// are no channels at all.
+    /// Connects, or creates an SQLite file, and brings the tables up to date. `first_channels`
+    /// are created if there are no channels at all.
     pub async fn open(
         url: &str,
         first_channels: &[String],
         afk_channel: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let pool = PgPoolOptions::new()
-            .max_connections(5)
-            .acquire_timeout(std::time::Duration::from_secs(5))
-            .connect(url)
-            .await
-            .context("cannot connect to the database")?;
-        sqlx::migrate!().run(&pool).await.context("cannot update the database tables")?;
-
-        let mut tx = pool.begin().await?;
-        lock(&mut tx).await?;
-        if load(&mut tx).await?.channels.is_empty() {
-            let mut afk = afk_channel;
-            for name in first_channels {
-                // Only one of them, even if the name comes twice.
-                let is_afk = afk == Some(name.as_str());
-                if is_afk {
-                    afk = None;
-                }
-                sqlx::query("INSERT INTO channel (name, afk) VALUES ($1, $2)")
-                    .bind(name)
-                    .bind(is_afk)
-                    .execute(&mut *tx)
-                    .await?;
-            }
+        if url.starts_with("postgres:") || url.starts_with("postgresql:") {
+            let pool = PgPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect(url)
+                .await
+                .context("cannot connect to the database")?;
+            sqlx::migrate!("migrations/postgres")
+                .run(&pool)
+                .await
+                .context("cannot update the database tables")?;
+            let mut tx = pool.begin().await?;
+            pg::lock(&mut tx).await?;
+            pg::first_channels(&mut tx, first_channels, afk_channel).await?;
+            tx.commit().await?;
+            return Ok(Self { db: Db::Postgres(pool) });
         }
+        let options = SqliteConnectOptions::from_str(url)
+            .with_context(|| format!("{url} is neither postgres://… nor sqlite://…"))?
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .busy_timeout(Duration::from_secs(10))
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(options)
+            .await
+            .with_context(|| format!("cannot open the database {url}"))?;
+        sqlx::migrate!("migrations/sqlite")
+            .run(&pool)
+            .await
+            .context("cannot update the database tables")?;
+        let mut tx = pool.begin_with(WRITE).await?;
+        lite::first_channels(&mut tx, first_channels, afk_channel).await?;
         tx.commit().await?;
-        Ok(Self { pool })
+        Ok(Self { db: Db::Sqlite(pool) })
     }
 
     pub async fn load(&self) -> Result<Access, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        // All queries see the same state.
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *tx)
-            .await?;
-        load(&mut tx).await
+        match &self.db {
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                // All queries see the same state.
+                sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    .execute(&mut *tx)
+                    .await?;
+                pg::load(&mut tx).await
+            }
+            // A transaction in SQLite sees the same state throughout anyway.
+            Db::Sqlite(pool) => lite::load(&mut *pool.begin().await?).await,
+        }
     }
 
     /// Hears about changes, including those by other processes.
-    pub async fn listen(&self) -> Result<PgListener, sqlx::Error> {
-        let mut listener = PgListener::connect_with(&self.pool).await?;
-        listener.listen(CHANGED).await?;
-        Ok(listener)
+    pub async fn listen(&self) -> Result<Changes, sqlx::Error> {
+        match &self.db {
+            Db::Postgres(pool) => {
+                let mut listener = PgListener::connect_with(pool).await?;
+                listener.listen(CHANGED).await?;
+                Ok(Changes::Postgres(listener))
+            }
+            Db::Sqlite(pool) => {
+                let mut db = pool.acquire().await?.detach();
+                let version = sqlx::query_scalar("PRAGMA data_version").fetch_one(&mut db).await?;
+                Ok(Changes::Sqlite { db, version })
+            }
+        }
     }
 
     pub async fn password_hash(&self, account: AccountId) -> Result<Option<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT password_hash FROM account WHERE id = $1")
-            .bind(account.cast_signed())
-            .fetch_optional(&self.pool)
-            .await
+        match &self.db {
+            Db::Postgres(pool) => pg::password_hash(&mut *pool.acquire().await?, account).await,
+            Db::Sqlite(pool) => lite::password_hash(&mut *pool.acquire().await?, account).await,
+        }
     }
 
     /// Newest first, starting before the entry `before`.
@@ -216,14 +287,10 @@ impl Store {
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<AuditEntry>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT id, extract(epoch FROM at)::BIGINT AS at, actor_id, actor, action, target, details
-             FROM audit_log WHERE $1::BIGINT IS NULL OR id < $1 ORDER BY id DESC LIMIT $2",
-        )
-        .bind(before)
-        .bind(i64::from(limit))
-        .fetch_all(&self.pool)
-        .await
+        match &self.db {
+            Db::Postgres(pool) => pg::audit_log(&mut *pool.acquire().await?, before, limit).await,
+            Db::Sqlite(pool) => lite::audit_log(&mut *pool.acquire().await?, before, limit).await,
+        }
     }
 
     /// Returns the id of what was created, if anything, and the new state.
@@ -232,110 +299,61 @@ impl Store {
         actor: Actor,
         change: &Change,
     ) -> Result<(Option<u32>, Access), Refusal> {
-        let mut tx = self.pool.begin().await?;
-        // From here on nobody else can change anything, so what is checked stays true.
-        lock(&mut tx).await?;
-        let before = load(&mut tx).await?;
-        check(change, &before)?;
-        if !allowed(actor, change, &before) {
-            return Err(DENIED);
+        match &self.db {
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                // From here on nobody else can change anything, so what is checked stays true.
+                pg::lock(&mut tx).await?;
+                let result = pg::change(&mut tx, actor, change).await?;
+                sqlx::query("SELECT pg_notify($1, '')").bind(CHANGED).execute(&mut *tx).await?;
+                tx.commit().await?;
+                Ok(result)
+            }
+            Db::Sqlite(pool) => {
+                // Writes at once, which keeps out other writers until the end.
+                let mut tx = pool.begin_with(WRITE).await?;
+                let result = lite::change(&mut tx, actor, change).await?;
+                tx.commit().await?;
+                Ok(result)
+            }
         }
-        let id = apply(&mut tx, change).await?;
-        let after = load(&mut tx).await?;
-        if before.has_administrator() && !after.has_administrator() {
-            return Err(refuse(
-                ErrorCode::InvalidRequest,
-                "afterwards nobody could manage permissions any more",
-            ));
-        }
-        record(&mut tx, actor, change, &before).await?;
-        sqlx::query("SELECT pg_notify($1, '')").bind(CHANGED).execute(&mut *tx).await?;
-        tx.commit().await?;
-        Ok((id, after))
     }
 }
 
-async fn lock(db: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGE_LOCK).execute(db).await?;
-    Ok(())
+mod pg {
+    use super::*;
+    use sqlx::PgConnection as Conn;
+
+    const BANS: &str =
+        "SELECT id, name, account_id, ip, reason, extract(epoch FROM expires_at)::BIGINT
+        FROM ban WHERE expires_at IS NULL OR expires_at > now() ORDER BY id";
+    const NEW_BAN: &str = "INSERT INTO ban (name, account_id, ip, reason, expires_at)
+        VALUES ($1, $2, $3, $4, now() + $5 * INTERVAL '1 minute') RETURNING id";
+    const AUDIT: &str =
+        "SELECT id, extract(epoch FROM at)::BIGINT, actor_id, actor, action, target,
+            details
+        FROM audit_log WHERE $1::BIGINT IS NULL OR id < $1 ORDER BY id DESC LIMIT $2";
+
+    pub(super) async fn lock(db: &mut Conn) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGE_LOCK).execute(db).await?;
+        Ok(())
+    }
+
+    include!("store/queries.rs");
 }
 
-async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
-    let channels: Vec<(i32, String, bool, Option<i32>, bool)> =
-        sqlx::query_as("SELECT id, name, inherit, parent_id, afk FROM channel")
-            .fetch_all(&mut *db)
-            .await?;
-    let groups: Vec<(i32, String)> =
-        sqlx::query_as("SELECT id, name FROM user_group").fetch_all(&mut *db).await?;
-    type AccountRow = (i32, String, bool, i32, Vec<i32>, bool, Option<Vec<u8>>);
-    let accounts: Vec<AccountRow> = sqlx::query_as(
-        "SELECT id, name, disabled, password_version,
-            ARRAY(SELECT group_id FROM membership WHERE account_id = account.id), bot, key_hash
-         FROM account",
-    )
-    .fetch_all(&mut *db)
-    .await?;
-    type RuleRow = (Option<i32>, Option<i32>, Option<i32>, String, bool);
-    let rules: Vec<RuleRow> = sqlx::query_as(
-        "SELECT group_id, account_id, channel_id, permission, allow FROM permission_rule
-         ORDER BY group_id NULLS FIRST, account_id NULLS FIRST, channel_id NULLS FIRST, permission",
-    )
-    .fetch_all(&mut *db)
-    .await?;
-    type BanRow = (i32, String, Option<i32>, Option<String>, String, Option<i64>);
-    let bans: Vec<BanRow> = sqlx::query_as(
-        "SELECT id, name, account_id, ip, reason, extract(epoch FROM expires_at)::BIGINT
-         FROM ban WHERE expires_at IS NULL OR expires_at > now() ORDER BY id",
-    )
-    .fetch_all(&mut *db)
-    .await?;
+mod lite {
+    use super::*;
+    use sqlx::SqliteConnection as Conn;
 
-    Ok(Access {
-        channels: channels
-            .into_iter()
-            .map(|(id, name, inherit, parent, afk)| {
-                let parent = parent.map(i32::cast_unsigned);
-                (id.cast_unsigned(), StoredChannel { name, inherit, parent, afk })
-            })
-            .collect(),
-        groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
-        accounts: accounts
-            .into_iter()
-            .map(|(id, name, disabled, password_version, groups, bot, key_hash)| {
-                let groups = groups.into_iter().map(i32::cast_unsigned).collect();
-                let account = Account { name, disabled, password_version, groups, bot, key_hash };
-                (id.cast_unsigned(), account)
-            })
-            .collect::<BTreeMap<_, _>>(),
-        rules: rules
-            .into_iter()
-            .map(|(group, account, channel, permission, allow)| {
-                Ok(Rule {
-                    subject: match (group, account) {
-                        (Some(id), _) => Subject::Group(id.cast_unsigned()),
-                        (_, Some(id)) => Subject::Account(id.cast_unsigned()),
-                        _ => Subject::Everyone,
-                    },
-                    channel_id: channel.map(i32::cast_unsigned),
-                    // Not skipped if unknown: it might be one that denies something.
-                    permission: serde_json::from_value(Value::String(permission))
-                        .map_err(|e| sqlx::Error::Decode(e.into()))?,
-                    allow,
-                })
-            })
-            .collect::<Result<_, sqlx::Error>>()?,
-        bans: bans
-            .into_iter()
-            .map(|(id, name, account, ip, reason, expires_at)| Ban {
-                id: id.cast_unsigned(),
-                name,
-                account_id: account.map(i32::cast_unsigned),
-                ip,
-                reason,
-                expires_at,
-            })
-            .collect(),
-    })
+    const BANS: &str = "SELECT id, name, account_id, ip, reason, expires_at
+        FROM ban WHERE expires_at IS NULL OR expires_at > unixepoch() ORDER BY id";
+    const NEW_BAN: &str = "INSERT INTO ban (name, account_id, ip, reason, expires_at)
+        VALUES ($1, $2, $3, $4, unixepoch() + CAST($5 * 60 AS INTEGER)) RETURNING id";
+    const AUDIT: &str = "SELECT id, at, actor_id, actor, action, target, details
+        FROM audit_log WHERE $1 IS NULL OR id < $1 ORDER BY id DESC LIMIT $2";
+
+    include!("store/queries.rs");
 }
 
 /// Whether the change makes sense at all, whoever wants it.
@@ -464,216 +482,6 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Unban { .. } => can(Ban),
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
     }
-}
-
-async fn apply(db: &mut PgConnection, change: &Change) -> Result<Option<u32>, Refusal> {
-    let created = |id: i32| Ok(Some(id.cast_unsigned()));
-    let query = match change {
-        Change::CreateAccount { name, password_hash, groups } => {
-            let id: i32 = sqlx::query_scalar(
-                "INSERT INTO account (name, name_key, password_hash) VALUES ($1, $2, $3)
-                 RETURNING id",
-            )
-            .bind(name)
-            .bind(name.to_lowercase())
-            .bind(password_hash)
-            .fetch_one(&mut *db)
-            .await?;
-            for group in groups {
-                sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")
-                    .bind(id)
-                    .bind(group.cast_signed())
-                    .execute(&mut *db)
-                    .await?;
-            }
-            return created(id);
-        }
-        Change::CreateBot { name, key_hash, groups } => {
-            // "!" is no valid hash, so no password matches.
-            let id: i32 = sqlx::query_scalar(
-                "INSERT INTO account (name, name_key, password_hash, bot, key_hash)
-                 VALUES ($1, $2, '!', true, $3) RETURNING id",
-            )
-            .bind(name)
-            .bind(name.to_lowercase())
-            .bind(key_hash)
-            .fetch_one(&mut *db)
-            .await?;
-            for group in groups {
-                sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")
-                    .bind(id)
-                    .bind(group.cast_signed())
-                    .execute(&mut *db)
-                    .await?;
-            }
-            return created(id);
-        }
-        Change::CreateGroup { name } => {
-            let id = sqlx::query_scalar(
-                "INSERT INTO user_group (name, name_key) VALUES ($1, $2) RETURNING id",
-            )
-            .bind(name)
-            .bind(name.to_lowercase())
-            .fetch_one(db)
-            .await?;
-            return created(id);
-        }
-        Change::CreateChannel { name, parent_id } => {
-            let id = sqlx::query_scalar(
-                "INSERT INTO channel (name, parent_id) VALUES ($1, $2) RETURNING id",
-            )
-            .bind(name)
-            .bind(parent_id.map(u32::cast_signed))
-            .fetch_one(db)
-            .await?;
-            return created(id);
-        }
-        Change::Ban { name, account_id, ip, reason, minutes } => {
-            let id = sqlx::query_scalar(
-                "INSERT INTO ban (name, account_id, ip, reason, expires_at)
-                 VALUES ($1, $2, $3, $4, now() + $5 * INTERVAL '1 minute') RETURNING id",
-            )
-            .bind(name)
-            .bind(account_id.map(u32::cast_signed))
-            .bind(ip)
-            .bind(reason)
-            .bind(minutes.map(f64::from))
-            .fetch_one(db)
-            .await?;
-            return created(id);
-        }
-        Change::Kick { .. } => return Ok(None),
-
-        Change::SetPassword { account_id, password_hash } => {
-            sqlx::query("UPDATE account SET password_hash = $2, password_version = password_version + 1 WHERE id = $1")
-                .bind(account_id.cast_signed())
-                .bind(password_hash)
-        }
-        Change::RenewBotKey { account_id, key_hash } => {
-            sqlx::query("UPDATE account SET key_hash = $2 WHERE id = $1 AND bot")
-                .bind(account_id.cast_signed())
-                .bind(key_hash)
-        }
-        Change::SetDisabled { account_id, disabled } => {
-            sqlx::query("UPDATE account SET disabled = $2 WHERE id = $1")
-                .bind(account_id.cast_signed())
-                .bind(disabled)
-        }
-        Change::DeleteAccount { account_id } => {
-            sqlx::query("DELETE FROM account WHERE id = $1").bind(account_id.cast_signed())
-        }
-        // Updating counts as a changed row even if the account is in the group already.
-        Change::SetMembership { account_id, group_id, member: true } => sqlx::query(
-            "INSERT INTO membership (account_id, group_id) VALUES ($1, $2)
-             ON CONFLICT (account_id, group_id) DO UPDATE SET group_id = excluded.group_id",
-        )
-        .bind(account_id.cast_signed())
-        .bind(group_id.cast_signed()),
-        Change::SetMembership { account_id, group_id, member: false } => {
-            sqlx::query("DELETE FROM membership WHERE account_id = $1 AND group_id = $2")
-                .bind(account_id.cast_signed())
-                .bind(group_id.cast_signed())
-        }
-        Change::RenameGroup { group_id, name } => {
-            sqlx::query("UPDATE user_group SET name = $2, name_key = $3 WHERE id = $1")
-                .bind(group_id.cast_signed())
-                .bind(name)
-                .bind(name.to_lowercase())
-        }
-        Change::DeleteGroup { group_id } => {
-            sqlx::query("DELETE FROM user_group WHERE id = $1").bind(group_id.cast_signed())
-        }
-        Change::RenameChannel { channel_id, name } => {
-            sqlx::query("UPDATE channel SET name = $2 WHERE id = $1")
-                .bind(channel_id.cast_signed())
-                .bind(name)
-        }
-        Change::SetInherit { channel_id, inherit } => {
-            sqlx::query("UPDATE channel SET inherit = $2 WHERE id = $1")
-                .bind(channel_id.cast_signed())
-                .bind(inherit)
-        }
-        Change::SetAfk { channel_id, afk } => {
-            // Apart, as the unique index is checked row by row.
-            if *afk {
-                sqlx::query("UPDATE channel SET afk = false WHERE afk AND id <> $1")
-                    .bind(channel_id.cast_signed())
-                    .execute(&mut *db)
-                    .await?;
-            }
-            sqlx::query("UPDATE channel SET afk = $2 WHERE id = $1")
-                .bind(channel_id.cast_signed())
-                .bind(*afk)
-        }
-        Change::SetParent { channel_id, parent_id } => {
-            sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")
-                .bind(channel_id.cast_signed())
-                .bind(parent_id.map(u32::cast_signed))
-        }
-        Change::DeleteChannel { channel_id } => {
-            sqlx::query("DELETE FROM channel WHERE id = $1").bind(channel_id.cast_signed())
-        }
-        Change::Unban { ban_id } => {
-            sqlx::query("DELETE FROM ban WHERE id = $1").bind(ban_id.cast_signed())
-        }
-        Change::SetRule { subject, channel_id, permission, allow } => {
-            let (group, account) = match subject {
-                Subject::Everyone => (None, None),
-                Subject::Group(id) => (Some(id.cast_signed()), None),
-                Subject::Account(id) => (None, Some(id.cast_signed())),
-            };
-            let query = match allow {
-                Some(_) => sqlx::query(
-                    "INSERT INTO permission_rule (group_id, account_id, channel_id, permission, allow)
-                     VALUES ($1, $2, $3, $4, $5)
-                     ON CONFLICT (group_id, account_id, channel_id, permission)
-                     DO UPDATE SET allow = excluded.allow",
-                ),
-                None => sqlx::query(
-                    "DELETE FROM permission_rule
-                     WHERE group_id IS NOT DISTINCT FROM $1 AND account_id IS NOT DISTINCT FROM $2
-                         AND channel_id IS NOT DISTINCT FROM $3 AND permission = $4
-                         AND $5::BOOLEAN IS NULL",
-                ),
-            };
-            query
-                .bind(group)
-                .bind(account)
-                .bind(channel_id.map(u32::cast_signed))
-                .bind(word(permission))
-                .bind(allow)
-        }
-    };
-    if query.execute(db).await?.rows_affected() == 0 {
-        return Err(NOT_FOUND);
-    }
-    Ok(None)
-}
-
-async fn record(
-    db: &mut PgConnection,
-    actor: Actor,
-    change: &Change,
-    access: &Access,
-) -> Result<(), sqlx::Error> {
-    let (actor_id, actor) = match actor {
-        Actor::Console => (None, "server console".to_owned()),
-        Actor::Guest => (None, "guest".to_owned()),
-        Actor::Account(id) => (Some(id.cast_signed()), account_name(access, id)),
-    };
-    let entry = serde_json::to_value(change).unwrap_or_default();
-    sqlx::query(
-        "INSERT INTO audit_log (actor_id, actor, action, target, details)
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(actor_id)
-    .bind(actor)
-    .bind(entry["action"].as_str())
-    .bind(target(change, access))
-    .bind(&entry["details"])
-    .execute(db)
-    .await?;
-    Ok(())
 }
 
 /// Names of what is changed, as they were before the change.

@@ -1,0 +1,372 @@
+// Queries for both databases: included once for PostgreSQL and once for SQLite, each with its
+// own `Conn` and the constants for what is written differently.
+
+pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
+    let channels: Vec<(i32, String, bool, Option<i32>, bool)> =
+        sqlx::query_as("SELECT id, name, inherit, parent_id, afk FROM channel")
+            .fetch_all(&mut *db)
+            .await?;
+    let groups: Vec<(i32, String)> =
+        sqlx::query_as("SELECT id, name FROM user_group").fetch_all(&mut *db).await?;
+    type AccountRow = (i32, String, bool, i32, bool, Option<Vec<u8>>);
+    let accounts: Vec<AccountRow> =
+        sqlx::query_as("SELECT id, name, disabled, password_version, bot, key_hash FROM account")
+            .fetch_all(&mut *db)
+            .await?;
+    let mut memberships = BTreeMap::<i32, BTreeSet<GroupId>>::new();
+    let members: Vec<(i32, i32)> =
+        sqlx::query_as("SELECT account_id, group_id FROM membership")
+            .fetch_all(&mut *db)
+            .await?;
+    for (account, group) in members {
+        memberships.entry(account).or_default().insert(group.cast_unsigned());
+    }
+    type RuleRow = (Option<i32>, Option<i32>, Option<i32>, String, bool);
+    let rules: Vec<RuleRow> = sqlx::query_as(
+        "SELECT group_id, account_id, channel_id, permission, allow FROM permission_rule
+         ORDER BY group_id NULLS FIRST, account_id NULLS FIRST, channel_id NULLS FIRST, permission",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    type BanRow = (i32, String, Option<i32>, Option<String>, String, Option<i64>);
+    let bans: Vec<BanRow> = sqlx::query_as(BANS).fetch_all(&mut *db).await?;
+
+    Ok(Access {
+        channels: channels
+            .into_iter()
+            .map(|(id, name, inherit, parent, afk)| {
+                let parent = parent.map(i32::cast_unsigned);
+                (id.cast_unsigned(), StoredChannel { name, inherit, parent, afk })
+            })
+            .collect(),
+        groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
+        accounts: accounts
+            .into_iter()
+            .map(|(id, name, disabled, password_version, bot, key_hash)| {
+                let groups = memberships.remove(&id).unwrap_or_default();
+                let account = Account { name, disabled, password_version, groups, bot, key_hash };
+                (id.cast_unsigned(), account)
+            })
+            .collect::<BTreeMap<_, _>>(),
+        rules: rules
+            .into_iter()
+            .map(|(group, account, channel, permission, allow)| {
+                Ok(Rule {
+                    subject: match (group, account) {
+                        (Some(id), _) => Subject::Group(id.cast_unsigned()),
+                        (_, Some(id)) => Subject::Account(id.cast_unsigned()),
+                        _ => Subject::Everyone,
+                    },
+                    channel_id: channel.map(i32::cast_unsigned),
+                    // Not skipped if unknown: it might be one that denies something.
+                    permission: serde_json::from_value(Value::String(permission))
+                        .map_err(|e| sqlx::Error::Decode(e.into()))?,
+                    allow,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()?,
+        bans: bans
+            .into_iter()
+            .map(|(id, name, account, ip, reason, expires_at)| Ban {
+                id: id.cast_unsigned(),
+                name,
+                account_id: account.map(i32::cast_unsigned),
+                ip,
+                reason,
+                expires_at,
+            })
+            .collect(),
+    })
+}
+
+pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>, Refusal> {
+    let created = |id: i32| Ok(Some(id.cast_unsigned()));
+    let query = match change {
+        Change::CreateAccount { name, password_hash, groups } => {
+            let id: i32 = sqlx::query_scalar(
+                "INSERT INTO account (name, name_key, password_hash) VALUES ($1, $2, $3)
+                 RETURNING id",
+            )
+            .bind(name)
+            .bind(name.to_lowercase())
+            .bind(password_hash)
+            .fetch_one(&mut *db)
+            .await?;
+            for group in groups {
+                sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")
+                    .bind(id)
+                    .bind(group.cast_signed())
+                    .execute(&mut *db)
+                    .await?;
+            }
+            return created(id);
+        }
+        Change::CreateBot { name, key_hash, groups } => {
+            // "!" is no valid hash, so no password matches.
+            let id: i32 = sqlx::query_scalar(
+                "INSERT INTO account (name, name_key, password_hash, bot, key_hash)
+                 VALUES ($1, $2, '!', true, $3) RETURNING id",
+            )
+            .bind(name)
+            .bind(name.to_lowercase())
+            .bind(key_hash)
+            .fetch_one(&mut *db)
+            .await?;
+            for group in groups {
+                sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")
+                    .bind(id)
+                    .bind(group.cast_signed())
+                    .execute(&mut *db)
+                    .await?;
+            }
+            return created(id);
+        }
+        Change::CreateGroup { name } => {
+            let id = sqlx::query_scalar(
+                "INSERT INTO user_group (name, name_key) VALUES ($1, $2) RETURNING id",
+            )
+            .bind(name)
+            .bind(name.to_lowercase())
+            .fetch_one(db)
+            .await?;
+            return created(id);
+        }
+        Change::CreateChannel { name, parent_id } => {
+            let id = sqlx::query_scalar(
+                "INSERT INTO channel (name, parent_id) VALUES ($1, $2) RETURNING id",
+            )
+            .bind(name)
+            .bind(parent_id.map(u32::cast_signed))
+            .fetch_one(db)
+            .await?;
+            return created(id);
+        }
+        Change::Ban { name, account_id, ip, reason, minutes } => {
+            let id = sqlx::query_scalar(NEW_BAN)
+            .bind(name)
+            .bind(account_id.map(u32::cast_signed))
+            .bind(ip)
+            .bind(reason)
+            .bind(minutes.map(f64::from))
+            .fetch_one(db)
+            .await?;
+            return created(id);
+        }
+        Change::Kick { .. } => return Ok(None),
+
+        Change::SetPassword { account_id, password_hash } => {
+            sqlx::query("UPDATE account SET password_hash = $2, password_version = password_version + 1 WHERE id = $1")
+                .bind(account_id.cast_signed())
+                .bind(password_hash)
+        }
+        Change::RenewBotKey { account_id, key_hash } => {
+            sqlx::query("UPDATE account SET key_hash = $2 WHERE id = $1 AND bot")
+                .bind(account_id.cast_signed())
+                .bind(key_hash)
+        }
+        Change::SetDisabled { account_id, disabled } => {
+            sqlx::query("UPDATE account SET disabled = $2 WHERE id = $1")
+                .bind(account_id.cast_signed())
+                .bind(disabled)
+        }
+        Change::DeleteAccount { account_id } => {
+            sqlx::query("DELETE FROM account WHERE id = $1").bind(account_id.cast_signed())
+        }
+        // Updating counts as a changed row even if the account is in the group already.
+        Change::SetMembership { account_id, group_id, member: true } => sqlx::query(
+            "INSERT INTO membership (account_id, group_id) VALUES ($1, $2)
+             ON CONFLICT (account_id, group_id) DO UPDATE SET group_id = excluded.group_id",
+        )
+        .bind(account_id.cast_signed())
+        .bind(group_id.cast_signed()),
+        Change::SetMembership { account_id, group_id, member: false } => {
+            sqlx::query("DELETE FROM membership WHERE account_id = $1 AND group_id = $2")
+                .bind(account_id.cast_signed())
+                .bind(group_id.cast_signed())
+        }
+        Change::RenameGroup { group_id, name } => {
+            sqlx::query("UPDATE user_group SET name = $2, name_key = $3 WHERE id = $1")
+                .bind(group_id.cast_signed())
+                .bind(name)
+                .bind(name.to_lowercase())
+        }
+        Change::DeleteGroup { group_id } => {
+            sqlx::query("DELETE FROM user_group WHERE id = $1").bind(group_id.cast_signed())
+        }
+        Change::RenameChannel { channel_id, name } => {
+            sqlx::query("UPDATE channel SET name = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(name)
+        }
+        Change::SetInherit { channel_id, inherit } => {
+            sqlx::query("UPDATE channel SET inherit = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(inherit)
+        }
+        Change::SetAfk { channel_id, afk } => {
+            // Apart, as the unique index is checked row by row.
+            if *afk {
+                sqlx::query("UPDATE channel SET afk = false WHERE afk AND id <> $1")
+                    .bind(channel_id.cast_signed())
+                    .execute(&mut *db)
+                    .await?;
+            }
+            sqlx::query("UPDATE channel SET afk = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(*afk)
+        }
+        Change::SetParent { channel_id, parent_id } => {
+            sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(parent_id.map(u32::cast_signed))
+        }
+        Change::DeleteChannel { channel_id } => {
+            sqlx::query("DELETE FROM channel WHERE id = $1").bind(channel_id.cast_signed())
+        }
+        Change::Unban { ban_id } => {
+            sqlx::query("DELETE FROM ban WHERE id = $1").bind(ban_id.cast_signed())
+        }
+        Change::SetRule { subject, channel_id, permission, allow } => {
+            let (group, account) = match subject {
+                Subject::Everyone => (None, None),
+                Subject::Group(id) => (Some(id.cast_signed()), None),
+                Subject::Account(id) => (None, Some(id.cast_signed())),
+            };
+            let channel = channel_id.map(u32::cast_signed);
+            // Replaced instead of updated: a conflict with missing values is not the same
+            // in both databases.
+            let removed = sqlx::query(
+                "DELETE FROM permission_rule
+                 WHERE group_id IS NOT DISTINCT FROM $1 AND account_id IS NOT DISTINCT FROM $2
+                     AND channel_id IS NOT DISTINCT FROM $3 AND permission = $4",
+            )
+            .bind(group)
+            .bind(account)
+            .bind(channel)
+            .bind(word(permission))
+            .execute(&mut *db)
+            .await?;
+            let Some(allow) = allow else {
+                return if removed.rows_affected() == 0 { Err(NOT_FOUND) } else { Ok(None) };
+            };
+            sqlx::query(
+                "INSERT INTO permission_rule (group_id, account_id, channel_id, permission, allow)
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(group)
+            .bind(account)
+            .bind(channel)
+            .bind(word(permission))
+            .bind(*allow)
+        }
+    };
+    if query.execute(db).await?.rows_affected() == 0 {
+        return Err(NOT_FOUND);
+    }
+    Ok(None)
+}
+
+pub(super) async fn record(
+    db: &mut Conn,
+    actor: Actor,
+    change: &Change,
+    access: &Access,
+) -> Result<(), sqlx::Error> {
+    let (actor_id, actor) = match actor {
+        Actor::Console => (None, "server console".to_owned()),
+        Actor::Guest => (None, "guest".to_owned()),
+        Actor::Account(id) => (Some(id.cast_signed()), account_name(access, id)),
+    };
+    let entry = serde_json::to_value(change).unwrap_or_default();
+    sqlx::query(
+        "INSERT INTO audit_log (actor_id, actor, action, target, details)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(actor_id)
+    .bind(actor)
+    .bind(entry["action"].as_str())
+    .bind(target(change, access))
+    .bind(Json(&entry["details"]))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Creates `names` if there are no channels at all, `afk_channel` among them for those who are
+/// away.
+pub(super) async fn first_channels(
+    db: &mut Conn,
+    names: &[String],
+    afk_channel: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    if !load(&mut *db).await?.channels.is_empty() {
+        return Ok(());
+    }
+    let mut afk = afk_channel;
+    for name in names {
+        // Only one of them, even if the name comes twice.
+        let is_afk = afk == Some(name.as_str());
+        if is_afk {
+            afk = None;
+        }
+        sqlx::query("INSERT INTO channel (name, afk) VALUES ($1, $2)")
+            .bind(name)
+            .bind(is_afk)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn password_hash(
+    db: &mut Conn,
+    account: AccountId,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT password_hash FROM account WHERE id = $1")
+        .bind(account.cast_signed())
+        .fetch_optional(db)
+        .await
+}
+
+pub(super) async fn audit_log(
+    db: &mut Conn,
+    before: Option<i64>,
+    limit: u32,
+) -> Result<Vec<AuditEntry>, sqlx::Error> {
+    type Row = (i64, i64, Option<i32>, String, String, String, Json<Value>);
+    let rows: Vec<Row> =
+        sqlx::query_as(AUDIT).bind(before).bind(i64::from(limit)).fetch_all(db).await?;
+    let entry = |(id, at, actor_id, actor, action, target, Json(details)): Row| AuditEntry {
+        id,
+        at,
+        actor_id,
+        actor,
+        action,
+        target,
+        details,
+    };
+    Ok(rows.into_iter().map(entry).collect())
+}
+
+/// All of a change but the transaction around it, which must keep out other changes.
+pub(super) async fn change(
+    db: &mut Conn,
+    actor: Actor,
+    change: &Change,
+) -> Result<(Option<u32>, Access), Refusal> {
+    let before = load(&mut *db).await?;
+    check(change, &before)?;
+    if !allowed(actor, change, &before) {
+        return Err(DENIED);
+    }
+    let id = apply(&mut *db, change).await?;
+    let after = load(&mut *db).await?;
+    if before.has_administrator() && !after.has_administrator() {
+        return Err(refuse(
+            ErrorCode::InvalidRequest,
+            "afterwards nobody could manage permissions any more",
+        ));
+    }
+    record(&mut *db, actor, change, &before).await?;
+    Ok((id, after))
+}

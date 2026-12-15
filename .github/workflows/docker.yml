@@ -26,22 +26,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and start with a database
+      - name: Build and start with SQLite
         env:
-          POSTGRES_PASSWORD: test
           OPENSPEAK_ADVERTISE_IP: 127.0.0.1
           OPENSPEAK_PASSWORD: test
         run: |
           docker compose up --detach --build
           curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9870/healthz
           curl --fail --silent --show-error http://127.0.0.1:9870/admin/ | grep --quiet '<title>'
+          # The password of the first account, shown in the log at the first start.
+          password=$(docker compose logs server | sed -n 's/.*Password: \([^ ]*\).*/\1/p' | head -n 1)
+          test -n "$password"
+          curl --fail --silent --show-error --output /dev/null --json "{\"name\": \"admin\", \"password\": \"$password\"}" \
+              http://127.0.0.1:9870/api/v1/login
           echo 'a long password' | docker compose exec --no-TTY server openspeak-server account add Alice --group Admin
           curl --fail --silent --show-error --output /dev/null --json '{"name": "Alice", "password": "a long password"}' \
+              http://127.0.0.1:9870/api/v1/login
+          docker compose down
+      - name: Build and start with PostgreSQL
+        env:
+          POSTGRES_PASSWORD: test
+          OPENSPEAK_DATABASE_URL: postgres://openspeak:test@db/openspeak
+          OPENSPEAK_ADVERTISE_IP: 127.0.0.1
+          OPENSPEAK_PASSWORD: test
+        run: |
+          docker compose --profile postgres up --detach
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9870/healthz
+          password=$(docker compose logs server | sed -n 's/.*Password: \([^ ]*\).*/\1/p' | head -n 1)
+          test -n "$password"
+          curl --fail --silent --show-error --output /dev/null --json "{\"name\": \"admin\", \"password\": \"$password\"}" \
               http://127.0.0.1:9870/api/v1/login
       - name: Show the logs
         if: failure()
         env:
-          POSTGRES_PASSWORD: test
           OPENSPEAK_ADVERTISE_IP: 127.0.0.1
           OPENSPEAK_PASSWORD: test
         run: docker compose logs

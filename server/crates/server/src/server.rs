@@ -151,9 +151,8 @@ impl Server {
             let server = Arc::downgrade(&server);
             tokio::spawn(async move {
                 loop {
-                    // Also continues after a lost connection (`None`), when changes may
-                    // have been missed.
-                    if let Err(e) = changes.try_recv().await {
+                    // Reloads also after an error, when changes may have been missed.
+                    if let Err(e) = changes.next().await {
                         warn!("waiting for the database: {e}");
                         tokio::time::sleep(Duration::from_secs(5)).await;
                         continue;

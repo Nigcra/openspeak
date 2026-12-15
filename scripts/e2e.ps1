@@ -14,7 +14,8 @@ $failed = $false
 function Test-Server([string]$Url, [string[]]$ServerArguments, [string[]]$ClientArguments, [switch]$ExpectRefusal) {
     Write-Host "--- $Url"
     $log = Join-Path $temp 'server.log'
-    $arguments = @('--listen', '127.0.0.1:19870', '--media-port', '19871', '--password', 'e2e') + $ServerArguments
+    $arguments = @('--listen', '127.0.0.1:19870', '--media-port', '19871', '--password', 'e2e', '--no-database',
+        '--file-port', '19872', '--relay-ports', '19880-19889') + $ServerArguments
     $process = Start-Process $server $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $log
     try {
         Start-Sleep -Seconds 1

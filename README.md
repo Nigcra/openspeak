@@ -10,8 +10,8 @@ its own voice server and native clients.
 
 - Voice server in Rust: one binary, channels, server password, optional TLS
 - Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
-- Accounts, groups, permissions per server and channel, bans and an audit log, stored in
-  PostgreSQL. Without a database, the server is a single program with guests only
+- Accounts, groups, permissions per server and channel, bans and an audit log, stored in an
+  SQLite file the server creates itself, or in PostgreSQL
 - Web interface for administration, in English and German, and an HTTP API
 - Permanent and temporary channels, also inside each other; moving, removing and banning people
 - Text messages in channels and between two people; the server keeps none of them
@@ -133,24 +133,35 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
 
 ## Accounts
 
-Accounts, permissions and permanent channels need PostgreSQL 15 or newer and an empty database:
+The server keeps accounts, permissions, bans and permanent channels in `openspeak.db`, an SQLite
+file in the folder it is started from. It creates the file at the first start, together with the
+account `admin` and a random password, which it shows once, in the console:
 
-```sh
-export OPENSPEAK_DATABASE_URL=postgres://user:password@localhost/openspeak
-openspeak-server account add Alice --group Admin   # asks for a password
-openspeak-server
+```
+================================================================
+ First start: created the account "admin" in the group Admin
+ Password: dGkJ5-R2fXM-WPbjw-Qqmnn
+ Log in at http://127.0.0.1:9870/ and change it there.
 ```
 
-Tables are created on their own. Alice can now log in with "I have an account on this server"
-and right-click channels and people to manage them. Everything else, such as accounts, groups
-and permissions, is at `http://127.0.0.1:9870/` in the browser, or `https://` with TLS.
-[docs/permissions.md](docs/permissions.md) explains how permissions work.
+Accounts, groups and permissions are managed at that address in the browser, or `https://` with
+TLS. In the desktop client, "I have an account on this server" logs in, and right-clicking
+channels and people manages them. [docs/permissions.md](docs/permissions.md) explains how
+permissions work.
 
-With Docker, [compose.yaml](compose.yaml) runs server and database together. The comment at its
-top says which settings it needs.
+- `--admin-name` chooses another name for the first account.
+- `openspeak-server account password admin` sets a new password, also while the server runs.
+  `openspeak-server account add Alice --group Admin` creates another account.
+- `--database-url sqlite://path/file.db` puts the file elsewhere. One file belongs to one server.
+- `--database-url postgres://user:password@host/database` uses PostgreSQL 15 or newer instead,
+  with an empty database at first. Tables are created on their own. To try this on Windows,
+  `scripts\postgres.ps1` downloads one into `.tools`, starts it and prints its URL.
+- `--no-database` keeps nothing: guests only, everybody may do everything, and the channels come
+  from `--channel` at every start. For trying things out.
 
-To try this on Windows without installing PostgreSQL, `scripts\postgres.ps1` downloads one into
-`.tools`, starts it and prints its URL.
+With Docker, [compose.yaml](compose.yaml) runs the server with its file in a volume, or with
+PostgreSQL. The comment at its top says which settings it needs; `docker compose logs server`
+shows the first password.
 
 Bots are created on the "Bots" page, or with `openspeak-server account bot Helper`, which prints
 the bot's key once. [docs/bots.md](docs/bots.md) shows how to write one.
@@ -166,8 +177,8 @@ cd server && cargo test                 # includes real WebRTC sessions
 [GitHub Actions](.github/workflows) runs these tests as well: server and web interface on Linux,
 the client on Linux and, for pull requests, version tags and on demand, on Windows.
 
-Tests with a database are skipped unless `OPENSPEAK_TEST_DATABASE_URL` is set, see
-`server/crates/server/tests/database.rs`.
+Tests with a database run against SQLite, and against PostgreSQL as well if
+`OPENSPEAK_TEST_DATABASE_URL` is set, see `server/crates/server/tests/database.rs`.
 
 ```powershell
 scripts\test-server.ps1                 # server tests, including those with a database

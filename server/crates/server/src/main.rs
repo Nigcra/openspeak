@@ -7,7 +7,7 @@ use anyhow::{Context, ensure};
 use axum_server::tls_rustls::RustlsConfig;
 use clap::{Parser, Subcommand};
 use openspeak_server::access::Access;
-use openspeak_server::store::{Actor, Change, Store};
+use openspeak_server::store::{self, Actor, Change, Store};
 use openspeak_server::{Config, FileRelay, app, detect_ip, new_bot_key, password};
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
@@ -19,10 +19,20 @@ use tracing_subscriber::EnvFilter;
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
-    /// PostgreSQL 15 or newer, as postgres://user:password@host/database. Enables
-    /// accounts, permissions, bans and permanent channels
-    #[arg(long, env = "OPENSPEAK_DATABASE_URL", hide_env_values = true, global = true)]
-    database_url: Option<String>,
+    /// Where accounts, permissions, bans and channels are kept: an SQLite file as
+    /// sqlite://path/file.db, created if missing, or PostgreSQL 15 or newer as
+    /// postgres://user:password@host/database
+    #[arg(long, env = "OPENSPEAK_DATABASE_URL", hide_env_values = true, global = true,
+        default_value = store::DEFAULT_URL)]
+    database_url: String,
+    /// Keeps nothing: no accounts and no web interface, everybody may do everything, channels
+    /// come from --channel at every start. For trying out and tests
+    #[arg(long, env = "OPENSPEAK_NO_DATABASE", global = true)]
+    no_database: bool,
+    /// Name of the account that is created with a random password at the first start, when
+    /// there are no accounts yet
+    #[arg(long, env = "OPENSPEAK_ADMIN_NAME", default_value = "admin")]
+    admin_name: String,
     /// TCP address for signaling (WebSocket, /healthz, /metrics)
     #[arg(long, env = "OPENSPEAK_LISTEN", default_value = "127.0.0.1:9870")]
     listen: SocketAddr,
@@ -131,6 +141,56 @@ fn parse_ports(text: &str) -> Result<Ports, String> {
     Ok(Ports(Some(first..=last)))
 }
 
+/// Creates an administrator with a random password if there are no accounts at all, and shows
+/// the password once, only here.
+async fn first_admin(
+    store: &Store,
+    name: &str,
+    listen: &SocketAddr,
+    tls: bool,
+) -> anyhow::Result<()> {
+    let access = store.load().await?;
+    if !access.accounts.is_empty() {
+        return Ok(());
+    }
+    let groups = access.groups.iter().filter(|(_, g)| g.eq_ignore_ascii_case("admin"));
+    let secret = new_password();
+    let change = Change::CreateAccount {
+        name: name.to_owned(),
+        password_hash: password::hash(&secret).await?,
+        groups: groups.map(|(id, _)| *id).collect(),
+    };
+    store.change(Actor::Console, &change).await?;
+    let host =
+        if listen.ip().is_unspecified() { "127.0.0.1".to_owned() } else { listen.ip().to_string() };
+    let scheme = if tls { "https" } else { "http" };
+    let line = "=".repeat(64);
+    println!(
+        "\n{line}\n First start: created the account \"{name}\" in the group Admin\n \
+         Password: {secret}\n Log in at {scheme}://{host}:{}/ and change it there.\n \
+         This password is shown only now. A new one: openspeak-server account password {name}\n\
+         {line}\n",
+        listen.port()
+    );
+    Ok(())
+}
+
+/// Random, easy to type and to read out: no letters that look alike.
+fn new_password() -> String {
+    const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut random = [0u8; 20];
+    getrandom::fill(&mut random).expect("the system has random numbers");
+    let letters = random.iter().map(|b| LETTERS[usize::from(*b) % LETTERS.len()] as char);
+    let mut password = String::new();
+    for (i, letter) in letters.enumerate() {
+        if i > 0 && i % 5 == 0 {
+            password.push('-');
+        }
+        password.push(letter);
+    }
+    password
+}
+
 async fn manage_accounts(store: &Store, command: AccountCommand) -> anyhow::Result<()> {
     let access = store.load().await?;
     match command {
@@ -218,13 +278,17 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     ensure!(args.password.as_deref() != Some(""), "the password must not be empty");
     let afk_channel = Some(args.afk_channel.clone()).filter(|name| !name.is_empty());
-    let store = match &args.database_url {
-        Some(url) => Some(Store::open(url, &args.channels, afk_channel.as_deref()).await?),
-        None => None,
+    let store = if args.no_database {
+        None
+    } else {
+        Some(Store::open(&args.database_url, &args.channels, afk_channel.as_deref()).await?)
     };
     if let Some(Command::Account(command)) = args.command {
-        let store = store.context("accounts need --database-url or OPENSPEAK_DATABASE_URL")?;
+        let store = store.context("accounts need a database, not --no-database")?;
         return manage_accounts(&store, command).await;
+    }
+    if let Some(store) = &store {
+        first_admin(store, &args.admin_name, &args.listen, args.tls_cert.is_some()).await?;
     }
 
     let ip = args.listen.ip();

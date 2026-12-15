@@ -267,11 +267,14 @@ private:
             environment.insert(QStringLiteral("OPENSPEAK_DATABASE_URL"), database);
         server_.setProcessEnvironment(environment);
         server_.setProcessChannelMode(QProcess::MergedChannels);
-        server_.start(serverProgram(),
-                      {"--listen", QStringLiteral("127.0.0.1:%1").arg(port_), "--media-port", "0",
-                       "--password", "pw", "--name", "Testserver <b>", "--channel", "Lobby",
-                       "--channel", "Talk", "--afk-channel", "Talk", "--file-port", "0",
-                       "--relay-ports", QStringLiteral("%1-%2").arg(port_ + 1).arg(port_ + 20)});
+        QStringList arguments{"--listen", QStringLiteral("127.0.0.1:%1").arg(port_), "--media-port", "0",
+                              "--password", "pw", "--name", "Testserver <b>", "--channel", "Lobby",
+                              "--channel", "Talk", "--afk-channel", "Talk", "--file-port", "0",
+                              "--relay-ports", QStringLiteral("%1-%2").arg(port_ + 1).arg(port_ + 20)};
+        // Otherwise the server would create a database file wherever the test runs.
+        if (database.isEmpty())
+            arguments << QStringLiteral("--no-database");
+        server_.start(serverProgram(), arguments);
         QVERIFY(server_.waitForReadyRead(10000));
         QTRY_VERIFY_WITH_TIMEOUT(server_.readAll().contains("listening") || server_.state() == QProcess::Running, 5000);
         QTest::qWait(300);

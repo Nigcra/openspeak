@@ -30,3 +30,6 @@ aqtinstall.log
 __pycache__/
 /bots/python/build/
 *.egg-info/
+# The server's database, if it is started from a folder in here.
+openspeak.db
+openspeak.db-*

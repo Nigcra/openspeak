@@ -1,7 +1,8 @@
-//! Accounts, permissions, moderation and the HTTP API against a real PostgreSQL.
+//! Accounts, permissions, moderation and the HTTP API, each against SQLite and PostgreSQL.
 //!
-//! Needs the URL of a server in `OPENSPEAK_TEST_DATABASE_URL`, with the right to create
-//! databases; `scripts/test-server.ps1` provides one. Every test uses a database of its own.
+//! SQLite always works. PostgreSQL needs the URL of a server in `OPENSPEAK_TEST_DATABASE_URL`,
+//! with the right to create databases; `scripts/test-server.ps1` provides one. Every test uses a
+//! database of its own.
 
 mod common;
 
@@ -19,22 +20,73 @@ use tokio::net::TcpStream;
 
 const PASSWORD: &str = "correct horse";
 
+#[derive(Clone, Copy)]
+enum Kind {
+    Sqlite,
+    Postgres,
+}
+
+/// Runs each test once for each database, in modules named after the test.
+macro_rules! both {
+    ($($test:ident),* $(,)?) => {$(
+        mod $test {
+            #[tokio::test]
+            async fn sqlite() {
+                super::$test(super::Kind::Sqlite).await;
+            }
+
+            #[tokio::test]
+            async fn postgres() {
+                super::$test(super::Kind::Postgres).await;
+            }
+        }
+    )*};
+}
+
+both!(
+    names_of_accounts_are_protected,
+    moderators_throw_out_guests_but_not_admins,
+    changed_permissions_take_effect_at_once,
+    nobody_can_raise_their_own_rights,
+    subchannels_belong_to_the_channel_around_them,
+    channels_survive_a_restart,
+    changes_by_the_command_line_reach_a_running_server,
+    one_channel_is_for_those_who_are_away,
+    new_databases_get_the_afk_channel,
+    bots_play_sound_to_their_channel,
+    bots_log_in_with_keys,
+);
+
 struct Database {
+    kind: Kind,
+    /// The PostgreSQL server, or the folder of the SQLite file.
     server: String,
     name: String,
 }
 
 impl Database {
-    async fn create() -> Option<Self> {
-        let Ok(server) = std::env::var("OPENSPEAK_TEST_DATABASE_URL") else {
-            eprintln!("skipped: OPENSPEAK_TEST_DATABASE_URL is not set");
-            return None;
-        };
+    async fn create(kind: Kind) -> Option<Self> {
         let mut random = [0; 8];
         getrandom::fill(&mut random).unwrap();
         let name = format!("openspeak_test_{:016x}", u64::from_ne_bytes(random));
-        let this = Self { server, name };
-        this.run(format!("CREATE DATABASE {}", this.name)).await;
+        let server = match kind {
+            Kind::Sqlite => {
+                let folder = std::env::temp_dir().join(&name);
+                std::fs::create_dir_all(&folder).unwrap();
+                folder.to_string_lossy().replace('\\', "/")
+            }
+            Kind::Postgres => {
+                let Ok(server) = std::env::var("OPENSPEAK_TEST_DATABASE_URL") else {
+                    eprintln!("skipped: OPENSPEAK_TEST_DATABASE_URL is not set");
+                    return None;
+                };
+                server
+            }
+        };
+        let this = Self { kind, server, name };
+        if let Kind::Postgres = kind {
+            this.run(format!("CREATE DATABASE {}", this.name)).await;
+        }
         Some(this)
     }
 
@@ -49,12 +101,21 @@ impl Database {
     }
 
     fn url(&self) -> String {
-        let (base, _) = self.server.rsplit_once('/').unwrap();
-        format!("{base}/{}", self.name)
+        match self.kind {
+            Kind::Sqlite => format!("sqlite://{}/test.db", self.server),
+            Kind::Postgres => {
+                let (base, _) = self.server.rsplit_once('/').unwrap();
+                format!("{base}/{}", self.name)
+            }
+        }
     }
 
     async fn drop(self) {
-        self.run(format!("DROP DATABASE {} WITH (FORCE)", self.name)).await;
+        match self.kind {
+            // Servers of the test may still have the file open; the folder is temporary anyway.
+            Kind::Sqlite => drop(std::fs::remove_dir_all(&self.server)),
+            Kind::Postgres => self.run(format!("DROP DATABASE {} WITH (FORCE)", self.name)).await,
+        }
     }
 }
 
@@ -144,9 +205,8 @@ fn error_code(message: ServerMessage) -> ErrorCode {
     }
 }
 
-#[tokio::test]
-async fn names_of_accounts_are_protected() {
-    let Some(db) = Database::create().await else { return };
+async fn names_of_accounts_are_protected(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     let id = account(&store, "Jörg", None).await;
     let server = start_server_with(Some("guests"), Some(store)).await;
@@ -172,9 +232,8 @@ async fn names_of_accounts_are_protected() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn moderators_throw_out_guests_but_not_admins() {
-    let Some(db) = Database::create().await else { return };
+async fn moderators_throw_out_guests_but_not_admins(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Admin", Some("Admin")).await;
     account(&store, "Mod", Some("Moderator")).await;
@@ -232,9 +291,8 @@ async fn moderators_throw_out_guests_but_not_admins() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn changed_permissions_take_effect_at_once() {
-    let Some(db) = Database::create().await else { return };
+async fn changed_permissions_take_effect_at_once(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Admin", Some("Admin")).await;
     let id = account(&store, "Member", None).await;
@@ -315,9 +373,8 @@ async fn changed_permissions_take_effect_at_once() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn nobody_can_raise_their_own_rights() {
-    let Some(db) = Database::create().await else { return };
+async fn nobody_can_raise_their_own_rights(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     let admin_id = account(&store, "Admin", Some("Admin")).await;
     let helper_id = account(&store, "Helper", None).await;
@@ -396,9 +453,10 @@ async fn nobody_can_raise_their_own_rights() {
 
 #[tokio::test]
 async fn permissions_added_later_start_out_like_speaking() {
-    let Some(db) = Database::create().await else { return };
+    // About the migrations of PostgreSQL. SQLite started with all of them in one.
+    let Some(db) = Database::create(Kind::Postgres).await else { return };
     // The state before text messages existed.
-    let mut old = sqlx::migrate!();
+    let mut old = sqlx::migrate!("migrations/postgres");
     old.migrations = old.migrations[..1].to_vec().into();
     let pool = sqlx::PgPool::connect(&db.url()).await.unwrap();
     old.run(&pool).await.unwrap();
@@ -430,9 +488,8 @@ async fn permissions_added_later_start_out_like_speaking() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn subchannels_belong_to_the_channel_around_them() {
-    let Some(db) = Database::create().await else { return };
+async fn subchannels_belong_to_the_channel_around_them(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Admin", Some("Admin")).await;
     let id = account(&store, "Member", None).await;
@@ -552,9 +609,8 @@ async fn subchannels_belong_to_the_channel_around_them() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn channels_survive_a_restart() {
-    let Some(db) = Database::create().await else { return };
+async fn channels_survive_a_restart(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Mod", Some("Moderator")).await;
     let server = start_server_with(None, Some(store)).await;
@@ -601,9 +657,8 @@ async fn channels_survive_a_restart() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn changes_by_the_command_line_reach_a_running_server() {
-    let Some(db) = Database::create().await else { return };
+async fn changes_by_the_command_line_reach_a_running_server(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let server = start_server_with(None, Some(db.open().await)).await;
     let mut guest = Signaling::open(server).await;
     guest.login("guest", None).await;
@@ -632,9 +687,8 @@ async fn changes_by_the_command_line_reach_a_running_server() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn one_channel_is_for_those_who_are_away() {
-    let Some(db) = Database::create().await else { return };
+async fn one_channel_is_for_those_who_are_away(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Mod", Some("Moderator")).await;
     account(&store, "Member", None).await;
@@ -683,9 +737,8 @@ async fn one_channel_is_for_those_who_are_away() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn new_databases_get_the_afk_channel() {
-    let Some(db) = Database::create().await else { return };
+async fn new_databases_get_the_afk_channel(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let channels = ["Lobby".to_owned(), "Talk".to_owned(), "AFK".to_owned()];
     let store = Store::open(&db.url(), &channels, Some("AFK")).await.unwrap();
     assert_eq!(store.load().await.unwrap().afk_channel(), Some(3));
@@ -710,9 +763,8 @@ async fn bot_message(server: SocketAddr, key: &str, body: Value) -> (u16, Value)
     (status, serde_json::from_str(body).unwrap_or(Value::Null))
 }
 
-#[tokio::test]
-async fn bots_play_sound_to_their_channel() {
-    let Some(db) = Database::create().await else { return };
+async fn bots_play_sound_to_their_channel(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Admin", Some("Admin")).await;
     let server = start_server_with(None, Some(store)).await;
@@ -759,9 +811,8 @@ async fn bots_play_sound_to_their_channel() {
     db.drop().await;
 }
 
-#[tokio::test]
-async fn bots_log_in_with_keys() {
-    let Some(db) = Database::create().await else { return };
+async fn bots_log_in_with_keys(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
     account(&store, "Admin", Some("Admin")).await;
     account(&store, "Member", None).await;
@@ -897,4 +948,80 @@ async fn bots_log_in_with_keys() {
     assert!(actions.contains(&json!("create_bot")) && actions.contains(&json!("renew_bot_key")));
     assert!(!log.to_string().contains("key_hash"), "the key stays secret: {log}");
     db.drop().await;
+}
+
+#[tokio::test]
+async fn the_first_start_creates_an_administrator() {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let folder =
+        std::env::temp_dir().join(format!("openspeak_first_{:016x}", u64::from_ne_bytes(random)));
+    std::fs::create_dir_all(&folder).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let server = SocketAddr::from(([127, 0, 0, 1], port));
+
+    let mut first = std::process::Command::new(env!("CARGO_BIN_EXE_openspeak-server"))
+        .current_dir(&folder)
+        .env_remove("OPENSPEAK_DATABASE_URL")
+        .args(["--listen", &server.to_string(), "--media-port", "0", "--no-files"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut shown = String::new();
+    {
+        use std::io::BufRead;
+        let mut stdout = std::io::BufReader::new(first.stdout.as_mut().unwrap());
+        while !shown.contains("change it there") {
+            assert_ne!(stdout.read_line(&mut shown).unwrap(), 0, "the server ended: {shown}");
+        }
+    }
+    assert!(folder.join("openspeak.db").exists(), "the database is next to it");
+    let password = shown
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Password: "))
+        .expect("a password is shown")
+        .to_owned();
+    assert!(password.len() >= 20, "{password}");
+
+    // Listening may take a moment after the password was shown.
+    let mut api = Api { server, token: String::new() };
+    let login = json!({ "name": "admin", "password": password });
+    let mut answer = (0, Value::Null);
+    for _ in 0..50 {
+        if TcpStream::connect(server).await.is_ok() {
+            answer = api.call("POST", "/login", login.clone()).await;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(answer.0, 200, "{}", answer.1);
+    api.token = answer.1["token"].as_str().unwrap().to_owned();
+    let me = api.get("/me").await;
+    assert!(me["permissions"].as_array().unwrap().contains(&json!("manage_permissions")), "{me}");
+    first.kill().unwrap();
+    first.wait().unwrap();
+
+    // Once there is an account, nothing is created or shown any more. The log goes to the
+    // console as well, after anything shown at the start.
+    let mut second = std::process::Command::new(env!("CARGO_BIN_EXE_openspeak-server"))
+        .current_dir(&folder)
+        .env_remove("OPENSPEAK_DATABASE_URL")
+        .args(["--listen", &server.to_string(), "--media-port", "0", "--no-files"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut printed = String::new();
+    {
+        use std::io::BufRead;
+        let mut stdout = std::io::BufReader::new(second.stdout.as_mut().unwrap());
+        while !printed.contains("listening") {
+            assert_ne!(stdout.read_line(&mut printed).unwrap(), 0, "the server ended: {printed}");
+        }
+    }
+    second.kill().unwrap();
+    second.wait().unwrap();
+    assert!(!printed.contains("First start"), "{printed}");
+    drop(std::fs::remove_dir_all(&folder));
 }
