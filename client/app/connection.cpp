@@ -289,30 +289,49 @@ bool Connection::mayWatch(const User& user) const {
            own->channelId == user.channelId;
 }
 
-void Connection::watch(std::optional<std::uint32_t> sessionId) {
-    if (sessionId == watching_)
+void Connection::watch(std::uint32_t sessionId) {
+    if (isWatching(sessionId))
         return;
+    while (!watching_.empty() && static_cast<int>(watching_.size()) >= std::max(1, server_.maxWatched))
+        watching_.erase(watching_.begin());
+    watching_.push_back(sessionId);
+    sendWatching();
+}
+
+void Connection::stopWatching(std::uint32_t sessionId) {
+    if (std::erase(watching_, sessionId) > 0)
+        sendWatching();
+}
+
+void Connection::stopWatching() {
+    if (!watching_.empty()) {
+        watching_.clear();
+        sendWatching();
+    }
+}
+
+void Connection::sendWatching() {
     if (session_)
-        session_->watch(sessionId);
-    watching_ = sessionId;
+        session_->watch(watching_);
     Q_EMIT watchingChanged();
 }
 
 /// Notices what the server has already ended.
 void Connection::checkWatching() {
-    if (!watching_)
-        return;
-    const auto user = server_.users.find(*watching_);
-    if (user != server_.users.end() && mayWatch(user->second))
-        return;
-    watching_.reset();
-    Q_EMIT watchingChanged();
+    const auto ended = std::erase_if(watching_, [this](std::uint32_t id) {
+        const auto user = server_.users.find(id);
+        return user == server_.users.end() || !mayWatch(user->second);
+    });
+    if (ended > 0)
+        Q_EMIT watchingChanged();
 }
 
 void Connection::endScreens() {
     endSharing();
-    if (std::exchange(watching_, std::nullopt))
+    if (!watching_.empty()) {
+        watching_.clear();
         Q_EMIT watchingChanged();
+    }
 }
 
 /// Called on another thread. Pictures that the user interface has no time for are skipped.
@@ -322,20 +341,21 @@ void Connection::onPicture(std::uint32_t sharer, const VideoFrame& frame) {
         return;
     toBgra(frame, image.bits(), static_cast<std::size_t>(image.bytesPerLine()));
     const std::lock_guard lock{pictureMutex_};
-    const bool underway = picture_.has_value();
-    picture_ = {sharer, std::move(image)};
+    const bool underway = !pictures_.empty();
+    pictures_[sharer] = std::move(image);
     if (underway)
         return;
     QMetaObject::invokeMethod(
         this,
         [this] {
-            std::optional<Picture> picture;
+            std::map<std::uint32_t, QImage> pictures;
             {
                 const std::lock_guard taking{pictureMutex_};
-                picture = std::exchange(picture_, std::nullopt);
+                pictures = std::exchange(pictures_, {});
             }
-            if (picture && picture->sharer == watching_)
-                Q_EMIT pictureArrived(picture->image);
+            for (const auto& [sharer, image] : pictures)
+                if (isWatching(sharer))
+                    Q_EMIT pictureArrived(sharer, image);
         },
         Qt::QueuedConnection);
 }

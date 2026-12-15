@@ -2,6 +2,7 @@
 #include <QIcon>
 #include <QImageReader>
 #include <QLibraryInfo>
+#include <QSettings>
 #include <QTranslator>
 
 #include <cstdio>
@@ -52,12 +53,23 @@ int crashOnPurpose(const char* how) {
     return 0;
 }
 
+/// The size of everything in the window, chosen in the settings. Qt takes it only before it starts,
+/// and only if nobody set it from outside.
+void applyScale() {
+    if (qEnvironmentVariableIsSet("QT_SCALE_FACTOR"))
+        return;
+    const int percent = QSettings{}.value(QStringLiteral("view/scalePercent"), 100).toInt();
+    if (percent != 100 && percent >= 50 && percent <= 300)
+        qputenv("QT_SCALE_FACTOR", QByteArray::number(percent / 100.0));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    QApplication app{argc, argv};
     QApplication::setOrganizationName(QStringLiteral("OpenSpeak"));
     QApplication::setApplicationName(QStringLiteral("OpenSpeak"));
+    applyScale();
+    QApplication app{argc, argv};
     QApplication::setApplicationVersion(QStringLiteral(OPENSPEAK_VERSION));
     QApplication::setWindowIcon(QIcon{QStringLiteral(":/icons/openspeak.svg")});
     if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
@@ -76,6 +88,7 @@ int main(int argc, char** argv) {
 
     openspeak::app::MainWindow window;
     window.show();
+    openspeak::app::watchForHangs();
     window.askAboutCrashes(openspeak::app::newCrashReports(openspeak::app::logFolder()));
     const int result = QApplication::exec();
     openspeak::log::info("OpenSpeak ended");

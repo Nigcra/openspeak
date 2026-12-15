@@ -18,7 +18,9 @@ its own voice server and native clients.
 - Permanent and temporary channels, also inside each other; moving, removing and banning people
 - Text messages in channels and between two people; the server keeps none of them
 - Whispering to chosen people or channels while a key is held, without the own channel hearing it
-- Screen sharing: whole screens or single windows, for those in the channel who want to watch
+- Screen sharing: whole screens or single windows at up to 60 frames per second and 1440p, for
+  those in the channel who want to watch; up to four at once, side by side or in windows of
+  their own
 - Files directly between clients, encrypted from end to end; through the server's relay when
   there is no direct way, and never stored there
 - Away detection: whoever leaves the computer alone for a while is shown as away and moved to
@@ -28,7 +30,9 @@ its own voice server and native clients.
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
 - Echo cancellation, noise suppression and automatic volume
 - Desktop client (Qt 6, English and German): channels, who is speaking, volume per person,
-  settings, automatic reconnecting. A command line client exists as well.
+  settings, automatic reconnecting, a list of recent and favorite servers, sounds for coming,
+  going and messages, keys for muting the microphone and the sound in every program, and a
+  size for the window and its text. A command line client exists as well.
 - Bots: accounts that log in with a key, with a Python library and examples, and an HTTP request
   for scripts that only want to write something. Bots can play music, which clients play in
   stereo

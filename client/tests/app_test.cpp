@@ -68,6 +68,7 @@
 #include "app/screen_window.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
+#include "app/sounds.hpp"
 #include "app/share_dialog.hpp"
 #include "app/updates.hpp"
 #include "core/audio_engine.hpp"
@@ -346,6 +347,43 @@ private Q_SLOTS:
         QCOMPARE(loaded.microphonePercent, 150);
     }
 
+    void serversAreRemembered() {
+        Settings s;
+        const auto at = [](const QString& host) { return ServerAddress{host, false, {}}; };
+        s.remember(at(QStringLiteral("one")));
+        s.remember(at(QStringLiteral("two")));
+        const auto hosts = [&s] {
+            QStringList list;
+            for (const auto& server : s.servers)
+                list << server.address.host;
+            return list;
+        };
+        QCOMPARE(hosts(), QStringList({QStringLiteral("two"), QStringLiteral("one")}));
+
+        // A favorite keeps its place at the top, the others come after it, the latest first.
+        s.servers[0].favorite = true;
+        s.servers[0].name = QStringLiteral("Ours");
+        s.remember(at(QStringLiteral("three")));
+        s.remember(at(QStringLiteral("ONE")));
+        s.remember(at(QStringLiteral("TWO")));
+        QCOMPARE(hosts(), QStringList({QStringLiteral("TWO"), QStringLiteral("ONE"), QStringLiteral("three")}));
+        QVERIFY(s.servers[0].favorite);
+        QCOMPARE(s.servers[0].name, QStringLiteral("Ours"));
+
+        // Only so many of the others, and none of the favorites, are forgotten.
+        for (int i = 0; i < 20; ++i)
+            s.remember(at(QStringLiteral("host%1").arg(i)));
+        QCOMPARE(s.servers.size(), 1 + Settings::kRecentServers);
+        QCOMPARE(s.servers[0].address.host, QStringLiteral("TWO"));
+        QCOMPARE(s.servers[1].address.host, QStringLiteral("host19"));
+
+        s.save();
+        const auto loaded = Settings::load();
+        QCOMPARE(loaded.servers.size(), s.servers.size());
+        QVERIFY(loaded.servers[0].favorite);
+        QCOMPARE(loaded.servers[0].name, QStringLiteral("Ours"));
+    }
+
     void mistakesAreExplained() {
         Window w;
         picture(w, QStringLiteral("1-connect"));
@@ -367,10 +405,16 @@ private Q_SLOTS:
         b.login(port_, QStringLiteral("<i>Ben</i>"));
         QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
         QTRY_VERIFY(a.tree().contains(QStringLiteral("<i>Ben</i>")));
+        using Kind = Sounds::Kind;
+        QTRY_VERIFY(a.sounds().lastPlayed() == Kind::Joined || a.sounds().lastPlayed() == Kind::Entered);
+        QVERIFY(b.sounds().lastPlayed() == Kind::Connected);
 
         b.connection().join(2);
         QTRY_VERIFY(a.tree().endsWith(QStringLiteral("Talk: <i>Ben</i>")));
+        QTRY_VERIFY(a.sounds().lastPlayed() == Kind::Departed);
+        QTRY_VERIFY(b.sounds().lastPlayed() == Kind::Moved);
         b.get<QPushButton>("microphone")->click();
+        QVERIFY(b.sounds().lastPlayed() == Kind::MicrophoneOff);
         QTRY_VERIFY(a.connection().server().users.rbegin()->second.muted);
         QVERIFY(b.connection().muted());
         b.get<QPushButton>("sound")->click();
@@ -389,6 +433,7 @@ private Q_SLOTS:
 
         b.connection().close();
         QTRY_VERIFY(!a.tree().contains(QStringLiteral("Ben")));
+        QTRY_VERIFY(a.sounds().lastPlayed() == Kind::Left);
         QVERIFY(a.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("<i>Ben</i>")));
         QVERIFY(b.error().isEmpty());
     }
@@ -811,6 +856,16 @@ private Q_SLOTS:
             }
             return heard;
         };
+        // Sounds about people coming would be heard as well: none from now on, and those waiting
+        // are played away.
+        for (auto* w : {&b, &c}) {
+            auto quiet = w->settings();
+            quiet.soundPercent = 0;
+            w->sounds().apply(quiet);
+            std::vector<float> away(kSampleRate / 100);
+            for (int i = 0; i < 100; ++i)
+                w->audio().engine().render(away);
+        }
         QCOMPARE(speak({&b, &c}, 40), QList<bool>({false, true}));
 
         auto* bar = a.get<QLabel>("whisperText")->parentWidget();
@@ -904,7 +959,7 @@ private Q_SLOTS:
         QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
                           {tree->viewport()->width() - 10,
                            tree->visualItemRect(b.item(QStringLiteral("Anna"))).center().y()});
-        QVERIFY(b.connection().watching().has_value() && b.screenWindow().isVisible());
+        QVERIFY(!b.connection().watching().empty() && b.screenWindow().isVisible());
         picture(b.screenWindow(), QStringLiteral("22-screen-waiting"));
         paint({200, 220, 250});
         QTRY_VERIFY(sees({200, 220, 250}));
@@ -919,7 +974,7 @@ private Q_SLOTS:
 
         // Closing the window ends it for the watcher.
         b.screenWindow().close();
-        QVERIFY(!b.connection().watching());
+        QVERIFY(b.connection().watching().empty());
         QTRY_VERIFY(a.connection().watchers().empty() && !a.connection().screen().wanted());
 
         // Sharing something else right away, which must not be taken for the end.
@@ -938,7 +993,7 @@ private Q_SLOTS:
         // It ends for both when the sharer leaves the channel.
         a.connection().join(2);
         QTRY_VERIFY(!a.connection().sharing() && bar->isHidden());
-        QTRY_VERIFY(!b.connection().watching() && !b.screenWindow().isVisible());
+        QTRY_VERIFY(b.connection().watching().empty() && !b.screenWindow().isVisible());
         QVERIFY(b.item(QStringLiteral("Anna"))->icon(1).isNull());
 
         // And when the connection does.
@@ -950,6 +1005,83 @@ private Q_SLOTS:
         a.connection().close();
         QTRY_VERIFY(!b.screenWindow().isVisible());
         QVERIFY(!a.connection().sharing());
+    }
+
+    void severalScreensAreWatched() {
+        Window a, b, c;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        c.login(port_, QStringLiteral("Carla"));
+        for (auto* w : {&a, &b, &c})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        QTRY_VERIFY(c.item(QStringLiteral("Anna")) && c.item(QStringLiteral("Ben")));
+        QVERIFY(c.connection().maxWatched() >= 2);
+        if (!c.settings().screensTogether)
+            c.screenWindow().togetherRequested(true);
+
+        // Each paints its own color, which tells them apart at the other end.
+        const auto submit = [](Window& w, const QColor& color) {
+            QImage desk{640, 360, QImage::Format_RGB32};
+            desk.fill(color);
+            w.connection().screen().submit(desk.constBits(), static_cast<std::size_t>(desk.bytesPerLine()),
+                                           desk.width(), desk.height());
+        };
+        const auto looksLike = [](const QImage& picture, const QColor& color) {
+            if (picture.isNull())
+                return false;
+            const auto seen = picture.pixelColor(10, 10);
+            return qAbs(seen.red() - color.red()) < 12 && qAbs(seen.green() - color.green()) < 12 &&
+                   qAbs(seen.blue() - color.blue()) < 12;
+        };
+        const QColor red{220, 60, 60}, blue{60, 90, 220};
+        a.connection().startSharing({});
+        b.connection().startSharing({});
+        QTRY_VERIFY(c.connection().mayWatch(*a.connection().self()) && c.connection().mayWatch(*b.connection().self()));
+        const auto anna = a.connection().self()->sessionId, ben = b.connection().self()->sessionId;
+        c.connection().watch(anna);
+        c.connection().watch(ben);
+        QCOMPARE(c.connection().watching().size(), 2u);
+        const auto both = [&] {
+            submit(a, red);
+            submit(b, blue);
+            return true;
+        };
+
+        // Side by side in one window.
+        QVERIFY(c.screenWindow().isVisible());
+        QCOMPARE(c.screenWindow().screens().size(), 2u);
+        QTRY_VERIFY_WITH_TIMEOUT(both() && looksLike(c.screenWindow().picture(anna), red) &&
+                                     looksLike(c.screenWindow().picture(ben), blue),
+                                 15000);
+        const auto tiles = c.screenWindow().tiles();
+        QVERIFY(!tiles[0].intersects(tiles[1]));
+        QTRY_VERIFY(a.connection().watchers().contains(c.connection().self()->sessionId) &&
+                    b.connection().watchers().contains(c.connection().self()->sessionId));
+        picture(c.screenWindow(), QStringLiteral("27-two-screens"));
+
+        // Each in a window of its own, and closing one ends only that.
+        c.screenWindow().togetherRequested(false);
+        QTRY_COMPARE(c.screenWindows().size(), 2u);
+        for (auto* window : c.screenWindows())
+            QCOMPARE(window->screens().size(), 1u);
+        QTRY_VERIFY_WITH_TIMEOUT(both() && looksLike(c.screenWindows()[1]->picture(), c.screenWindows()[1]->shows(anna) ? red : blue),
+                                 15000);
+        auto* annas = c.screenWindows()[0]->shows(anna) ? c.screenWindows()[0] : c.screenWindows()[1];
+        annas->close();
+        QVERIFY(c.connection().watching() == std::vector<std::uint32_t>{ben});
+        QTRY_VERIFY(a.connection().watchers().empty());
+        QVERIFY(!b.connection().watchers().empty());
+        QCOMPARE(c.screenWindows().size(), 1u);
+        c.screenWindow().togetherRequested(true);
+        QTRY_VERIFY(c.screenWindow().shows(ben));
+        QCOMPARE(c.screenWindows().size(), 1u);
+
+        // The symbol in the list turns a screen off again.
+        auto* tree = c.get<QTreeWidget>("tree");
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                          {tree->viewport()->width() - 10, tree->visualItemRect(c.item(QStringLiteral("Ben"))).center().y()});
+        QVERIFY(c.connection().watching().empty());
+        QTRY_VERIFY(!c.screenWindow().isVisible());
     }
 
     void shareWindow() {
@@ -1031,8 +1163,9 @@ private Q_SLOTS:
             seen = std::move(frame);
             ++count;
         });
-        sharer.setSinks([&](const auto& packet) { viewer.receiveVideo(packet); }, [](const auto&) {});
-        viewer.setSinks([](const auto&) {}, [&](const auto& packet) { sharer.receiveFeedback(packet); });
+        sharer.setSinks([&](std::span<const std::byte> packet) { viewer.receiveVideo(0, packet); }, {});
+        viewer.setSinks([](std::span<const std::byte>) {},
+                        {[&](std::span<const std::byte> packet) { sharer.receiveFeedback(packet); }});
         ScreenCapture capture{sharer};
         QSignalSpy failed{&capture, &ScreenCapture::failed};
         sharer.share({});
@@ -1221,7 +1354,7 @@ private Q_SLOTS:
                                                desk.width(), desk.height());
             }
             if (second % 60 == 40) {
-                b.connection().watch(std::nullopt);
+                b.connection().stopWatching();
                 a.connection().stopSharing();
             }
             if (second % 60 == 50) {
@@ -1573,7 +1706,7 @@ private Q_SLOTS:
         picture(dialog, QStringLiteral("6-settings"));
         QCOMPARE(dialog.findChild<QLabel*>(QStringLiteral("version"))->text(),
                  QStringLiteral("OpenSpeak " OPENSPEAK_VERSION));
-        dialog.findChildren<QCheckBox*>().first()->click();
+        dialog.findChild<QCheckBox*>(QStringLiteral("echoCancellation"))->click();
         QCOMPARE(changed.size(), 1);
         QVERIFY(!changed.first().first().value<Settings>().processing.echoCancellation);
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use openspeak_protocol::{OPUS_PAYLOAD_TYPE, SessionId, VP9_PAYLOAD_TYPE, WHISPERED};
+use openspeak_protocol::{MAX_WATCHED, OPUS_PAYLOAD_TYPE, SessionId, VP9_PAYLOAD_TYPE, WHISPERED};
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
@@ -60,9 +60,47 @@ struct Peer {
     screen_mid: Option<Mid>,
     screen_limiter: RateLimiter,
     keyframe_requested: Option<Instant>,
-    /// Where this client receives the screens of others.
-    view_mid: Option<Mid>,
+    /// Where this client receives the screens of others, one in each.
+    views: Vec<ViewSlot>,
+}
+
+struct ViewSlot {
+    mid: Mid,
     view: View,
+    /// Whose screen goes here. Kept while it is watched, so that the client can leave its
+    /// window where it is.
+    sharer: Option<SessionId>,
+}
+
+impl Peer {
+    /// The view that `sharer` goes to, chosen now if it has none: one that is free, or that
+    /// holds a screen not watched any more.
+    fn view_for(&mut self, sharer: SessionId, watching: &[SessionId]) -> Option<&mut View> {
+        let index = match self.views.iter().position(|v| v.sharer == Some(sharer)) {
+            Some(index) => index,
+            None => {
+                let free = self
+                    .views
+                    .iter()
+                    .position(|v| v.sharer.is_none_or(|s| !watching.contains(&s)))?;
+                let slot = &mut self.views[free];
+                slot.sharer = Some(sharer);
+                slot.view.restart();
+                free
+            }
+        };
+        Some(&mut self.views[index].view)
+    }
+
+    /// Lets views go whose screen is not watched any more.
+    fn forget_views(&mut self, watching: &[SessionId]) {
+        for slot in &mut self.views {
+            if slot.sharer.is_some_and(|s| !watching.contains(&s)) {
+                slot.sharer = None;
+                slot.view.restart();
+            }
+        }
+    }
 }
 
 struct RateLimiter {
@@ -174,14 +212,16 @@ impl Engine {
                 }
             }
             Command::SetRoute { session, route } => {
-                let watching = route.watching;
-                let before = self.routes.insert(session, route);
-                if watching != before.and_then(|r| r.watching) {
+                let watching = route.watching.clone();
+                let before =
+                    self.routes.insert(session, route).map(|r| r.watching).unwrap_or_default();
+                if watching != before {
                     if let Some(peer) = self.peers.get_mut(&session) {
-                        peer.view.restart();
+                        peer.forget_views(&watching);
                     }
-                    if let Some(sharer) = watching {
-                        self.request_keyframe(sharer, Instant::now()).await;
+                    // Each new one has to begin with a keyframe.
+                    for sharer in watching.iter().filter(|s| !before.contains(s)) {
+                        self.request_keyframe(*sharer, Instant::now()).await;
                     }
                 }
             }
@@ -239,8 +279,7 @@ impl Engine {
                 screen_mid: None,
                 screen_limiter: RateLimiter::video(self.max_screen_kbps, now),
                 keyframe_requested: None,
-                view_mid: None,
-                view: View::default(),
+                views: Vec::new(),
             },
         );
         Ok(answer.to_sdp_string())
@@ -429,16 +468,22 @@ impl Engine {
         let keyframe_start = starts_keyframe(&packet.payload);
         let (mut lost, mut waiting) = (Vec::new(), false);
         for (&viewer, peer) in &mut self.peers {
-            let watches = viewer != sharer
-                && peer.connected
-                && self
-                    .routes
-                    .get(&viewer)
-                    .is_some_and(|r| r.watching == Some(sharer) && r.channel == from.channel);
-            let Some(mid) = peer.view_mid.filter(|_| watches) else { continue };
-            let seq = peer.view.rewrite(sharer, *packet.seq_no, keyframe_start);
-            waiting |= peer.view.waiting();
+            let Some(route) = self.routes.get(&viewer).filter(|r| {
+                viewer != sharer && r.watching.contains(&sharer) && r.channel == from.channel
+            }) else {
+                continue;
+            };
+            if !peer.connected {
+                continue;
+            }
+            let Some(view) = peer.view_for(sharer, &route.watching) else { continue };
+            let seq = view.rewrite(sharer, *packet.seq_no, keyframe_start);
+            waiting |= view.waiting();
             let Some(seq) = seq else { continue };
+            let Some(mid) = peer.views.iter().find(|v| v.sharer == Some(sharer)).map(|v| v.mid)
+            else {
+                continue;
+            };
             let mut api = peer.rtc.direct_api();
             let Some(stream) = api.stream_tx_by_mid(mid, None) else { continue };
             stream.write_rtp(
@@ -567,11 +612,19 @@ async fn drive_peer(
                             s.suppress_nack(false);
                         }
                     }
-                    Direction::SendOnly => peer.view_mid = peer.view_mid.or(Some(m.mid)),
+                    Direction::SendOnly if peer.views.len() < MAX_WATCHED => {
+                        peer.views.push(ViewSlot {
+                            mid: m.mid,
+                            view: View::default(),
+                            sharer: None,
+                        });
+                    }
                     _ => {}
                 },
-                Event::KeyframeRequest(r) if peer.view_mid == Some(r.mid) => {
-                    peer.view.want_keyframe();
+                Event::KeyframeRequest(r) => {
+                    if let Some(slot) = peer.views.iter_mut().find(|v| v.mid == r.mid) {
+                        slot.view.want_keyframe();
+                    }
                 }
                 Event::RtpPacket(packet) => voice.push(packet),
                 _ => {}

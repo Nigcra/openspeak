@@ -13,8 +13,10 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <chrono>
 #include <string>
+#include <utility>
 
 #include "app/connect_page.hpp"
 #include "app/log_file.hpp"
@@ -33,8 +35,9 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       settings_{Settings::load()},
       audio_{useDevices},
       connection_{audio_},
+      sounds_{audio_, connection_},
+      font_{QApplication::font()},
       capture_{connection_.screen()},
-      screenWindow_{std::make_unique<ScreenWindow>()},
       pages_{new QStackedWidget},
       connectPage_{new ConnectPage{settings_}},
       serverPage_{new ServerPage{connection_, audio_}},
@@ -92,9 +95,12 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         serverPage_->log(tr("Your screen is not shared any more: %1").arg(reason));
     });
     connect(&connection_, &Connection::watchingChanged, this, &MainWindow::showWatching);
-    connect(&connection_, &Connection::pictureArrived, screenWindow_.get(), &ScreenWindow::setPicture);
-    connect(screenWindow_.get(), &ScreenWindow::closedByUser, this,
-            [this] { connection_.watch(std::nullopt); });
+    newScreenWindow();
+    connect(&connection_, &Connection::pictureArrived, this, [this](std::uint32_t sharer, const QImage& picture) {
+        pictures_[sharer] = picture;
+        for (const auto& window : screenWindows_)
+            window->setPicture(sharer, picture);
+    });
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
     connect(&audio_, &Audio::problem, serverPage_, &ServerPage::log);
@@ -120,6 +126,19 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
             serverPage_->log(away ? tr("Others see you as away now") : tr("You are back"));
     });
     connect(serverPage_, &ServerPage::awayRequested, &away_, &AwayDetector::setManual);
+    // The same as the buttons, from any program.
+    connect(&audio_, &Audio::muteKeyPressed, this, [this] {
+        if (connection_.state() == Connection::State::Online)
+            connection_.setMuted(!connection_.muted() && !connection_.deafened());
+    });
+    connect(&audio_, &Audio::deafenKeyPressed, this, [this] {
+        if (connection_.state() == Connection::State::Online)
+            connection_.setDeafened(!connection_.deafened());
+    });
+    connect(connectPage_, &ConnectPage::serversChanged, this, [this](const QList<SavedServer>& servers) {
+        settings_.servers = servers;
+        settings_.save();
+    });
 
     if (useDevices_)
         removeOldInstallers();
@@ -196,7 +215,7 @@ void MainWindow::askAboutCrashes(const QStringList& reports) {
     QTimer::singleShot(0, this, [this] {
         const auto answer = QMessageBox::question(
             this, tr("OpenSpeak crashed"),
-            tr("OpenSpeak crashed last time and wrote a report about it. If you tell the developers, "
+            tr("OpenSpeak crashed or stopped responding last time and wrote a report about it. If you tell the developers, "
                "please attach the newest crash file and openspeak.log from the log folder. Open the "
                "folder now?"));
         if (answer == QMessageBox::Yes)
@@ -224,13 +243,77 @@ void MainWindow::askWhatToShare() {
         capture_.start(dialog.source(), dialog.quality().fps);
 }
 
+ScreenWindow* MainWindow::newScreenWindow() {
+    auto* window = screenWindows_.emplace_back(std::make_unique<ScreenWindow>()).get();
+    // Like the first, which tests keep off the screen.
+    if (screenWindows_.size() > 1)
+        window->setAttribute(Qt::WA_DontShowOnScreen, screenWindows_.front()->testAttribute(Qt::WA_DontShowOnScreen));
+    connect(window, &ScreenWindow::closedByUser, this, [this, window] {
+        for (const auto& screen : window->screens())
+            connection_.stopWatching(screen.sharer);
+    });
+    connect(window, &ScreenWindow::stopRequested, this,
+            [this](std::uint32_t sharer) { connection_.stopWatching(sharer); });
+    connect(window, &ScreenWindow::togetherRequested, this, [this](bool together) {
+        settings_.screensTogether = together;
+        settings_.save();
+        // Later, as the window that asked is still in its menu.
+        QTimer::singleShot(0, this, &MainWindow::showWatching);
+    });
+    return window;
+}
+
+std::vector<ScreenWindow*> MainWindow::screenWindows() const {
+    std::vector<ScreenWindow*> result;
+    for (const auto& window : screenWindows_)
+        if (!window->screens().empty())
+            result.push_back(window.get());
+    return result;
+}
+
 void MainWindow::showWatching() {
     const auto& users = connection_.server().users;
-    const auto user = connection_.watching() ? users.find(*connection_.watching()) : users.end();
-    if (user != users.end())
-        screenWindow_->open(QString::fromStdString(user->second.nickname));
-    else
-        screenWindow_->hide();
+    const auto& watching = connection_.watching();
+    std::erase_if(pictures_, [&](const auto& p) { return std::ranges::find(watching, p.first) == watching.end(); });
+    std::vector<ScreenWindow::Screen> screens;
+    for (const auto id : watching) {
+        const auto user = users.find(id);
+        screens.push_back({id, user != users.end() ? QString::fromStdString(user->second.nickname) : QString{}});
+    }
+
+    // Which window shows what. Each screen stays in the window it is already in, if it can.
+    const bool together = settings_.screensTogether;
+    std::vector<std::vector<ScreenWindow::Screen>> plan(screenWindows_.size());
+    if (together) {
+        plan[0] = screens;
+    } else {
+        std::vector<ScreenWindow::Screen> placeLater;
+        for (const auto& screen : screens) {
+            const auto window = std::ranges::find_if(screenWindows_, [&](const auto& w) {
+                return w->screens().size() == 1 && w->shows(screen.sharer);
+            });
+            if (window != screenWindows_.end())
+                plan[static_cast<std::size_t>(window - screenWindows_.begin())] = {screen};
+            else
+                placeLater.push_back(screen);
+        }
+        for (const auto& screen : placeLater) {
+            auto free = std::ranges::find_if(plan, [](const auto& p) { return p.empty(); });
+            if (free == plan.end()) {
+                newScreenWindow();
+                plan.emplace_back();
+                free = std::prev(plan.end());
+            }
+            *free = {screen};
+        }
+    }
+    for (std::size_t i = 0; i < screenWindows_.size(); ++i) {
+        auto& window = *screenWindows_[i];
+        window.setScreens(plan[i], together);
+        for (const auto& screen : plan[i])
+            if (const auto picture = pictures_.find(screen.sharer); picture != pictures_.end())
+                window.setPicture(screen.sharer, picture->second);
+    }
 }
 
 void MainWindow::openSettings() {
@@ -274,6 +357,14 @@ void MainWindow::openSettings() {
 void MainWindow::applySettings(const Settings& settings) {
     settings_ = settings;
     audio_.apply(settings_);
+    sounds_.apply(settings_);
+    auto font = font_;
+    if (font.pointSizeF() > 0)
+        font.setPointSizeF(font_.pointSizeF() * settings_.textPercent / 100);
+    else
+        font.setPixelSize(std::max(1, font_.pixelSize() * settings_.textPercent / 100));
+    if (font != QApplication::font())
+        QApplication::setFont(font);
     // Tests choose for themselves, whatever the computer is doing.
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);
@@ -367,6 +458,14 @@ void MainWindow::showUpdate(UpdateStep step, const QString& reason) {
 
 void MainWindow::showState() {
     const auto state = connection_.state();
+    // A server that worked goes to the top of the list.
+    if (state == Connection::State::Online && !std::exchange(wasOnline_, true)) {
+        settings_.remember(settings_.server);
+        settings_.save();
+        connectPage_->setServers(settings_.servers);
+    } else if (state != Connection::State::Online && state != Connection::State::Reconnecting) {
+        wasOnline_ = false;
+    }
     connectPage_->setConnecting(state == Connection::State::Connecting);
     const bool onServer = state == Connection::State::Online || state == Connection::State::Reconnecting;
     pages_->setCurrentWidget(onServer ? static_cast<QWidget*>(serverPage_) : connectPage_);

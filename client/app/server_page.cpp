@@ -299,7 +299,10 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
             return;
         const auto& users = connection_.server().users;
         const auto user = users.find(item->data(0, kIdRole).toUInt());
-        if (user != users.end() && connection_.mayWatch(user->second))
+        // The symbol turns a screen on and off, also next to others already being watched.
+        if (user != users.end() && connection_.isWatching(user->first))
+            connection_.stopWatching(user->first);
+        else if (user != users.end() && connection_.mayWatch(user->second))
             connection_.watch(user->first);
     });
     connect(settings_, &QPushButton::clicked, this, &ServerPage::settingsRequested);
@@ -695,7 +698,10 @@ void ServerPage::fillChannelMenu(QMenu& menu, std::uint32_t id) {
 }
 
 void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
-    if (connection_.mayWatch(user))
+    if (connection_.isWatching(user.sessionId))
+        connect(menu.addAction(tr("Stop watching the screen")), &QAction::triggered, this,
+                [this, id = user.sessionId] { connection_.stopWatching(id); });
+    else if (connection_.mayWatch(user))
         connect(menu.addAction(tr("Watch screen")), &QAction::triggered, this,
                 [this, id = user.sessionId] { connection_.watch(id); });
     auto* panel = new QWidget;

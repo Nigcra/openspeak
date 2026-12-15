@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -109,8 +110,16 @@ public:
     const std::set<std::uint32_t>& watchers() const { return watchers_; }
     bool mayWatch(const User& user) const;
     /// Whose screen to show. Ends by itself when it is not there any more.
-    void watch(std::optional<std::uint32_t> sessionId);
-    std::optional<std::uint32_t> watching() const { return watching_; }
+    /// Adds a screen to those we watch. Over the limit of the server, the one watched longest
+    /// makes way for it.
+    void watch(std::uint32_t sessionId);
+    void stopWatching(std::uint32_t sessionId);
+    void stopWatching();
+    /// In the order they were chosen.
+    const std::vector<std::uint32_t>& watching() const { return watching_; }
+    bool isWatching(std::uint32_t sessionId) const { return std::ranges::find(watching_, sessionId) != watching_.end(); }
+    /// How many at once.
+    int maxWatched() const { return server_.maxWatched; }
 
     /// Whether files can be sent on this server, and whether we may: to our channel, or to
     /// single people without `channel`.
@@ -154,7 +163,7 @@ Q_SIGNALS:
     /// Sharing has started or ended, or somebody else is watching.
     void sharingChanged();
     void watchingChanged();
-    void pictureArrived(const QImage& picture);
+    void pictureArrived(std::uint32_t sharer, const QImage& picture);
     /// Somebody else in our channel has begun to.
     void screenShared(const openspeak::User& user);
     void userJoined(const openspeak::User& user);
@@ -244,13 +253,11 @@ private:
     bool shareRequested_ = false;  ///< But not confirmed by the server yet.
     ScreenEngine::Quality quality_;
     std::set<std::uint32_t> watchers_;
-    std::optional<std::uint32_t> watching_;
-    struct Picture {
-        std::uint32_t sharer = 0;
-        QImage image;
-    };
+    std::vector<std::uint32_t> watching_;
+    void sendWatching();
     std::mutex pictureMutex_;
-    std::optional<Picture> picture_;  ///< On its way to the user interface.
+    /// On their way to the user interface, the newest of each screen.
+    std::map<std::uint32_t, QImage> pictures_;
 
     QTimer retry_;
     int attempts_ = 0;

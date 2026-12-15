@@ -34,6 +34,11 @@ public:
 
     void apply(const Settings& settings);
 
+    /// A short sound at 48 kHz in mono, at `volume` times the output volume. Only while the
+    /// speaker is open, which it stays for a moment after the last use so that the sound for
+    /// disconnecting is heard.
+    void playSound(std::vector<float> sound, float volume);
+
     /// A button does the same as the key, which does not exist everywhere.
     void setWhisperButton(bool held);
     bool whisperHeld() const;
@@ -52,6 +57,9 @@ public:
 
 Q_SIGNALS:
     void problem(const QString& message);
+    /// The keys for turning the microphone or all sound off and on were pressed.
+    void muteKeyPressed();
+    void deafenKeyPressed();
 
 private:
     void setUsers(int users);
@@ -64,6 +72,7 @@ private:
     void tryChosenDevices();
     void updateRetry();
     void watchKeys();
+    void closeDevices();
 
     /// A key that is only watched while it is needed.
     struct Key {
@@ -88,6 +97,10 @@ private:
     bool whisperKeyDown_ = false;
     Key talkKey_;
     Key whisperKey_;
+    Key muteKey_;
+    Key deafenKey_;
+    bool open_ = false;  // The devices, which may still be while sounds end.
+    QTimer close_;
 };
 
 }  // namespace openspeak::app

@@ -56,13 +56,14 @@ public:
     /// called any more.
     void setViewer(Viewer viewer);
 
-    /// `screen` sends our own video and `view` our requests for what we receive.
-    void setSinks(PacketSink screen, PacketSink view);
+    /// `screen` sends our own video, and each of `views` our requests for what we receive
+    /// there: one for every screen we can watch at once.
+    void setSinks(PacketSink screen, std::vector<PacketSink> views);
     std::uint32_t ssrc() const;
     /// RTCP about our own screen.
     void receiveFeedback(std::span<const std::byte> packet);
-    /// RTP of a screen we are watching.
-    void receiveVideo(std::span<const std::byte> packet);
+    /// RTP of a screen we are watching, which arrived on stream `view`.
+    void receiveVideo(std::size_t view, std::span<const std::byte> packet);
 
     Stats stats() const;
 

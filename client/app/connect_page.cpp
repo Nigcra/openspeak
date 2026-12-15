@@ -5,10 +5,15 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "app/icons.hpp"
 
@@ -79,12 +84,36 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     buttons->addStretch();
     buttons->addWidget(button_);
 
+    // Servers used before, to choose instead of typing.
+    list_ = new QListWidget;
+    list_->setObjectName("servers");
+    list_->setAccessibleName(tr("Servers"));
+    list_->setIconSize({16, 16});
+    list_->setMaximumHeight(list_->sizeHintForRow(0) > 0 ? list_->sizeHintForRow(0) * 6 : 130);
+    favorite_ = new QPushButton;
+    favorite_->setObjectName("favorite");
+    favorite_->setAutoDefault(false);
+    remove_ = new QPushButton{tr("Remove")};
+    remove_->setObjectName("removeServer");
+    remove_->setAutoDefault(false);
+    auto* serverButtons = new QHBoxLayout;
+    serverButtons->addWidget(favorite_);
+    serverButtons->addWidget(remove_);
+    serverButtons->addStretch();
+    serverBox_ = new QWidget;
+    auto* serverLayout = new QVBoxLayout{serverBox_};
+    serverLayout->setContentsMargins({});
+    serverLayout->addWidget(new QLabel{tr("Servers")});
+    serverLayout->addWidget(list_);
+    serverLayout->addLayout(serverButtons);
+
     auto* column = new QWidget;
     column->setMaximumWidth(460);
     auto* layout = new QVBoxLayout{column};
     layout->setSpacing(14);
     layout->addStretch(1);
     layout->addWidget(title);
+    layout->addWidget(serverBox_);
     layout->addWidget(form_);
     layout->addWidget(error_);
     layout->addLayout(buttons);
@@ -106,6 +135,17 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
         caFile_.clear();
         updateHints();
     });
+    connect(list_, &QListWidget::currentRowChanged, this, [this](int row) {
+        choose(row);
+        updateServerButtons();
+    });
+    connect(list_, &QListWidget::itemActivated, this, [this] {
+        if (!connecting_)
+            submit();
+    });
+    connect(favorite_, &QPushButton::clicked, this, &ConnectPage::toggleFavorite);
+    connect(remove_, &QPushButton::clicked, this, &ConnectPage::removeServer);
+    setServers(settings.servers);
     setConnecting(false);
     updateHints();
     (host_->text().isEmpty() ? host_ : nickname_->text().isEmpty() ? nickname_ : password_)->setFocus();
@@ -117,9 +157,87 @@ ServerAddress ConnectPage::server() const {
 QString ConnectPage::nickname() const { return nickname_->text().trimmed(); }
 QString ConnectPage::password() const { return password_->text(); }
 
+void ConnectPage::setServers(const QList<SavedServer>& servers) {
+    servers_ = servers;
+    const QSignalBlocker quiet{list_};
+    list_->clear();
+    const auto star = icon(QStringLiteral("star"), palette().color(QPalette::Text));
+    const auto plain = icon(QStringLiteral("server"), palette().color(QPalette::PlaceholderText));
+    int current = -1;
+    for (const auto& server : servers_) {
+        auto* item = new QListWidgetItem{server.favorite ? star : plain, server.title(), list_};
+        item->setToolTip(server.address.host);
+        if (current < 0 && server.address.host.compare(host_->text().trimmed(), Qt::CaseInsensitive) == 0)
+            current = list_->count() - 1;
+    }
+    list_->setCurrentRow(current);
+    serverBox_->setVisible(!servers_.isEmpty());
+    updateServerButtons();
+}
+
+void ConnectPage::choose(int row) {
+    if (row < 0 || row >= servers_.size())
+        return;
+    const auto& address = servers_[row].address;
+    host_->setText(address.host);
+    encrypted_->setChecked(address.encrypted);
+    caFile_ = address.caFile;
+    updateHints();
+}
+
+void ConnectPage::toggleFavorite() {
+    const int row = list_->currentRow();
+    if (row < 0 || row >= servers_.size())
+        return;
+    auto server = servers_[row];
+    if (!server.favorite) {
+        bool ok = false;
+        const auto name = QInputDialog::getText(this, tr("Add to favorites"), tr("Name in the list:"),
+                                                QLineEdit::Normal, server.title(), &ok);
+        if (!ok)
+            return;
+        server.name = name.trimmed() == server.address.host ? QString{} : name.trimmed();
+        server.favorite = true;
+    } else {
+        server.favorite = false;
+        server.name.clear();
+    }
+    servers_.removeAt(row);
+    // Favorites at the end of the favorites, the others at the top of the others.
+    const auto firstOther =
+        std::ranges::find_if(servers_, [](const SavedServer& s) { return !s.favorite; }) - servers_.begin();
+    servers_.insert(firstOther, server);
+    const auto host = server.address.host;
+    setServers(servers_);
+    for (int i = 0; i < servers_.size(); ++i)
+        if (servers_[i].address.host == host)
+            list_->setCurrentRow(i);
+    Q_EMIT serversChanged(servers_);
+}
+
+void ConnectPage::removeServer() {
+    const int row = list_->currentRow();
+    if (row < 0 || row >= servers_.size())
+        return;
+    servers_.removeAt(row);
+    setServers(servers_);
+    Q_EMIT serversChanged(servers_);
+}
+
+void ConnectPage::updateServerButtons() {
+    const int row = list_->currentRow();
+    const bool chosen = row >= 0 && row < servers_.size();
+    favorite_->setEnabled(chosen);
+    remove_->setEnabled(chosen);
+    const bool favorite = chosen && servers_[row].favorite;
+    favorite_->setText(favorite ? tr("Remove from favorites") : tr("Add to favorites…"));
+    favorite_->setIcon(icon(QStringLiteral("star"), palette().color(QPalette::ButtonText)));
+}
+
 void ConnectPage::setConnecting(bool connecting) {
     connecting_ = connecting;
     form_->setEnabled(!connecting);
+    serverBox_->setEnabled(!connecting);
     button_->setText(connecting ? tr("Cancel") : tr("Connect"));
     if (connecting)
         error_->hide();

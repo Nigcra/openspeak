@@ -212,6 +212,8 @@ pub struct Client {
     next_seq: u64,
     /// Packets of video received: whose, their sequence numbers and contents.
     pub seen: Vec<(SessionId, u64, Vec<u8>)>,
+    /// For each packet in `seen`, the stream it came in: one for each section.
+    pub seen_in: Vec<u32>,
     /// How often the server asked for a keyframe.
     pub keyframes_wanted: usize,
     next_frame: u64,
@@ -244,7 +246,9 @@ impl Client {
             sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         }
         let screen = sdp.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
-        sdp.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        for _ in 0..openspeak_protocol::MAX_WATCHED {
+            sdp.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        }
         let (offer, pending) = sdp.apply().unwrap();
 
         ws.send(&ClientMessage::MediaOffer { sdp: offer.to_sdp_string() }).await;
@@ -272,6 +276,7 @@ impl Client {
             whisper: None,
             next_seq: 1000,
             seen: vec![],
+            seen_in: vec![],
             keyframes_wanted: 0,
             next_frame: 100,
         };
@@ -379,6 +384,7 @@ impl Client {
                     if *p.header.payload_type == VP9_PAYLOAD_TYPE =>
                 {
                     self.seen.push((p.header.csrc[0], *p.seq_no, p.payload[1..].to_vec()));
+                    self.seen_in.push(*p.header.ssrc);
                     continue;
                 }
                 Output::Event(Event::RtpPacket(p)) => {

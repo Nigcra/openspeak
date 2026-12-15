@@ -13,6 +13,8 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTabWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -124,6 +126,13 @@ void KeyButton::choose(int code, const QString& name) {
     Q_EMIT keyChosen();
 }
 
+void KeyButton::clear() {
+    code_ = 0;
+    name_.clear();
+    stop();
+    Q_EMIT keyChosen();
+}
+
 void KeyButton::stop() {
     listening_ = false;
     releaseKeyboard();
@@ -198,14 +207,75 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     transmitForm->addRow(thresholdLabel_, threshold_);
     transmitForm->addRow(keyLabel_, key_);
 
+    // Keys that work in every program, each of which may also be none.
+    const auto keyRow = [this](KeyButton* button, const char* name) {
+        button->setObjectName(QLatin1StringView{name});
+        connect(button, &KeyButton::keyChosen, this, &SettingsDialog::collect);
+        auto* none = new QToolButton;
+        none->setText(QStringLiteral("✕"));
+        none->setToolTip(tr("No key"));
+        none->setAccessibleName(tr("No key"));
+        connect(none, &QToolButton::clicked, button, &KeyButton::clear);
+        auto* row = new QHBoxLayout;
+        row->addWidget(button, 1);
+        row->addWidget(none);
+        return row;
+    };
     whisperKey_ = new KeyButton{settings.whisperCode, settings.whisperName};
     whisperKey_->setToolTip(tr("While you hold it, only those hear you whom you have chosen with a "
                                "right click."));
-    connect(whisperKey_, &KeyButton::keyChosen, this, &SettingsDialog::collect);
-    transmitForm->addRow(tr("Whisper key"), whisperKey_);
-    transmitForm->setRowVisible(whisperKey_, KeyWatcher::supported());
+    muteKey_ = new KeyButton{settings.muteCode, settings.muteName};
+    muteKey_->setToolTip(tr("Turns your microphone off, and on again when pressed once more."));
+    deafenKey_ = new KeyButton{settings.deafenCode, settings.deafenName};
+    deafenKey_->setToolTip(tr("Turns all sound off, and your microphone with it, and both on again when "
+                              "pressed once more."));
+    auto* keys = new QGroupBox{tr("Keys that work in every program")};
+    auto* keysForm = new QFormLayout{keys};
+    keysForm->addRow(tr("Whisper"), keyRow(whisperKey_, "whisperKey"));
+    keysForm->addRow(tr("Microphone off and on"), keyRow(muteKey_, "muteKey"));
+    keysForm->addRow(tr("Sound off and on"), keyRow(deafenKey_, "deafenKey"));
+    keys->setVisible(KeyWatcher::supported());
+
+    auto* sounds = new QGroupBox{tr("Sounds")};
+    auto* soundsForm = new QFormLayout{sounds};
+    soundVolume_ = slider(0, 100, settings.soundPercent);
+    soundVolume_->setObjectName("soundVolume");
+    soundVolume_->setAccessibleName(tr("Volume of the sounds"));
+    soundsForm->addRow(tr("Volume"), soundVolume_);
+    soundConnection_ = check(tr("Connecting and disconnecting"), settings.soundConnection);
+    soundPeople_ = check(tr("Somebody connects to the server or leaves it"), settings.soundPeople);
+    soundChannel_ = check(tr("Somebody comes into my channel or leaves it, or I go elsewhere"), settings.soundChannel);
+    soundMessages_ = check(tr("Messages"), settings.soundMessages);
+    soundMute_ = check(tr("Microphone or sound turned off and on"), settings.soundMute);
+    for (auto* box : {soundConnection_, soundPeople_, soundChannel_, soundMessages_, soundMute_})
+        soundsForm->addRow(box);
+
+    const auto sizes = [this](std::initializer_list<int> percents, int current) {
+        auto* box = new QComboBox;
+        for (const int percent : percents)
+            box->addItem(tr("%1 %").arg(percent), percent);
+        if (box->findData(current) < 0)
+            box->addItem(tr("%1 %").arg(current), current);
+        box->setCurrentIndex(box->findData(current));
+        connect(box, &QComboBox::activated, this, &SettingsDialog::collect);
+        return box;
+    };
+    scale_ = sizes({75, 100, 125, 150, 175, 200}, settings.scalePercent);
+    scale_->setObjectName("scale");
+    scale_->setToolTip(tr("Everything in the window. Takes effect when OpenSpeak starts again."));
+    textSize_ = sizes({80, 90, 100, 110, 125, 150, 175, 200}, settings.textPercent);
+    textSize_->setObjectName("textSize");
+    auto* view = new QGroupBox{tr("Look")};
+    auto* viewForm = new QFormLayout{view};
+    viewForm->addRow(tr("Size of everything"), scale_);
+    viewForm->addRow(tr("Text size"), textSize_);
+    auto* restart = new QLabel{tr("A new size of everything takes effect when OpenSpeak starts again.")};
+    restart->setWordWrap(true);
+    restart->setEnabled(false);
+    viewForm->addRow(restart);
 
     echo_ = check(tr("Remove echo from my speakers"), settings.processing.echoCancellation);
+    echo_->setObjectName("echoCancellation");
     noise_ = check(tr("Suppress background noise"), settings.processing.noiseSuppression);
     noise_->setToolTip(tr("Turn this off if another program already does it, such as NVIDIA Broadcast."));
     gain_ = check(tr("Adjust my volume automatically"), settings.processing.automaticGain);
@@ -308,9 +378,23 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     bottom->addWidget(logs);
     bottom->addWidget(buttons, 1);
 
+    // In pages, as everything would not fit on a screen.
+    const auto page = [](std::initializer_list<QWidget*> groups) {
+        auto* widget = new QWidget;
+        auto* layout = new QVBoxLayout{widget};
+        for (auto* group : groups)
+            layout->addWidget(group);
+        layout->addStretch(1);
+        return widget;
+    };
+    auto* tabs = new QTabWidget;
+    tabs->setObjectName("pages");
+    tabs->addTab(page({devices, transmit, processing}), tr("Voice"));
+    tabs->addTab(page({keys, sounds}), tr("Keys and sounds"));
+    tabs->addTab(page({view, away, files}), tr("Window"));
+    tabs->addTab(page({profile, updates}), tr("Profile and updates"));
     auto* layout = new QVBoxLayout{this};
-    for (auto* group : {devices, transmit, processing, away, files, profile, updates})
-        layout->addWidget(group);
+    layout->addWidget(tabs, 1);
     layout->addLayout(bottom);
 
     connect(&meterTimer_, &QTimer::timeout, this,
@@ -330,6 +414,18 @@ void SettingsDialog::collect() {
     settings_.pushToTalkName = key_->name();
     settings_.whisperCode = whisperKey_->code();
     settings_.whisperName = whisperKey_->name();
+    settings_.muteCode = muteKey_->code();
+    settings_.muteName = muteKey_->name();
+    settings_.deafenCode = deafenKey_->code();
+    settings_.deafenName = deafenKey_->name();
+    settings_.soundPercent = soundVolume_->value();
+    settings_.soundConnection = soundConnection_->isChecked();
+    settings_.soundPeople = soundPeople_->isChecked();
+    settings_.soundChannel = soundChannel_->isChecked();
+    settings_.soundMessages = soundMessages_->isChecked();
+    settings_.soundMute = soundMute_->isChecked();
+    settings_.scalePercent = scale_->currentData().toInt();
+    settings_.textPercent = textSize_->currentData().toInt();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
     settings_.awayMinutes = awayMinutes_->value();
     settings_.uploads = uploads_->value();

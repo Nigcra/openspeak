@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use openspeak_media::{MediaHandle, Route, Whisper};
 use openspeak_protocol::{
-    AccountId, Channel, ChannelId, ErrorCode, Permission, ServerMessage, SessionId, User,
+    AccountId, Channel, ChannelId, ErrorCode, MAX_WATCHED, Permission, ServerMessage, SessionId,
+    User,
 };
 use tokio::sync::mpsc;
 
@@ -93,7 +94,8 @@ struct Session {
     /// What the user asked for; `State::route` leaves out whatever is not allowed.
     whisper: Option<Whisper>,
     /// Whose screen they see. Always somebody who is sharing in the same channel.
-    watching: Option<SessionId>,
+    /// In the order asked for, at most [`MAX_WATCHED`].
+    watching: Vec<SessionId>,
     /// Where they were before they were moved to the AFK channel. Forgotten when they move.
     back_to: Option<ChannelId>,
     /// The last `Watchers` message, to send only changes.
@@ -239,7 +241,7 @@ impl Hub {
             user,
             ip,
             whisper: None,
-            watching: None,
+            watching: Vec::new(),
             back_to: None,
             watchers: Vec::new(),
             permissions: None,
@@ -258,6 +260,7 @@ impl Hub {
             users,
             max_screen_kbps: state.max_screen_kbps(self.max_screen_kbps),
             files: self.relay.is_some(),
+            max_watched: MAX_WATCHED as u32,
         });
         self.settle(&mut state);
         Ok(id)
@@ -470,21 +473,32 @@ impl Hub {
         Ok(())
     }
 
-    pub fn watch(&self, id: SessionId, sharer: Option<SessionId>) -> Result<(), Refusal> {
+    /// Those that cannot be watched are left out, which is refused afterwards.
+    pub fn watch(&self, id: SessionId, sharers: &[SessionId]) -> Result<(), Refusal> {
+        if sharers.len() > MAX_WATCHED {
+            return Err(refuse(ErrorCode::InvalidRequest, "too many screens at once"));
+        }
         let mut state = self.lock();
         let Some(channel) = state.sessions.get(&id).map(|s| s.user.channel_id) else {
             return Ok(());
         };
-        let possible = sharer.filter(|sharer| {
+        let mut possible: Vec<SessionId> = Vec::new();
+        for sharer in sharers {
             let user = state.sessions.get(sharer).map(|s| &s.user);
-            *sharer != id && user.is_some_and(|u| u.sharing && u.channel_id == channel)
-        });
+            if *sharer != id
+                && !possible.contains(sharer)
+                && user.is_some_and(|u| u.sharing && u.channel_id == channel)
+            {
+                possible.push(*sharer);
+            }
+        }
+        let missing = possible.len() != sharers.len();
         if let Some(session) = state.sessions.get_mut(&id) {
             session.watching = possible;
         }
         self.update_route(&state, id);
         self.settle(&mut state);
-        if possible != sharer {
+        if missing {
             return Err(refuse(ErrorCode::NotFound, "this screen is not shared here any more"));
         }
         Ok(())
@@ -515,7 +529,7 @@ impl Hub {
         let watchers = state.watchers_of(sharer);
         for id in watchers {
             if let Some(session) = state.sessions.get_mut(&id) {
-                session.watching = None;
+                session.watching.retain(|s| *s != sharer);
             }
             self.update_route(state, id);
         }
@@ -864,7 +878,7 @@ impl Hub {
             return;
         }
         // A screen is meant for those who were there when it was shared.
-        session.watching = None;
+        session.watching.clear();
         self.change_sharing(state, id, false);
         let Some(session) = state.sessions.get_mut(&id) else { return };
         session.user.channel_id = channel_id;
@@ -1010,7 +1024,7 @@ impl State {
         let mut ids: Vec<_> = self
             .sessions
             .iter()
-            .filter(|(_, s)| s.watching == Some(sharer))
+            .filter(|(_, s)| s.watching.contains(&sharer))
             .map(|(id, _)| *id)
             .collect();
         ids.sort_unstable();
@@ -1086,7 +1100,7 @@ impl State {
             may_hear: !user.deafened,
             whisper,
             sharing: user.sharing,
-            watching: session.watching,
+            watching: session.watching.clone(),
         }
     }
 }

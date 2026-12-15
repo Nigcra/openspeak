@@ -46,6 +46,8 @@ public:
     KeyButton(int code, const QString& name, QWidget* parent = nullptr);
     int code() const { return code_; }
     QString name() const { return name_; }
+    /// No key any more.
+    void clear();
 
 Q_SIGNALS:
     void keyChosen();
@@ -98,6 +100,16 @@ private:
     QLabel* keyLabel_;
     KeyButton* key_;
     KeyButton* whisperKey_;
+    KeyButton* muteKey_;
+    KeyButton* deafenKey_;
+    QSlider* soundVolume_;
+    QCheckBox* soundConnection_;
+    QCheckBox* soundPeople_;
+    QCheckBox* soundChannel_;
+    QCheckBox* soundMessages_;
+    QCheckBox* soundMute_;
+    QComboBox* scale_;
+    QComboBox* textSize_;
     QCheckBox* echo_;
     QCheckBox* noise_;
     QCheckBox* gain_;

@@ -26,7 +26,17 @@ The order puts technical risk first. Each step should leave something usable.
    installer. From the first test on real machines: voice activation that tells a voice from
    the room, moving people by dragging them, sharing screens at 60 frames per second and up to
    1440p, and files with speed, time left, a checksum, whole folders and a limit of transfers at
-   once (all done); next, encoding screens on the graphics card.
+   once (all done). Requested after that, for version 0.1.1:
+   - a server list with favorites
+   - scaling the window and choosing the text size
+   - sounds when connecting and disconnecting, when people join, leave or change the channel,
+     and for messages
+   - watching several shared screens at once, each in a window of its own or side by side in one
+   - keys for muting the microphone and the sound that work in every program
+
+   All of these are done in 0.1.1.
+
+   Then: encoding screens on the graphics card.
 8. **Web client**: talking, listening and writing in the browser, without installing
    anything. Planned before it is built.
 9. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away

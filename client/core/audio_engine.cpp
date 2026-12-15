@@ -197,6 +197,26 @@ struct AudioEngine::Impl {
         captured.release();
     }
 
+    struct Sound {
+        std::vector<float> samples;
+        float volume = 1;
+        std::size_t at = 0;
+    };
+
+    void mixSounds(std::span<float> out, std::size_t channels) {
+        // Never waits for long: play() only adds to the list.
+        const std::lock_guard lock{soundsMutex};
+        const float volume = outputVolume.load();
+        for (auto& sound : sounds) {
+            for (std::size_t i = 0; i + channels <= out.size() && sound.at < sound.samples.size(); i += channels) {
+                const float sample = sound.samples[sound.at++] * sound.volume * volume;
+                for (std::size_t c = 0; c < channels; ++c)
+                    out[i + c] += sample;
+            }
+        }
+        std::erase_if(sounds, [](const Sound& s) { return s.at >= s.samples.size(); });
+    }
+
     void render(std::span<float> out, std::size_t channels) {
         std::ranges::fill(out, 0.0f);
         const double now = config.clock();
@@ -205,6 +225,7 @@ struct AudioEngine::Impl {
         const float volume = deafened ? 0.0f : outputVolume.load();
         for (float& sample : out)
             sample *= volume;
+        mixSounds(out, channels);
         const int frames = static_cast<int>(out.size() / channels);
         opus_pcm_soft_clip(out.data(), frames, static_cast<int>(channels), softClipState.data());
 
@@ -335,6 +356,8 @@ struct AudioEngine::Impl {
     std::counting_semaphore<> captured{0};
 
     std::mutex sinkMutex;
+    std::mutex soundsMutex;
+    std::vector<Sound> sounds;
     PacketSink sink;
     std::mutex settingsMutex;
     VoiceGate::Settings gateSettings;
@@ -380,6 +403,13 @@ void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
             volume = it->second;
     }
     impl_->streams[slot].push(std::move(*packet), volume, impl_->config.clock());
+}
+
+void AudioEngine::play(std::vector<float> sound, float volume) {
+    const std::lock_guard lock{impl_->soundsMutex};
+    // A few at once at most, so that a burst of events does not pile up.
+    if (impl_->sounds.size() < 4)
+        impl_->sounds.push_back({std::move(sound), volume});
 }
 
 void AudioEngine::setSink(PacketSink sink) {

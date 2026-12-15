@@ -23,8 +23,14 @@ async fn next_sharing(client: &mut Client) -> (u32, bool) {
     client.ws.recv_until(sharing).await
 }
 
+/// The way older clients ask, for one screen.
 async fn watch(client: &mut Client, session_id: Option<u32>) {
-    client.ws.send(&ClientMessage::Watch { session_id }).await;
+    client.ws.send(&ClientMessage::Watch { session_id, session_ids: None }).await;
+}
+
+async fn watch_all(client: &mut Client, session_ids: &[u32]) {
+    let session_ids = Some(session_ids.to_vec());
+    client.ws.send(&ClientMessage::Watch { session_id: None, session_ids }).await;
 }
 
 async fn watchers(client: &mut Client) -> Vec<u32> {
@@ -93,6 +99,50 @@ async fn screens_are_seen_by_those_who_want_to() {
     watch(&mut b, None).await;
     assert!(watchers(&mut a).await.is_empty());
     assert_eq!(show(&mut a, true, b"five", [&mut b]).await, [vec![]]);
+}
+
+#[tokio::test]
+async fn several_screens_are_watched_at_once() {
+    let server = start_server(None).await;
+    let mut a = Client::connect(server, "a").await;
+    let mut b = Client::connect(server, "b").await;
+    let mut c = Client::connect(server, "c").await;
+    share(&mut a, true).await;
+    share(&mut b, true).await;
+
+    // Each screen arrives in a section of its own, numbered on its own.
+    watch_all(&mut c, &[a.id, b.id]).await;
+    assert_eq!(watchers(&mut a).await, [c.id]);
+    assert_eq!(watchers(&mut b).await, [c.id]);
+    let [c_seen] = show(&mut a, true, b"red", [&mut c]).await;
+    assert_eq!(c_seen, [(a.id, 1, b"red".to_vec())]);
+    let [c_seen] = show(&mut b, true, b"blue", [&mut c]).await;
+    assert_eq!(c_seen, [(b.id, 1, b"blue".to_vec())]);
+    let [c_seen] = show(&mut a, false, b"red again", [&mut c]).await;
+    assert_eq!(c_seen, [(a.id, 2, b"red again".to_vec())]);
+    let views = std::mem::take(&mut c.seen_in);
+    assert_eq!((views[0] == views[2], views[0] != views[1]), (true, true), "{views:?}");
+
+    // Leaving one out keeps the other where it was.
+    watch_all(&mut c, &[b.id]).await;
+    assert!(watchers(&mut a).await.is_empty());
+    assert_eq!(show(&mut a, true, b"red", [&mut c]).await, [vec![]]);
+    let [c_seen] = show(&mut b, true, b"blue again", [&mut c]).await;
+    assert_eq!(c_seen, [(b.id, 2, b"blue again".to_vec())]);
+    assert_eq!(c.seen_in, [views[1]]);
+
+    // More than a client may watch is refused, and so is anybody who is not sharing, while the
+    // others are still watched.
+    let too_many = vec![a.id; openspeak_protocol::MAX_WATCHED + 1];
+    watch_all(&mut c, &too_many).await;
+    assert_eq!(c.ws.error().await, ErrorCode::InvalidRequest);
+    let own = c.id;
+    watch_all(&mut c, &[a.id, own]).await;
+    assert_eq!(c.ws.error().await, ErrorCode::NotFound);
+    assert_eq!(watchers(&mut a).await, [c.id]);
+
+    watch_all(&mut c, &[]).await;
+    assert!(watchers(&mut a).await.is_empty());
 }
 
 #[tokio::test]

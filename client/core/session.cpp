@@ -1,5 +1,6 @@
 #include "core/session.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -21,6 +22,8 @@ namespace {
 using nlohmann::json;
 
 constexpr int kProtocolVersion = 2;
+/// Screens watched at once, as many as the server knows at most.
+constexpr int kMaxWatched = 4;
 
 User parseUser(const json& j) {
     User user;
@@ -125,7 +128,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
         for (const auto& track : current.receiving)
             track->resetCallbacks();
-        for (const auto& track : {current.microphone, current.screenTrack, current.viewTrack})
+        for (const auto& track : current.viewTracks)
+            track->resetCallbacks();
+        for (const auto& track : {current.microphone, current.screenTrack})
             if (track)
                 track->resetCallbacks();
         if (current.pc) {
@@ -212,6 +217,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.serverName = data.at("server_name");
                 state.maxScreenKbps = data.value("max_screen_kbps", 0);
                 state.files = data.value("files", false);
+                state.maxWatched = std::clamp(data.value("max_watched", 1), 1, kMaxWatched);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
@@ -375,7 +381,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         std::shared_ptr<rtc::Track> microphone;
         std::vector<std::shared_ptr<rtc::Track>> receiving;
         std::shared_ptr<rtc::Track> screenTrack;
-        std::shared_ptr<rtc::Track> viewTrack;
+        std::vector<std::shared_ptr<rtc::Track>> viewTracks;
     };
 
     Media currentMedia() const {
@@ -449,12 +455,13 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
     }
 
-    /// One stream for our screen and one for whichever we are watching.
+    /// One stream for our screen and one for each that we can watch at once.
     void addScreens(Media& built) {
-        int maxKbps = 0;
+        int maxKbps = 0, views = 1;
         {
             const std::lock_guard lock{stateMutex};
             maxKbps = state.maxScreenKbps;
+            views = state.maxWatched;
         }
         if (!screen || maxKbps <= 0)
             return;
@@ -474,10 +481,14 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (const auto self = weak.lock())
                 self->screen->receiveFeedback(packet);
         });
-        built.viewTrack = add("view", rtc::Description::Direction::RecvOnly, [weak](const rtc::binary& packet) {
-            if (const auto self = weak.lock())
-                self->screen->receiveVideo(packet);
-        });
+        for (int i = 0; i < views; ++i) {
+            const auto name = i == 0 ? std::string{"view"} : "view" + std::to_string(i);
+            built.viewTracks.push_back(add(name.c_str(), rtc::Description::Direction::RecvOnly,
+                                           [weak, i](const rtc::binary& packet) {
+                                               if (const auto self = weak.lock())
+                                                   self->screen->receiveVideo(static_cast<std::size_t>(i), packet);
+                                           }));
+        }
     }
 
     static std::function<void(const std::vector<std::byte>&)> sinkOf(std::shared_ptr<rtc::Track> track) {
@@ -500,8 +511,12 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             current = media;
         }
         engine.setSink(sinkOf(current.microphone));
-        if (current.screenTrack)
-            screen->setSinks(sinkOf(current.screenTrack), sinkOf(current.viewTrack));
+        if (current.screenTrack) {
+            std::vector<std::function<void(const std::vector<std::byte>&)>> views;
+            for (const auto& track : current.viewTracks)
+                views.push_back(sinkOf(track));
+            screen->setSinks(sinkOf(current.screenTrack), std::move(views));
+        }
         notify([](auto& l) { l.onVoiceConnected(); });
     }
 
@@ -554,8 +569,17 @@ void Session::setSharing(bool sharing) {
     impl_->send("set_sharing", {{"sharing", sharing}});
 }
 
-void Session::watch(std::optional<std::uint32_t> sessionId) {
-    impl_->send("watch", {{"session_id", sessionId ? json(*sessionId) : json{}}});
+void Session::watch(const std::vector<std::uint32_t>& sessionIds) {
+    int most = 1;
+    {
+        const std::lock_guard lock{impl_->stateMutex};
+        most = impl_->state.maxWatched;
+    }
+    // Older servers know only one.
+    if (most <= 1)
+        impl_->send("watch", {{"session_id", sessionIds.empty() ? json{} : json(sessionIds.front())}});
+    else
+        impl_->send("watch", {{"session_ids", sessionIds}});
 }
 
 void Session::writeToChannel(std::uint32_t channelId, const std::string& text) {

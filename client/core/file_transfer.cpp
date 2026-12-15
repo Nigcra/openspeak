@@ -353,6 +353,16 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
 
     /// Sends as much as fits into the buffer.
     void pump() {
+        // Sending can report a buffer that has run low at once, on this thread, which would
+        // come back here while the lock is held. The loop below goes on by itself then.
+        thread_local bool pumping = false;
+        if (pumping)
+            return;
+        pumping = true;
+        struct Done {
+            bool& flag;
+            ~Done() { flag = false; }
+        } done_{pumping};
         std::string error;
         bool report = false, learned = false;
         std::uint64_t done = 0;

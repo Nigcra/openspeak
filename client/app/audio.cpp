@@ -1,10 +1,12 @@
 #include "app/audio.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include "core/log.hpp"
+#include "core/rtp.hpp"
 
 namespace openspeak::app {
 namespace {
@@ -32,11 +34,24 @@ Audio::Audio(bool useDevices, QObject* parent) : QObject{parent}, engine_{{}} {
     });
     retry_.setInterval(3000);
     connect(&retry_, &QTimer::timeout, this, &Audio::tryChosenDevices);
+    close_.setSingleShot(true);
+    connect(&close_, &QTimer::timeout, this, &Audio::closeDevices);
 }
 
 Audio::~Audio() {
     talkKey_.watch(0, {});
     whisperKey_.watch(0, {});
+    muteKey_.watch(0, {});
+    deafenKey_.watch(0, {});
+}
+
+void Audio::playSound(std::vector<float> sound, float volume) {
+    if (!open_ || volume <= 0 || sound.empty())
+        return;
+    const auto ms = static_cast<int>(sound.size() * 1000 / kSampleRate);
+    engine_.play(std::move(sound), volume);
+    if (users_ == 0)
+        close_.start(std::max(close_.remainingTime(), ms + 200));
 }
 
 QStringList Audio::microphones() {
@@ -88,16 +103,37 @@ void Audio::watchKeys() {
         whisperKeyDown_ = down;
         engine_.setWhispering(whisperButton_ || whisperKeyDown_);
     });
+    // They report on a thread of their own, and only pressing counts.
+    muteKey_.watch(users_ > 0 ? settings_.muteCode : 0, [this](bool down) {
+        if (down)
+            QMetaObject::invokeMethod(this, &Audio::muteKeyPressed, Qt::QueuedConnection);
+    });
+    deafenKey_.watch(users_ > 0 ? settings_.deafenCode : 0, [this](bool down) {
+        if (down)
+            QMetaObject::invokeMethod(this, &Audio::deafenKeyPressed, Qt::QueuedConnection);
+    });
+}
+
+void Audio::closeDevices() {
+    if (users_ > 0 || !open_)
+        return;
+    open_ = false;
+    if (devices_)
+        devices_->stop();
 }
 
 void Audio::setUsers(int users) {
     const int before = std::exchange(users_, users);
     if (before == 0 && users > 0) {
-        losses_ = 0;
-        openSpeaker();
-        openMicrophone();
-    } else if (users == 0 && devices_) {
-        devices_->stop();
+        close_.stop();
+        if (!std::exchange(open_, true)) {
+            losses_ = 0;
+            openSpeaker();
+            openMicrophone();
+        }
+    } else if (users == 0) {
+        // A little later, for the sound of what ended.
+        close_.start(300);
     }
     updateRetry();
     watchKeys();

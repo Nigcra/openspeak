@@ -1,10 +1,14 @@
 #pragma once
 
+#include <QFont>
 #include <QMainWindow>
 #include <QTimer>
 
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <vector>
 #include <optional>
 
 #include "app/audio.hpp"
@@ -12,6 +16,7 @@
 #include "app/connection.hpp"
 #include "app/screen_capture.hpp"
 #include "app/settings.hpp"
+#include "app/sounds.hpp"
 #include "app/updates.hpp"
 #include "core/profile.hpp"
 
@@ -37,7 +42,12 @@ public:
     Connection& connection() { return connection_; }
     AwayDetector& awayDetector() { return away_; }
     Audio& audio() { return audio_; }
-    ScreenWindow& screenWindow() { return *screenWindow_; }
+    /// The first; with each screen in its own, that of the screen watched first.
+    ScreenWindow& screenWindow() { return *screenWindows_.front(); }
+    /// Those that show screens right now.
+    std::vector<ScreenWindow*> screenWindows() const;
+    Sounds& sounds() { return sounds_; }
+    const Settings& settings() const { return settings_; }
 
     /// Asks whether there is a newer version. Only a check that was `asked` for reports failures
     /// and offers a version that was skipped.
@@ -60,6 +70,7 @@ private:
     void openSettings();
     void askWhatToShare();
     void showWatching();
+    ScreenWindow* newScreenWindow();
     void applySettings(const Settings& settings);
     void showState();
 
@@ -69,9 +80,15 @@ private:
     std::optional<Profile> profile_;
     Audio audio_;
     Connection connection_;
+    Sounds sounds_;
     AwayDetector away_;
+    QFont font_;  ///< Of the system, which the chosen text size is a share of.
+    bool wasOnline_ = false;
     ScreenCapture capture_;
-    std::unique_ptr<ScreenWindow> screenWindow_;
+    /// Never fewer than one. Those not needed are hidden, not destroyed, as they may be
+    /// what asked for the change.
+    std::vector<std::unique_ptr<ScreenWindow>> screenWindows_;
+    std::map<std::uint32_t, QImage> pictures_;  ///< The last of each screen we watch.
     QStackedWidget* pages_;
     ConnectPage* connectPage_;
     ServerPage* serverPage_;

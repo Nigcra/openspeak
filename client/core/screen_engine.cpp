@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -136,29 +137,35 @@ struct ScreenEngine::Impl {
     }
 
     void decodeLoop(const std::stop_token& stop) {
-        std::optional<VideoDecoder> decoder;
+        // One for each stream, as each has a screen of its own.
+        std::map<std::size_t, VideoDecoder> decoders;
         while (!stop.stop_requested()) {
-            VideoAssembler::Frame frame;
+            Arrived arrivedFrame;
             {
                 std::unique_lock lock{viewMutex};
                 if (!arrived.wait(lock, stop, [this] { return !backlog.empty(); }))
                     return;
-                frame = std::move(backlog.front());
+                arrivedFrame = std::move(backlog.front());
                 backlog.pop_front();
+                if (std::exchange(resetDecoders, false))
+                    decoders.clear();
             }
+            auto& [view, frame] = arrivedFrame;
             std::optional<VideoFrame> picture;
             try {
-                if (!decoder)
-                    decoder.emplace();
-                picture = decoder->decode(frame.data);
+                auto it = decoders.find(view);
+                if (it == decoders.end())
+                    it = decoders.try_emplace(view).first;
+                picture = it->second.decode(frame.data);
             } catch (const std::exception&) {
                 // Treated like broken data.
             }
             if (!picture) {
-                decoder.reset();
+                decoders.erase(view);
                 const std::lock_guard lock{viewMutex};
-                backlog.clear();
-                assembler.restart();
+                std::erase_if(backlog, [view](const Arrived& a) { return a.view == view; });
+                if (view < assemblers.size())
+                    assemblers[view].restart();
                 continue;
             }
             const std::lock_guard lock{viewerMutex};
@@ -188,14 +195,19 @@ struct ScreenEngine::Impl {
 
     std::mutex sinkMutex;
     PacketSink screenSink;
-    PacketSink viewSink;
+    std::vector<PacketSink> viewSinks;
     std::atomic<std::uint64_t> bytesSent{0};
 
     // Somebody else's.
     std::mutex viewMutex;
     std::condition_variable_any arrived;
-    VideoAssembler assembler;
-    std::deque<VideoAssembler::Frame> backlog;
+    std::vector<VideoAssembler> assemblers;
+    struct Arrived {
+        std::size_t view = 0;
+        VideoAssembler::Frame frame;
+    };
+    std::deque<Arrived> backlog;
+    bool resetDecoders = false;  ///< After a new connection, nothing of before goes on.
     std::atomic<std::uint64_t> requests{0};
     std::mutex viewerMutex;
     Viewer viewer;
@@ -280,7 +292,7 @@ void ScreenEngine::setViewer(Viewer viewer) {
     impl_->viewer = std::move(viewer);
 }
 
-void ScreenEngine::setSinks(PacketSink screen, PacketSink view) {
+void ScreenEngine::setSinks(PacketSink screen, std::vector<PacketSink> views) {
     {
         const std::lock_guard lock{impl_->mutex};
         impl_->forgetPictures();
@@ -289,12 +301,14 @@ void ScreenEngine::setSinks(PacketSink screen, PacketSink view) {
     {
         const std::lock_guard lock{impl_->sinkMutex};
         impl_->screenSink = std::move(screen);
-        impl_->viewSink = std::move(view);
+        impl_->viewSinks = std::move(views);
     }
     {
         const std::lock_guard lock{impl_->viewMutex};
-        impl_->assembler = {};
+        impl_->assemblers.clear();
+        impl_->assemblers.resize(std::max<std::size_t>(1, impl_->viewSinks.size()));
         impl_->backlog.clear();
+        impl_->resetDecoders = true;
     }
     impl_->wake.notify_all();
 }
@@ -321,16 +335,21 @@ void ScreenEngine::receiveFeedback(std::span<const std::byte> packet) {
             impl_->sendScreen(missing);
 }
 
-void ScreenEngine::receiveVideo(std::span<const std::byte> packet) {
+void ScreenEngine::receiveVideo(std::size_t view, std::span<const std::byte> packet) {
     VideoAssembler::Result result;
     {
         const std::lock_guard lock{impl_->viewMutex};
-        result = impl_->assembler.push(packet, milliseconds(Clock::now().time_since_epoch()));
+        if (view >= impl_->assemblers.size())
+            impl_->assemblers.resize(view + 1);
+        auto& assembler = impl_->assemblers[view];
+        result = assembler.push(packet, milliseconds(Clock::now().time_since_epoch()));
         for (auto& frame : result.frames)
-            impl_->backlog.push_back(std::move(frame));
-        if (impl_->backlog.size() > kMaxBacklog) {
-            impl_->backlog.clear();
-            impl_->assembler.restart();
+            impl_->backlog.push_back({view, std::move(frame)});
+        // Too much of one screen waiting: it starts again at the next key frame.
+        const auto waiting = std::ranges::count_if(impl_->backlog, [view](const auto& a) { return a.view == view; });
+        if (static_cast<std::size_t>(waiting) > kMaxBacklog) {
+            std::erase_if(impl_->backlog, [view](const auto& a) { return a.view == view; });
+            assembler.restart();
         }
     }
     impl_->arrived.notify_all();
@@ -338,9 +357,9 @@ void ScreenEngine::receiveVideo(std::span<const std::byte> packet) {
         return;
     impl_->requests += result.control.size();
     const std::lock_guard lock{impl_->sinkMutex};
-    if (impl_->viewSink)
+    if (view < impl_->viewSinks.size() && impl_->viewSinks[view])
         for (const auto& control : result.control)
-            impl_->viewSink(control);
+            impl_->viewSinks[view](control);
 }
 
 ScreenEngine::Stats ScreenEngine::stats() const {

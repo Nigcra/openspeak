@@ -29,7 +29,7 @@ Losing the media connection ends the session as well.
 | `media_offer` | `sdp` | Once per connection |
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
-| `watch` | `session_id` (null for nobody) | Whose screen to receive, at most one |
+| `watch` | `session_ids` (at most `max_watched`), or from older clients `session_id` (null for nobody) | Whose screens to receive |
 | `offer_file` | `channel_id` or `session_id`, `name`, `size`, `token`, optional `folder` | See [Files](#files) |
 | `accept_file` | `offer_id` | Asks the server to connect to the sender |
 | `cancel_file` | `offer_id` | Takes back an own offer |
@@ -70,7 +70,7 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared), `files` (whether files can be sent) |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once) |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
@@ -159,7 +159,9 @@ empty lists it only ends the previous one. Somebody who is not connected any mor
 
 Whoever has `share_screen` in their channel offers their screen with `set_sharing`, and everybody sees
 that in `user_sharing`. Nothing is sent to anybody yet: those who want to see it ask with `watch`,
-which only works for somebody in the same channel who is sharing. The sharer learns in `watchers` who
+which only works for somebody in the same channel who is sharing. A client may watch up to
+`max_watched` screens at once, as `welcome` tells; servers without it allow one. Those in the list that
+cannot be watched are left out, and the request is refused. The sharer learns in `watchers` who
 is watching, and should send video only while that is not empty.
 
 Sharing ends when the sharer changes the channel, is moved, or loses the permission. Watching ends
@@ -230,7 +232,9 @@ The client offers one `sendonly` audio section for the microphone and up to 32 `
 - Clients announce their SSRC in the offer, the server those of all slots in the answer
 
 For screens, the client adds one `sendonly` video section for its own and one `recvonly` section for
-the one it is watching, if `max_screen_kbps` is not 0:
+each screen it can watch at once, up to `max_watched`, if `max_screen_kbps` is not 0. Each watched
+screen goes to a section of its own and stays there while it is watched; the first CSRC tells whose it
+is:
 
 - VP9 profile 0 with payload type **98**, repairs (RFC 4588) with **99**, payload descriptor of
   RFC 9628 without layers, picture ids or flexible mode

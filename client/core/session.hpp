@@ -78,6 +78,8 @@ struct ServerState {
     /// Limit for a shared screen. 0 if the server does not support it.
     int maxScreenKbps = 0;
     bool files = false;  ///< Whether files can be sent.
+    /// Screens that can be watched at once; older servers allow one.
+    int maxWatched = 1;
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
     /// place, even if its parent is not known.
@@ -199,8 +201,9 @@ public:
     /// Lets others in our channel watch what ScreenEngine is given. Ends by itself when we
     /// change the channel, which User::sharing tells.
     void setSharing(bool sharing);
-    /// Whose screen to receive. Ends when they stop, or one of us goes elsewhere.
-    void watch(std::optional<std::uint32_t> sessionId);
+    /// Whose screens to receive, at most ServerState::maxWatched of them. Each ends when they
+    /// stop, or one of us goes elsewhere.
+    void watch(const std::vector<std::uint32_t>& sessionIds);
     /// Fails if we are not in that channel any more.
     void writeToChannel(std::uint32_t channelId, const std::string& text);
     void writeToUser(std::uint32_t sessionId, const std::string& text);

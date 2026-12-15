@@ -293,11 +293,11 @@ TEST_CASE("packets that are sent again are recognized, and garbage is harmless")
 
 TEST_CASE("a screen gets from one engine to another, if somebody is watching") {
     ScreenEngine sharer, viewer;
-    sharer.setSinks([&](const Packet& p) { viewer.receiveVideo(forwarded(p)); }, [](const Packet&) {});
+    sharer.setSinks([&](const Packet& p) { viewer.receiveVideo(0, forwarded(p)); }, {});
     std::mutex mutex;
     std::condition_variable changed;
     std::deque<std::uint8_t> seen;
-    viewer.setSinks([](const Packet&) {}, [&](const Packet& p) { sharer.receiveFeedback(p); });
+    viewer.setSinks([](const Packet&) {}, {[&](const Packet& p) { sharer.receiveFeedback(p); }});
     viewer.setViewer([&](std::uint32_t who, VideoFrame frame) {
         CHECK(who == 7);
         const std::lock_guard lock{mutex};

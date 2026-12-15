@@ -307,6 +307,26 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Einstellungen</translation>
     </message>
     <message>
+        <source>Servers</source>
+        <translation>Server</translation>
+    </message>
+    <message>
+        <source>Add to favorites</source>
+        <translation>Zu Favoriten hinzufügen</translation>
+    </message>
+    <message>
+        <source>Name in the list:</source>
+        <translation>Name in der Liste:</translation>
+    </message>
+    <message>
+        <source>Remove from favorites</source>
+        <translation>Aus Favoriten entfernen</translation>
+    </message>
+    <message>
+        <source>Add to favorites…</source>
+        <translation>Zu Favoriten hinzufügen…</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -479,8 +499,8 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>OpenSpeak ist abgestürzt</translation>
     </message>
     <message>
-        <source>OpenSpeak crashed last time and wrote a report about it. If you tell the developers, please attach the newest crash file and openspeak.log from the log folder. Open the folder now?</source>
-        <translation>OpenSpeak ist beim letzten Mal abgestürzt und hat einen Bericht darüber geschrieben. Wenn du den Fehler meldest, hänge bitte die neueste crash-Datei und openspeak.log aus dem Log-Ordner an. Ordner jetzt öffnen?</translation>
+        <source>OpenSpeak crashed or stopped responding last time and wrote a report about it. If you tell the developers, please attach the newest crash file and openspeak.log from the log folder. Open the folder now?</source>
+        <translation>OpenSpeak ist beim letzten Mal abgestürzt oder hat nicht mehr reagiert und hat dazu einen Bericht geschrieben. Wenn du den Entwicklern davon erzählst, hänge bitte die neueste Absturzdatei und openspeak.log aus dem Log-Ordner an. Ordner jetzt öffnen?</translation>
     </message>
     <message>
         <source>Import profile</source>
@@ -587,6 +607,34 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Screen of %1 (F11: full screen)</source>
         <translation>Bildschirm von %1 (F11: Vollbild)</translation>
+    </message>
+    <message>
+        <source>Screens of %1 (F11: full screen)</source>
+        <translation>Bildschirme von %1 (F11: Vollbild)</translation>
+    </message>
+    <message>
+        <source>Stop watching %1</source>
+        <translation>%1 nicht mehr ansehen</translation>
+    </message>
+    <message>
+        <source>Show all again</source>
+        <translation>Wieder alle zeigen</translation>
+    </message>
+    <message>
+        <source>Show only this one</source>
+        <translation>Nur diesen zeigen</translation>
+    </message>
+    <message>
+        <source>Several screens side by side in one window</source>
+        <translation>Mehrere Bildschirme nebeneinander in einem Fenster</translation>
+    </message>
+    <message>
+        <source>Leave full screen</source>
+        <translation>Vollbild beenden</translation>
+    </message>
+    <message>
+        <source>Full screen</source>
+        <translation>Vollbild</translation>
     </message>
     <message>
         <source>Waiting for the picture…</source>
@@ -835,6 +883,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Löschen</translation>
     </message>
     <message>
+        <source>Stop watching the screen</source>
+        <translation>Bildschirm nicht mehr ansehen</translation>
+    </message>
+    <message>
         <source>Volume</source>
         <translation>Lautstärke</translation>
     </message>
@@ -998,12 +1050,88 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Pegel</translation>
     </message>
     <message>
+        <source>No key</source>
+        <translation>Keine Taste</translation>
+    </message>
+    <message>
         <source>While you hold it, only those hear you whom you have chosen with a right click.</source>
         <translation>Solange du sie hältst, hören dich nur die, die du mit einem Rechtsklick ausgewählt hast.</translation>
     </message>
     <message>
-        <source>Whisper key</source>
-        <translation>Taste zum Flüstern</translation>
+        <source>Turns your microphone off, and on again when pressed once more.</source>
+        <translation>Schaltet dein Mikrofon aus und beim nächsten Drücken wieder ein.</translation>
+    </message>
+    <message>
+        <source>Turns all sound off, and your microphone with it, and both on again when pressed once more.</source>
+        <translation>Schaltet allen Ton aus und dein Mikrofon mit, beim nächsten Drücken beides wieder ein.</translation>
+    </message>
+    <message>
+        <source>Keys that work in every program</source>
+        <translation>Tasten, die in jedem Programm wirken</translation>
+    </message>
+    <message>
+        <source>Whisper</source>
+        <translation>Flüstern</translation>
+    </message>
+    <message>
+        <source>Microphone off and on</source>
+        <translation>Mikrofon aus und ein</translation>
+    </message>
+    <message>
+        <source>Sound off and on</source>
+        <translation>Ton aus und ein</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>Töne</translation>
+    </message>
+    <message>
+        <source>Volume of the sounds</source>
+        <translation>Lautstärke der Töne</translation>
+    </message>
+    <message>
+        <source>Connecting and disconnecting</source>
+        <translation>Verbinden und Trennen</translation>
+    </message>
+    <message>
+        <source>Somebody connects to the server or leaves it</source>
+        <translation>Jemand kommt auf den Server oder verlässt ihn</translation>
+    </message>
+    <message>
+        <source>Somebody comes into my channel or leaves it, or I go elsewhere</source>
+        <translation>Jemand kommt in meinen Channel oder verlässt ihn, oder ich wechsle</translation>
+    </message>
+    <message>
+        <source>Messages</source>
+        <translation type="unfinished">Nachrichten</translation>
+    </message>
+    <message>
+        <source>Microphone or sound turned off and on</source>
+        <translation>Mikrofon oder Ton aus- und eingeschaltet</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>Everything in the window. Takes effect when OpenSpeak starts again.</source>
+        <translation>Alles im Fenster. Wirkt, wenn OpenSpeak neu startet.</translation>
+    </message>
+    <message>
+        <source>Look</source>
+        <translation>Darstellung</translation>
+    </message>
+    <message>
+        <source>Size of everything</source>
+        <translation>Größe von allem</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>Schriftgröße</translation>
+    </message>
+    <message>
+        <source>A new size of everything takes effect when OpenSpeak starts again.</source>
+        <translation>Eine neue Größe von allem wirkt, wenn OpenSpeak neu startet.</translation>
     </message>
     <message>
         <source>Remove echo from my speakers</source>
@@ -1116,6 +1244,22 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>What OpenSpeak noted down, and reports of crashes. Attach them when you report a problem.</source>
         <translation>Was OpenSpeak mitgeschrieben hat, und Berichte über Abstürze. Hänge sie an, wenn du ein Problem meldest.</translation>
+    </message>
+    <message>
+        <source>Voice</source>
+        <translation>Audio</translation>
+    </message>
+    <message>
+        <source>Keys and sounds</source>
+        <translation>Tasten und Töne</translation>
+    </message>
+    <message>
+        <source>Window</source>
+        <translation>Fenster</translation>
+    </message>
+    <message>
+        <source>Profile and updates</source>
+        <translation>Profil und Updates</translation>
     </message>
     <message>
         <source>You get a profile when you connect to a server for the first time. Servers recognize you by it, without a password.</source>

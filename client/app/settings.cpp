@@ -39,7 +39,7 @@ bool ServerAddress::isLocal() const {
 }
 
 Settings Settings::load() {
-    const QSettings store;
+    QSettings store;
     Settings s;
     const auto text = [&](const char* key, const QString& fallback = {}) {
         return store.value(QLatin1StringView{key}, fallback).toString();
@@ -73,6 +73,37 @@ Settings Settings::load() {
     s.downloads = number("files/downloads", s.downloads, 1, 10);
     s.checkUpdates = flag("updates/check", true);
     s.skippedVersion = text("updates/skipped", QString{});
+    s.muteCode = number("keys/muteCode", 0, 0, 0xffff);
+    s.muteName = text("keys/muteName");
+    s.deafenCode = number("keys/deafenCode", 0, 0, 0xffff);
+    s.deafenName = text("keys/deafenName");
+    s.soundPercent = number("sounds/percent", s.soundPercent, 0, 100);
+    s.soundConnection = flag("sounds/connection", true);
+    s.soundPeople = flag("sounds/people", true);
+    s.soundChannel = flag("sounds/channel", true);
+    s.soundMessages = flag("sounds/messages", true);
+    s.soundMute = flag("sounds/mute", true);
+    s.scalePercent = number("view/scalePercent", 100, 50, 300);
+    s.textPercent = number("view/textPercent", 100, 50, 300);
+    s.screensTogether = flag("view/screensTogether", true);
+
+    auto& reader = store;
+    const int count = reader.beginReadArray(QStringLiteral("servers"));
+    for (int i = 0; i < count; ++i) {
+        reader.setArrayIndex(i);
+        SavedServer server;
+        server.name = reader.value(QStringLiteral("name")).toString();
+        server.address.host = reader.value(QStringLiteral("host")).toString().trimmed();
+        server.address.encrypted = reader.value(QStringLiteral("encrypted"), true).toBool();
+        server.address.caFile = reader.value(QStringLiteral("caFile")).toString();
+        server.favorite = reader.value(QStringLiteral("favorite"), false).toBool();
+        if (!server.address.host.isEmpty())
+            s.servers.append(server);
+    }
+    reader.endArray();
+    // Those who used OpenSpeak before the list existed find their server in it.
+    if (s.servers.isEmpty() && !s.server.host.isEmpty())
+        s.remember(s.server);
     return s;
 }
 
@@ -103,6 +134,60 @@ void Settings::save() const {
     set("files/downloads", downloads);
     set("updates/check", checkUpdates);
     set("updates/skipped", skippedVersion);
+    set("keys/muteCode", muteCode);
+    set("keys/muteName", muteName);
+    set("keys/deafenCode", deafenCode);
+    set("keys/deafenName", deafenName);
+    set("sounds/percent", soundPercent);
+    set("sounds/connection", soundConnection);
+    set("sounds/people", soundPeople);
+    set("sounds/channel", soundChannel);
+    set("sounds/messages", soundMessages);
+    set("sounds/mute", soundMute);
+    set("view/scalePercent", scalePercent);
+    set("view/textPercent", textPercent);
+    set("view/screensTogether", screensTogether);
+
+    store.remove(QStringLiteral("servers"));
+    store.beginWriteArray(QStringLiteral("servers"), static_cast<int>(servers.size()));
+    for (int i = 0; i < servers.size(); ++i) {
+        store.setArrayIndex(i);
+        store.setValue(QStringLiteral("name"), servers[i].name);
+        store.setValue(QStringLiteral("host"), servers[i].address.host);
+        store.setValue(QStringLiteral("encrypted"), servers[i].address.encrypted);
+        store.setValue(QStringLiteral("caFile"), servers[i].address.caFile);
+        store.setValue(QStringLiteral("favorite"), servers[i].favorite);
+    }
+    store.endArray();
+}
+
+void Settings::remember(const ServerAddress& address) {
+    const auto host = address.host.trimmed();
+    if (host.isEmpty())
+        return;
+    const auto same = std::ranges::find_if(
+        servers, [&](const SavedServer& s) { return s.address.host.compare(host, Qt::CaseInsensitive) == 0; });
+    SavedServer entry;
+    qsizetype place = -1;
+    if (same != servers.end()) {
+        entry = *same;
+        place = same - servers.begin();
+        servers.erase(same);
+    }
+    entry.address = address;
+    entry.address.host = host;
+    if (entry.favorite) {
+        // Favorites keep their place.
+        servers.insert(place, entry);
+    } else {
+        // The others come first among the others.
+        servers.insert(std::ranges::find_if(servers, [](const SavedServer& s) { return !s.favorite; }) -
+                           servers.begin(),
+                       entry);
+    }
+    // Only so many of the others.
+    int others = 0;
+    servers.removeIf([&](const SavedServer& s) { return !s.favorite && ++others > kRecentServers; });
 }
 
 }  // namespace openspeak::app

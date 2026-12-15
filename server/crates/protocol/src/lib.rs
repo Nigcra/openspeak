@@ -10,6 +10,8 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 /// The same for shared screens, which are VP9.
 pub const VP9_PAYLOAD_TYPE: u8 = 98;
+/// Screens a client can watch at once, each in a video section of its own.
+pub const MAX_WATCHED: usize = 4;
 
 /// Second CSRC of packets that are whispered to the receiver.
 pub const WHISPERED: u32 = 1;
@@ -134,10 +136,13 @@ pub enum ClientMessage {
     SetSharing {
         sharing: bool,
     },
-    /// Whose screen to receive, at most one at a time.
+    /// Whose screens to receive: `session_ids`, at most [`MAX_WATCHED`] of them, or with older
+    /// clients `session_id` for one. Neither for none.
     Watch {
         #[serde(default)]
         session_id: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_ids: Option<Vec<SessionId>>,
     },
     /// Fails if the sender has just been moved elsewhere, so that nothing ends up in a
     /// channel it was not meant for.
@@ -252,6 +257,10 @@ pub enum ServerMessage {
         /// Whether files can be sent here.
         #[serde(default)]
         files: bool,
+        /// How many screens a client can watch at once. Missing from older servers, which
+        /// allow one.
+        #[serde(default)]
+        max_watched: u32,
     },
     MediaAnswer {
         sdp: String,

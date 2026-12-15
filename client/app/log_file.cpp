@@ -1,5 +1,6 @@
 #include "app/log_file.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -13,7 +14,9 @@
 #include <rtc/rtc.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
+#include <thread>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -34,6 +37,7 @@ namespace {
 
 constexpr int kCrashReportsKept = 5;
 const auto kCrashPattern = QStringLiteral("crash-*.dmp");
+const auto kHangPattern = QStringLiteral("hang-*.dmp");
 
 const char* levelName(log::Level level) {
     switch (level) {
@@ -192,9 +196,13 @@ void startLogging() {
 }
 
 QStringList newCrashReports(const QString& folder) {
-    auto reports = QDir{folder}.entryInfoList({kCrashPattern}, QDir::Files, QDir::Time);
-    while (reports.size() > kCrashReportsKept)
-        QFile::remove(reports.takeLast().filePath());
+    QFileInfoList reports;
+    for (const auto& pattern : {kCrashPattern, kHangPattern}) {
+        auto some = QDir{folder}.entryInfoList({pattern}, QDir::Files, QDir::Time);
+        while (some.size() > kCrashReportsKept)
+            QFile::remove(some.takeLast().filePath());
+        reports += some;
+    }
 
     QSettings settings;
     const auto key = QStringLiteral("crashes/seen");
@@ -209,6 +217,59 @@ QStringList newCrashReports(const QString& folder) {
     }
     settings.setValue(key, newest);
     return fresh;
+}
+
+void watchForHangs(int seconds) {
+#ifdef Q_OS_WIN
+    using Clock = std::chrono::steady_clock;
+    static std::atomic<Clock::rep> answered{Clock::now().time_since_epoch().count()};
+    static std::atomic<bool> asked{false};
+    const auto folder = QDir::toNativeSeparators(logFolder()).toStdWString();
+    // Lives as long as the program; it only looks and writes.
+    std::thread{[folder, seconds] {
+        bool reported = false;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds{1});
+            // Asks the window to answer, but not again while a question is still waiting.
+            if (!asked.exchange(true))
+                QMetaObject::invokeMethod(
+                    qApp,
+                    [] {
+                        answered = Clock::now().time_since_epoch().count();
+                        asked = false;
+                    },
+                    Qt::QueuedConnection);
+            const auto silent = Clock::now() - Clock::time_point{Clock::duration{answered.load()}};
+            if (silent < std::chrono::seconds{seconds}) {
+                if (reported)
+                    log::warning("the window answers again");
+                reported = false;
+                continue;
+            }
+            if (reported)
+                continue;
+            reported = true;
+            SYSTEMTIME now;
+            GetLocalTime(&now);
+            wchar_t name[64];
+            std::swprintf(name, std::size(name), L"\\hang-%04u%02u%02u-%02u%02u%02u.dmp", now.wYear, now.wMonth,
+                          now.wDay, now.wHour, now.wMinute, now.wSecond);
+            const auto path = folder + name;
+            const HANDLE file =
+                CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
+                                  static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules),
+                                  nullptr, nullptr, nullptr);
+                CloseHandle(file);
+            }
+            log::error("the window has not answered for " + std::to_string(seconds) +
+                       " seconds; wrote a report of all threads: " + QString::fromStdWString(path).toStdString());
+        }
+    }}.detach();
+#else
+    (void)seconds;
+#endif
 }
 
 }  // namespace openspeak::app

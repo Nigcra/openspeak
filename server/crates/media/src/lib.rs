@@ -30,8 +30,9 @@ pub struct Route {
     pub whisper: Option<Whisper>,
     /// Whether video is passed on.
     pub sharing: bool,
-    /// Whose video to receive, if they share it in the same channel.
-    pub watching: Option<SessionId>,
+    /// Whose video to receive, if they share it in the same channel, each in a video
+    /// section of its own.
+    pub watching: Vec<SessionId>,
 }
 
 /// Who hears packets whose CSRC is `id`.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 
 #include "core/voice_gate.hpp"
@@ -18,6 +19,15 @@ struct ServerAddress {
     bool isLocal() const;
 };
 
+/// A server in the list on the connect page.
+struct SavedServer {
+    QString name;  ///< Chosen by the user; empty to show the address.
+    ServerAddress address;
+    bool favorite = false;  ///< Kept; the others are the last ones used.
+
+    QString title() const { return name.isEmpty() ? address.host : name; }
+};
+
 /// What the user chose, remembered between runs. The server password is not.
 struct Settings {
     ServerAddress server;
@@ -33,12 +43,38 @@ struct Settings {
     QString pushToTalkName;
     int whisperCode = 0;
     QString whisperName;
+    /// Turn the microphone or all sound off and on again, in every program. 0 if none.
+    int muteCode = 0;
+    QString muteName;
+    int deafenCode = 0;
+    QString deafenName;
     VoiceProcessor::Settings processing;
     int awayMinutes = 10;  ///< Without keyboard and mouse; 0 for never.
     int uploads = 3;       ///< Files that go out at once; the others wait.
     int downloads = 3;     ///< Files that come in at once.
     bool checkUpdates = true;
     QString skippedVersion;  ///< Not offered again.
+
+    /// Short sounds for what happens, at this share of the output volume; 0 for none.
+    int soundPercent = 50;
+    bool soundConnection = true;  ///< Connected, connection lost, disconnected.
+    bool soundPeople = true;      ///< Somebody connects to the server or leaves it.
+    bool soundChannel = true;     ///< Somebody comes into our channel or leaves it, or we go elsewhere.
+    bool soundMessages = true;    ///< A message from somebody else.
+    bool soundMute = true;        ///< Microphone or sound turned off or on.
+
+    /// Everything in the window, in percent; takes effect at the next start.
+    int scalePercent = 100;
+    /// Text, in percent of the system's size; takes effect at once.
+    int textPercent = 100;
+    /// Several watched screens side by side in one window, or each in its own.
+    bool screensTogether = true;
+
+    /// Favorites first, then those used last.
+    QList<SavedServer> servers;
+    static constexpr int kRecentServers = 10;
+    /// Puts the server at the top of those used last, or updates its favorite.
+    void remember(const ServerAddress& address);
 
     static Settings load();
     void save() const;

@@ -7,6 +7,7 @@
 class QCheckBox;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPushButton;
 
 namespace openspeak::app {
@@ -24,16 +25,26 @@ public:
 
     void setConnecting(bool connecting);
     void showError(const QString& message);
+    /// Favorites first, then those used last.
+    void setServers(const QList<SavedServer>& servers);
+    const QList<SavedServer>& servers() const { return servers_; }
 
 Q_SIGNALS:
     void connectRequested();
     void cancelRequested();
     void settingsRequested();
+    /// The user changed the list: a favorite, a name, or one less.
+    void serversChanged(const QList<openspeak::app::SavedServer>& servers);
 
 private:
     void submit();
     void updateHints();
     void chooseCertificate();
+    /// Puts the address of the chosen server into the fields.
+    void choose(int row);
+    void toggleFavorite();
+    void removeServer();
+    void updateServerButtons();
 
     QLineEdit* host_;
     QLineEdit* nickname_;
@@ -46,6 +57,11 @@ private:
     QLabel* error_;
     QPushButton* button_;
     QWidget* form_;
+    QListWidget* list_;
+    QPushButton* favorite_;
+    QPushButton* remove_;
+    QWidget* serverBox_;
+    QList<SavedServer> servers_;
     QString caFile_;
     bool connecting_ = false;
 };

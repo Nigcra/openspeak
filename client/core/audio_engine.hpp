@@ -54,6 +54,9 @@ public:
     void renderStereo(std::span<float> out);
     /// A packet that arrived on receive stream `slot`.
     void receive(std::size_t slot, std::span<const std::byte> rtp);
+    /// Plays a short sound at 48 kHz in mono on top of the voices, also while the sound is
+    /// off for them, at `volume` times the output volume.
+    void play(std::vector<float> sound, float volume);
 
     void setSink(PacketSink sink);
     void setProcessing(const VoiceProcessor::Settings& settings);

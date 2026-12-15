@@ -42,7 +42,13 @@ private:
 /// the start.
 void startLogging();
 
-/// Crash reports in `folder` that earlier calls did not return yet. Keeps the newest five.
+/// Crash reports in `folder` that earlier calls did not return yet, also those of times the
+/// window stopped responding. Keeps the newest five of each.
 QStringList newCrashReports(const QString& folder);
+
+/// On Windows: when the window has not answered for `seconds`, notes it in the log and writes a
+/// report of all threads into logFolder(), once for every time it hangs. Call once, from the
+/// thread of the window, after startLogging().
+void watchForHangs(int seconds = 10);
 
 }  // namespace openspeak::app
