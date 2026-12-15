@@ -226,6 +226,23 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* awayForm = new QFormLayout{away};
     awayForm->addRow(tr("Show me as away after"), awayMinutes_);
 
+    const auto transfers = [this](int value, const QString& tip) {
+        auto* box = new QSpinBox;
+        box->setRange(1, 10);
+        box->setValue(value);
+        box->setToolTip(tip);
+        connect(box, &QSpinBox::valueChanged, this, &SettingsDialog::collect);
+        return box;
+    };
+    uploads_ = transfers(settings.uploads, tr("More wait until one of these is done."));
+    uploads_->setObjectName("uploads");
+    downloads_ = transfers(settings.downloads, tr("More wait until one of these is done."));
+    downloads_->setObjectName("downloads");
+    auto* files = new QGroupBox{tr("Files")};
+    auto* filesForm = new QFormLayout{files};
+    filesForm->addRow(tr("Sent at once"), uploads_);
+    filesForm->addRow(tr("Received at once"), downloads_);
+
     auto* updates = new QGroupBox{tr("Updates")};
     auto* updatesLayout = new QVBoxLayout{updates};
     checkUpdates_ = new QCheckBox{tr("Check for new versions automatically")};
@@ -292,7 +309,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     bottom->addWidget(buttons, 1);
 
     auto* layout = new QVBoxLayout{this};
-    for (auto* group : {devices, transmit, processing, away, profile, updates})
+    for (auto* group : {devices, transmit, processing, away, files, profile, updates})
         layout->addWidget(group);
     layout->addLayout(bottom);
 
@@ -315,6 +332,8 @@ void SettingsDialog::collect() {
     settings_.whisperName = whisperKey_->name();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
     settings_.awayMinutes = awayMinutes_->value();
+    settings_.uploads = uploads_->value();
+    settings_.downloads = downloads_->value();
     if (checkUpdates_->isEnabled())
         settings_.checkUpdates = checkUpdates_->isChecked();
     updateMode();

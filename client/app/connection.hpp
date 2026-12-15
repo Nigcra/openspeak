@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QImage>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QTimer>
 
@@ -14,14 +15,16 @@
 
 #include "app/audio.hpp"
 #include "app/settings.hpp"
+#include "core/file_transfer.hpp"
 #include "core/screen_engine.hpp"
 #include "core/session.hpp"
 
 namespace openspeak::app {
 
-/// A file on its way to somebody or from somebody, for display.
+/// A file or folder on its way to somebody or from somebody, for display.
 struct Transfer {
-    enum class Status { Connecting, Running, Done, Failed, Cancelled };
+    /// Waiting for one of the transfers at once that the settings allow, here or at the sender.
+    enum class Status { Waiting, Connecting, Running, Done, Failed, Cancelled };
     std::uint64_t id = 0;
     std::uint32_t offerId = 0;
     std::uint32_t peer = 0;
@@ -33,7 +36,16 @@ struct Transfer {
     std::uint64_t bytes = 0;
     Status status = Status::Connecting;
     bool relayed = false;  ///< Through the server, as no direct connection was possible.
-    QString error;         ///< English, for the log.
+    bool folder = false;
+    double bytesPerSecond = 0;  ///< Lately, 0 until known.
+    QString error;              ///< English, for the log.
+
+    /// Seconds until it is done at the current speed, if known.
+    std::optional<double> secondsLeft() const {
+        if (status != Status::Running || bytesPerSecond <= 0)
+            return std::nullopt;
+        return static_cast<double>(size - std::min(bytes, size)) / bytesPerSecond;
+    }
 };
 
 /// The connection to a server as seen by the user interface: lives on its thread,
@@ -104,12 +116,15 @@ public:
     /// single people without `channel`.
     bool filesSupported() const { return server_.files; }
     bool maySendFiles(std::optional<std::uint32_t> channel) const;
-    /// Offers the file to everyone in our channel, or to one person. False if it cannot be read.
+    /// Offers the file or folder to everyone in our channel, or to one person. False if it cannot
+    /// be read or is empty.
     bool offerFile(const QString& path, std::optional<std::uint32_t> to);
     /// What somebody else offers that we can still accept.
     const FileOffer* offer(std::uint32_t offerId) const;
-    /// Receives the file into `path`, which is replaced once everything has arrived.
+    /// Receives the file or folder into `path`, which is replaced once everything has arrived.
     void acceptFile(std::uint32_t offerId, const QString& path);
+    /// How many files may go out and come in at once; the others wait.
+    void setTransferLimits(int uploads, int downloads);
     const std::vector<Transfer>& transfers() const { return transfers_; }
     void cancelTransfer(std::uint64_t id);
     /// Forgets those that are over.
@@ -197,7 +212,24 @@ private:
         QString path;
         QString name;
         std::uint64_t size = 0;
+        std::vector<FileTransfer::Item> items;  ///< What it consists of, for a folder many.
+        bool folder = false;
     };
+    /// Starts a transfer, or lets it wait if as many are running as allowed.
+    void begin(std::uint64_t id, FilePeer peer);
+    void startWaiting();
+    int running(bool sending) const;
+    /// Removes what a receiver had written so far.
+    static void discard(const Transfer& t);
+    /// Somebody else's transfers that wait for us, by transfer.
+    std::map<std::uint64_t, FilePeer> waitingPeers_;
+    /// Offers we have accepted but not yet asked the server for, oldest first.
+    std::vector<std::uint32_t> waitingAccepts_;
+    int maxUploads_ = 3;
+    int maxDownloads_ = 3;
+    /// For the speed: bytes and time of the last measurement, by transfer.
+    std::map<std::uint64_t, std::pair<std::uint64_t, qint64>> measured_;
+    QElapsedTimer clock_;
     std::map<std::uint32_t, OwnFile> pendingOffers_;  ///< By token, until the server confirms.
     std::uint32_t lastToken_ = 0;
     std::map<std::uint32_t, OwnFile> ownOffers_;      ///< By offer.

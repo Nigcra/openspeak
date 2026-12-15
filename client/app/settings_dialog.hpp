@@ -102,6 +102,8 @@ private:
     QCheckBox* noise_;
     QCheckBox* gain_;
     QSpinBox* awayMinutes_;
+    QSpinBox* uploads_;
+    QSpinBox* downloads_;
     QCheckBox* checkUpdates_;
     QLabel* updateStatus_;
     QLabel* profile_;

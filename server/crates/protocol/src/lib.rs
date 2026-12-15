@@ -161,6 +161,9 @@ pub enum ClientMessage {
         /// Chosen by the sender, who gets it back in `FileOffered` to know which file is meant.
         #[serde(default)]
         token: u32,
+        /// A folder with everything in it rather than one file; `size` is all of it together.
+        #[serde(default)]
+        folder: bool,
     },
     /// The receiver wants it. Both then get `FilePeer` and connect to each other.
     AcceptFile {
@@ -321,6 +324,8 @@ pub enum ServerMessage {
         /// The one of `OfferFile`, only in the confirmation for the sender.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<u32>,
+        #[serde(default)]
+        folder: bool,
     },
     /// The sender has withdrawn it, or left.
     FileCancelled {

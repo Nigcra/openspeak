@@ -291,6 +291,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 offer.to = to->get<std::uint32_t>();
             if (const auto token = data.find("token"); token != data.end() && !token->is_null())
                 offer.token = token->get<std::uint32_t>();
+            offer.folder = data.value("folder", false);
             notify([&](auto& l) { l.onFileOffered(offer); });
         } else if (type == "file_cancelled") {
             const std::uint32_t id = data.at("offer_id");
@@ -566,12 +567,13 @@ void Session::writeToUser(std::uint32_t sessionId, const std::string& text) {
 }
 
 void Session::offerFile(std::optional<std::uint32_t> channelId, std::optional<std::uint32_t> to,
-                        const std::string& name, std::uint64_t size, std::uint32_t token) {
+                        const std::string& name, std::uint64_t size, std::uint32_t token, bool folder) {
     impl_->send("offer_file", {{"channel_id", channelId ? json(*channelId) : json{}},
                                {"session_id", to ? json(*to) : json{}},
                                {"name", name},
                                {"size", size},
-                               {"token", token}});
+                               {"token", token},
+                               {"folder", folder}});
 }
 
 void Session::acceptFile(std::uint32_t offerId) { impl_->send("accept_file", {{"offer_id", offerId}}); }

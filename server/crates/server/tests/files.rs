@@ -39,7 +39,37 @@ fn offers(messages: &[ServerMessage]) -> Vec<(u32, String)> {
 }
 
 fn offer(channel_id: Option<u32>, to: Option<u32>, name: &str) -> ClientMessage {
-    ClientMessage::OfferFile { channel_id, session_id: to, name: name.into(), size: 1234, token: 7 }
+    ClientMessage::OfferFile {
+        channel_id,
+        session_id: to,
+        name: name.into(),
+        size: 1234,
+        token: 7,
+        folder: false,
+    }
+}
+
+#[tokio::test]
+async fn a_folder_is_offered_as_one() {
+    let server = start_server(None).await;
+    let (mut anna, _) = enter(server, "anna").await;
+    let (mut ben, _) = enter(server, "ben").await;
+    received(&mut anna).await;
+    let folder = ClientMessage::OfferFile {
+        channel_id: Some(LOBBY),
+        session_id: None,
+        name: "Fotos".into(),
+        size: 5_000_000,
+        token: 1,
+        folder: true,
+    };
+    anna.send(&folder).await;
+    received(&mut anna).await;
+    let offered = received(&mut ben).await.into_iter().find_map(|m| match m {
+        ServerMessage::FileOffered { name, size, folder, .. } => Some((name, size, folder)),
+        _ => None,
+    });
+    assert_eq!(offered, Some(("Fotos".into(), 5_000_000, true)));
 }
 
 #[tokio::test]
@@ -166,6 +196,7 @@ async fn offers_must_make_sense() {
                 name: "x".into(),
                 size: 0,
                 token: 0,
+                folder: false,
             },
             ErrorCode::InvalidRequest,
         ),

@@ -550,6 +550,80 @@ private Q_SLOTS:
         QVERIFY(b.connection().transfers().empty());
         QVERIFY(!b.findChild<QWidget*>(QStringLiteral("transfers"))->isVisible());
 
+        // A folder arrives with what is in it, also files in folders below and empty ones.
+        const auto tree = folder.filePath(QStringLiteral("Projekt"));
+        QVERIFY(QDir{}.mkpath(tree + QStringLiteral("/Bilder/Alt")));
+        QVERIFY(QFile::copy(source, tree + QStringLiteral("/Bilder/Alt/groß.bin")));
+        {
+            QFile notes{tree + QStringLiteral("/notizen.txt")};
+            QVERIFY(notes.open(QIODevice::WriteOnly));
+            notes.write("Hallo");
+            QFile empty{tree + QStringLiteral("/Bilder/leer.txt")};
+            QVERIFY(empty.open(QIODevice::WriteOnly));
+        }
+        offered = 0;
+        a.findChild<Chat*>()->sendFiles({tree});
+        QTRY_VERIFY(offered);
+        QVERIFY(b.connection().offer(offered)->folder);
+        QTRY_VERIFY(b.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("Anna offers the folder Projekt")));
+        const auto copy = folder.filePath(QStringLiteral("Kopie"));
+        b.connection().acceptFile(offered, copy);
+        QTRY_VERIFY_WITH_TIMEOUT(!b.connection().transfers().empty() &&
+                                     b.connection().transfers().back().status == Transfer::Status::Done,
+                                 30000);
+        QVERIFY(b.connection().transfers().back().folder);
+        QCOMPARE(b.connection().transfers().back().size, static_cast<std::uint64_t>(content.size() + 5));
+        {
+            QFile big{copy + QStringLiteral("/Bilder/Alt/groß.bin")};
+            QVERIFY(big.open(QIODevice::ReadOnly));
+            QVERIFY(big.readAll() == content);
+            QFile notes{copy + QStringLiteral("/notizen.txt")};
+            QVERIFY(notes.open(QIODevice::ReadOnly));
+            QCOMPARE(notes.readAll(), QByteArray{"Hallo"});
+        }
+        QVERIFY(QFileInfo{copy + QStringLiteral("/Bilder/leer.txt")}.isFile());
+        QVERIFY(!QFileInfo::exists(copy + QStringLiteral(".part")));
+
+        // Over the limit, a download waits until one before it is done.
+        b.connection().setTransferLimits(3, 1);
+        std::vector<std::uint32_t> offers;
+        connect(&b.connection(), &Connection::fileOffered, this,
+                [&](const FileOffer& offer) { offers.push_back(offer.offerId); });
+        a.findChild<Chat*>()->sendFiles({source});
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_COMPARE(offers.size(), 2u);
+        b.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
+        b.connection().acceptFile(offers[0], folder.filePath(QStringLiteral("eins.bin")));
+        b.connection().acceptFile(offers[1], folder.filePath(QStringLiteral("zwei.bin")));
+        QCOMPARE(b.connection().transfers().size(), 2u);
+        QVERIFY(b.connection().transfers()[1].status == Transfer::Status::Waiting);
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().transfers()[0].status == Transfer::Status::Done, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().transfers()[1].status == Transfer::Status::Done, 30000);
+        QVERIFY(QFileInfo{folder.filePath(QStringLiteral("zwei.bin"))}.size() == content.size());
+
+        // A sender over its limit lets the receiver know that it comes back later.
+        b.connection().setTransferLimits(3, 3);
+        a.connection().setTransferLimits(1, 3);
+        bool toldToWait = false;
+        connect(&b.connection(), &Connection::transfersChanged, this, [&] {
+            for (const auto& t : b.connection().transfers())
+                toldToWait = toldToWait || (t.status == Transfer::Status::Waiting && t.offerId == offers.back());
+        });
+        offers.clear();
+        a.findChild<Chat*>()->sendFiles({source});
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_COMPARE(offers.size(), 2u);
+        b.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
+        b.connection().acceptFile(offers[0], folder.filePath(QStringLiteral("drei.bin")));
+        b.connection().acceptFile(offers[1], folder.filePath(QStringLiteral("vier.bin")));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().transfers().size() == 2 &&
+                                     b.connection().transfers()[0].status == Transfer::Status::Done &&
+                                     b.connection().transfers()[1].status == Transfer::Status::Done,
+                                 60000);
+        QVERIFY(toldToWait);
+        QVERIFY(QFileInfo{folder.filePath(QStringLiteral("vier.bin"))}.size() == content.size());
+        a.connection().setTransferLimits(3, 3);
+
         // An offer that is taken back cannot be accepted any more.
         offered = 0;
         a.findChild<Chat*>()->sendFiles({source});

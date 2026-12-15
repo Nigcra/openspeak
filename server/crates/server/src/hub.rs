@@ -59,6 +59,15 @@ struct State {
 }
 
 /// A file somebody wants to send. The file itself never reaches the server.
+/// What a client offers to send.
+pub struct OfferedFile<'a> {
+    pub name: &'a str,
+    pub size: u64,
+    pub token: u32,
+    /// A folder with everything in it, `size` being all of it.
+    pub folder: bool,
+}
+
 struct Offer {
     from: SessionId,
     /// Who may accept it: those it was offered to at that time.
@@ -593,10 +602,9 @@ impl Hub {
         by: SessionId,
         channel_id: Option<ChannelId>,
         to: Option<SessionId>,
-        name: &str,
-        size: u64,
-        token: u32,
+        file: OfferedFile,
     ) -> Result<(), Refusal> {
+        let OfferedFile { name, size, token, folder } = file;
         let mut state = self.lock();
         if self.relay.is_none() {
             return Err(refuse(ErrorCode::Unavailable, "files cannot be sent on this server"));
@@ -656,6 +664,7 @@ impl Hub {
             name,
             size,
             token: None,
+            folder,
         };
         self.send(&mut state, &message, |user| recipients.contains(&user.session_id));
         if let ServerMessage::FileOffered { token: mine, .. } = &mut message {

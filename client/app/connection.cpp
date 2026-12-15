@@ -1,5 +1,7 @@
 #include "app/connection.hpp"
 
+#include "app/chat.hpp"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -119,10 +121,20 @@ struct Connection::Listener : SessionListener {
     }
     void onFileCancelled(std::uint32_t offerId) override {
         post([offerId](Connection& c) {
-            // Kept for an acceptance that is on its way.
-            if (!c.accepted_.contains(offerId))
-                c.offers_.erase(offerId);
+            // A transfer that runs goes on. One that has not started never will: the server
+            // connects both sides before it says that the offer has ended.
+            c.offers_.erase(offerId);
+            c.accepted_.erase(offerId);
+            std::erase(c.waitingAccepts_, offerId);
+            for (auto& t : c.transfers_)
+                if (t.offerId == offerId && !t.sending && !c.running_.contains(t.id) &&
+                    (t.status == Transfer::Status::Waiting || t.status == Transfer::Status::Connecting)) {
+                    t.status = Transfer::Status::Failed;
+                    t.error = QStringLiteral("the file is not offered any more");
+                }
             Q_EMIT c.fileCancelled(offerId);
+            Q_EMIT c.transfersChanged();
+            c.startWaiting();
         });
     }
     void onFilePeer(const FilePeer& peer) override {
@@ -153,6 +165,7 @@ struct Connection::Listener : SessionListener {
 };
 
 Connection::Connection(Audio& audio, QObject* parent) : QObject{parent}, audio_{audio} {
+    clock_.start();
     retry_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &Connection::start);
     screen_.setViewer([this](std::uint32_t sharer, const VideoFrame& frame) { onPicture(sharer, frame); });
@@ -344,14 +357,44 @@ bool Connection::maySendFiles(std::optional<std::uint32_t> channel) const {
 bool Connection::offerFile(const QString& path, std::optional<std::uint32_t> to) {
     const QFileInfo info{path};
     const auto* me = self();
-    if (!session_ || !me || !info.isFile() || !info.isReadable() || info.size() <= 0)
+    if (!session_ || !me || !info.isReadable())
+        return false;
+    OwnFile file{info.absoluteFilePath(), info.fileName(), 0, {}, info.isDir()};
+    const std::filesystem::path local{file.path.toStdWString()};
+    if (file.folder) {
+        try {
+            file.items = FileTransfer::listFolder(local);
+        } catch (const std::exception& e) {
+            log::warning(std::string{"a folder cannot be sent: "} + e.what());
+            return false;
+        }
+    } else if (info.isFile()) {
+        file.items = {{{}, local, static_cast<std::uint64_t>(info.size())}};
+    }
+    for (const auto& item : file.items)
+        file.size += item.size;
+    if (file.size == 0)
         return false;
     const auto token = ++lastToken_;
-    const OwnFile file{info.absoluteFilePath(), info.fileName(), static_cast<std::uint64_t>(info.size())};
-    pendingOffers_[token] = file;
-    session_->offerFile(to ? std::nullopt : std::optional{me->channelId}, to, file.name.toStdString(),
-                        file.size, token);
+    session_->offerFile(to ? std::nullopt : std::optional{me->channelId}, to, file.name.toStdString(), file.size,
+                        token, file.folder);
+    pendingOffers_[token] = std::move(file);
     return true;
+}
+
+void Connection::setTransferLimits(int uploads, int downloads) {
+    maxUploads_ = std::max(1, uploads);
+    maxDownloads_ = std::max(1, downloads);
+    startWaiting();
+}
+
+int Connection::running(bool sending) const {
+    // Downloads also while the server connects us, before they run here, but not those that
+    // wait for a busy sender, which would keep others from coming meanwhile.
+    return static_cast<int>(std::ranges::count_if(transfers_, [&](const Transfer& t) {
+        return t.sending == sending && t.status != Transfer::Status::Waiting &&
+               (running_.contains(t.id) || (!sending && t.status == Transfer::Status::Connecting));
+    }));
 }
 
 const FileOffer* Connection::offer(std::uint32_t offerId) const {
@@ -360,10 +403,56 @@ const FileOffer* Connection::offer(std::uint32_t offerId) const {
 }
 
 void Connection::acceptFile(std::uint32_t offerId, const QString& path) {
-    if (!session_ || !offers_.contains(offerId))
+    const auto offer = offers_.find(offerId);
+    if (!session_ || offer == offers_.end())
         return;
     accepted_[offerId] = path;
-    session_->acceptFile(offerId);
+    // Shown at once, and the server asked when there is room.
+    Transfer transfer;
+    transfer.id = ++lastTransfer_;
+    transfer.offerId = offerId;
+    transfer.peer = offer->second.from;
+    const auto user = server_.users.find(transfer.peer);
+    transfer.peerName = user != server_.users.end() ? QString::fromStdString(user->second.nickname) : QString{};
+    transfer.name = QString::fromStdString(offer->second.name);
+    transfer.path = path;
+    transfer.size = offer->second.size;
+    transfer.folder = offer->second.folder;
+    transfer.status = Transfer::Status::Waiting;
+    transfers_.push_back(transfer);
+    waitingAccepts_.push_back(offerId);
+    startWaiting();
+    Q_EMIT transfersChanged();
+}
+
+void Connection::startWaiting() {
+    if (!session_)
+        return;
+    // Downloads: the server connects both sides once asked.
+    std::erase_if(waitingAccepts_, [this](std::uint32_t offerId) {
+        if (running(false) >= maxDownloads_)
+            return false;
+        const auto t = std::ranges::find_if(transfers_, [&](const Transfer& t) {
+            return t.offerId == offerId && !t.sending && t.status == Transfer::Status::Waiting && !running_.contains(t.id);
+        });
+        if (t == transfers_.end())
+            return true;
+        if (!offers_.contains(offerId)) {
+            t->status = Transfer::Status::Failed;
+            t->error = QStringLiteral("the file is not offered any more");
+            Q_EMIT transfersChanged();
+            return true;
+        }
+        t->status = Transfer::Status::Connecting;
+        session_->acceptFile(offerId);
+        Q_EMIT transfersChanged();
+        return true;
+    });
+    // Uploads that somebody has accepted.
+    while (!waitingPeers_.empty() && running(true) < maxUploads_) {
+        auto node = waitingPeers_.extract(waitingPeers_.begin());
+        begin(node.key(), std::move(node.mapped()));
+    }
 }
 
 void Connection::onFileOffered(const FileOffer& offer) {
@@ -382,31 +471,63 @@ void Connection::onFileOffered(const FileOffer& offer) {
 }
 
 void Connection::onFilePeer(const FilePeer& peer) {
-    Transfer transfer;
-    transfer.id = ++lastTransfer_;
-    transfer.offerId = peer.offerId;
-    transfer.peer = peer.sessionId;
-    transfer.sending = peer.sending;
     const auto user = server_.users.find(peer.sessionId);
-    transfer.peerName = user != server_.users.end() ? QString::fromStdString(user->second.nickname) : QString{};
+    const auto peerName = user != server_.users.end() ? QString::fromStdString(user->second.nickname) : QString{};
     if (peer.sending) {
         const auto own = ownOffers_.find(peer.offerId);
         if (own == ownOffers_.end())
             return;
+        Transfer transfer;
+        transfer.id = ++lastTransfer_;
+        transfer.offerId = peer.offerId;
+        transfer.peer = peer.sessionId;
+        transfer.peerName = peerName;
+        transfer.sending = true;
         transfer.name = own->second.name;
         transfer.path = own->second.path;
         transfer.size = own->second.size;
-    } else {
-        const auto path = accepted_.find(peer.offerId);
-        const auto offer = offers_.find(peer.offerId);
-        if (path == accepted_.end() || offer == offers_.end())
+        transfer.folder = own->second.folder;
+        transfer.status = Transfer::Status::Waiting;
+        transfers_.push_back(transfer);
+        if (running(true) >= maxUploads_) {
+            // The receiver waits for us, and should know why.
+            if (session_)
+                session_->sendFileSignal(peer.offerId, peer.sessionId, R"({"waiting":true})");
+            waitingPeers_[transfer.id] = peer;
+            Q_EMIT transfersChanged();
             return;
-        transfer.name = QString::fromStdString(offer->second.name);
-        transfer.path = path->second;
-        transfer.size = offer->second.size;
-        accepted_.erase(path);
+        }
+        begin(transfer.id, peer);
+        return;
     }
-    const auto id = transfer.id;
+    // What we asked for: the newest of our transfers of this offer that waits for the sender.
+    const auto t = std::find_if(transfers_.rbegin(), transfers_.rend(), [&](const Transfer& t) {
+        return t.offerId == peer.offerId && !t.sending && !running_.contains(t.id) &&
+               (t.status == Transfer::Status::Connecting || t.status == Transfer::Status::Waiting);
+    });
+    if (t == transfers_.rend() || !accepted_.contains(peer.offerId))
+        return;
+    t->peer = peer.sessionId;
+    t->peerName = peerName;
+    accepted_.erase(peer.offerId);
+    begin(t->id, peer);
+}
+
+void Connection::discard(const Transfer& t) {
+    if (t.sending)
+        return;
+    const auto part = t.path + QStringLiteral(".part");
+    if (t.folder)
+        QDir{part}.removeRecursively();
+    else
+        QFile::remove(part);
+}
+
+void Connection::begin(std::uint64_t id, FilePeer peer) {
+    auto* t = transfer(id);
+    if (!t)
+        return;
+    t->status = Transfer::Status::Connecting;
     // Events come from network threads. Once the transfer is destroyed, none come any more,
     // and those still queued find nothing.
     const auto later = [this, id](auto handler) {
@@ -429,26 +550,56 @@ void Connection::onFilePeer(const FilePeer& peer) {
         log::info("file transfer " + std::to_string(t.id) + (relayed ? " goes through the relay" : " is direct"));
         t.status = Transfer::Status::Running;
         t.relayed = relayed;
+        measured_[t.id] = {t.bytes, clock_.elapsed()};
         Q_EMIT transfersChanged();
     });
     events.progress = later([this](Transfer& t, std::uint64_t bytes) {
+        // The speed of the last seconds, smoothed so that it does not jump about.
+        const auto now = clock_.elapsed();
+        auto& [before, at] = measured_[t.id];
+        if (now - at >= 500) {
+            const double recent = static_cast<double>(bytes - std::min(before, bytes)) * 1000.0 / static_cast<double>(now - at);
+            t.bytesPerSecond = t.bytesPerSecond > 0 ? 0.7 * t.bytesPerSecond + 0.3 * recent : recent;
+            before = bytes;
+            at = now;
+        }
         t.bytes = bytes;
         Q_EMIT transfersChanged();
     });
     events.finished = later([this](Transfer& t, const std::string& error) { onTransferEnded(t.id, error); });
 
-    transfers_.push_back(transfer);
-    const auto file = peer.sending ? transfer.path : transfer.path + QStringLiteral(".part");
+    FileTransfer::Files files;
+    if (t->sending) {
+        const auto own = ownOffers_.find(t->offerId);
+        if (own != ownOffers_.end())
+            files.items = own->second.items;
+    } else {
+        // Into a folder next to the target, which takes its place at the end.
+        const auto part = t->path + QStringLiteral(".part");
+        const bool folder = t->folder;
+        files.place = [part, folder](const std::string& path) -> std::filesystem::path {
+            if (!folder)
+                return path.empty() ? std::filesystem::path{part.toStdWString()} : std::filesystem::path{};
+            QString inside;
+            for (const auto& name : QString::fromStdString(path).split(u'/')) {
+                if (name.isEmpty())
+                    return {};
+                inside += u'/' + safeFileName(name);
+            }
+            return inside.isEmpty() ? std::filesystem::path{} : std::filesystem::path{(part + inside).toStdWString()};
+        };
+        discard(*t);
+    }
     try {
         running_[id] = std::make_unique<FileTransfer>(
-            peer.sending ? FileTransfer::Direction::Send : FileTransfer::Direction::Receive,
-            std::filesystem::path{file.toStdWString()}, transfer.size, peer.ice, std::move(events), relayOnly_);
-        log::info("file transfer " + std::to_string(id) + (peer.sending ? " sends " : " receives ") +
-                  std::to_string(transfer.size) + " bytes");
+            t->sending ? FileTransfer::Direction::Send : FileTransfer::Direction::Receive, std::move(files), t->size,
+            peer.ice, std::move(events), relayOnly_);
+        log::info("file transfer " + std::to_string(id) + (t->sending ? " sends " : " receives ") +
+                  std::to_string(t->size) + " bytes" + (t->folder ? " in a folder" : ""));
     } catch (const std::exception& e) {
         log::error("file transfer " + std::to_string(id) + " could not start: " + e.what());
-        transfers_.back().status = Transfer::Status::Failed;
-        transfers_.back().error = QString::fromUtf8(e.what());
+        t->status = Transfer::Status::Failed;
+        t->error = QString::fromUtf8(e.what());
     }
     Q_EMIT transfersChanged();
 }
@@ -456,8 +607,22 @@ void Connection::onFilePeer(const FilePeer& peer) {
 void Connection::onFileSignal(std::uint32_t offerId, std::uint32_t from, const std::string& signal) {
     for (auto it = transfers_.rbegin(); it != transfers_.rend(); ++it)
         if (it->offerId == offerId && it->peer == from) {
-            if (const auto running = running_.find(it->id); running != running_.end())
+            // The sender has as many going as it allows, and comes back to us later.
+            if (signal == R"({"waiting":true})") {
+                if (it->status == Transfer::Status::Connecting) {
+                    it->status = Transfer::Status::Waiting;
+                    Q_EMIT transfersChanged();
+                    startWaiting();
+                }
+                return;
+            }
+            if (const auto running = running_.find(it->id); running != running_.end()) {
+                if (it->status == Transfer::Status::Waiting) {
+                    it->status = Transfer::Status::Connecting;
+                    Q_EMIT transfersChanged();
+                }
                 running->second->signal(signal);
+            }
             return;
         }
 }
@@ -473,15 +638,24 @@ void Connection::onTransferEnded(std::uint64_t id, const std::string& error) {
         return;
     const auto part = t->path + QStringLiteral(".part");
     if (!t->sending && error.empty()) {
-        // The person agreed to replace an existing file when choosing the name.
-        QFile::remove(t->path);
-        if (!QFile::rename(part, t->path)) {
+        // The person agreed to replace an existing file when choosing the name. A folder gets a
+        // name of its own instead, see Chat::save().
+        bool saved = false;
+        if (t->folder) {
+            saved = !QFileInfo::exists(t->path) && QDir{}.rename(part, t->path);
+        } else {
+            QFile::remove(t->path);
+            saved = QFile::rename(part, t->path);
+        }
+        if (!saved) {
             t->status = Transfer::Status::Failed;
             t->error = QStringLiteral("the file cannot be saved there");
+            discard(*t);
         }
-    } else if (!t->sending) {
-        QFile::remove(part);
+    } else {
+        discard(*t);
     }
+    measured_.erase(id);
     if (error.empty())
         log::info("file transfer " + std::to_string(id) + " is done");
     else
@@ -496,33 +670,47 @@ void Connection::onTransferEnded(std::uint64_t id, const std::string& error) {
     if (auto node = running_.extract(id))
         QTimer::singleShot(5000, this, [transfer = std::shared_ptr<FileTransfer>(std::move(node.mapped()))] {});
     Q_EMIT transfersChanged();
+    startWaiting();
 }
 
 void Connection::cancelTransfer(std::uint64_t id) {
     auto* t = transfer(id);
-    if (!t || !running_.erase(id))
+    if (!t)
+        return;
+    const bool waiting = t->status == Transfer::Status::Waiting && !running_.contains(id);
+    if (!running_.erase(id) && !waiting)
         return;
     log::info("file transfer " + std::to_string(id) + " cancelled");
     t->status = Transfer::Status::Cancelled;
+    waitingPeers_.erase(id);
+    std::erase(waitingAccepts_, t->offerId);
     if (!t->sending)
-        QFile::remove(t->path + QStringLiteral(".part"));
+        accepted_.erase(t->offerId);
+    measured_.erase(id);
+    discard(*t);
     Q_EMIT transfersChanged();
+    startWaiting();
 }
 
 void Connection::clearTransfers() {
-    std::erase_if(transfers_, [this](const Transfer& t) { return !running_.contains(t.id); });
+    std::erase_if(transfers_, [](const Transfer& t) {
+        return t.status == Transfer::Status::Done || t.status == Transfer::Status::Failed ||
+               t.status == Transfer::Status::Cancelled;
+    });
     Q_EMIT transfersChanged();
 }
 
 void Connection::endTransfers() {
-    for (const auto& [id, running] : running_)
-        if (auto* t = transfer(id)) {
-            t->status = Transfer::Status::Failed;
-            t->error = QStringLiteral("the connection to the server ended");
-            if (!t->sending)
-                QFile::remove(t->path + QStringLiteral(".part"));
+    for (auto& t : transfers_)
+        if (running_.contains(t.id) || t.status == Transfer::Status::Waiting || t.status == Transfer::Status::Connecting) {
+            t.status = Transfer::Status::Failed;
+            t.error = QStringLiteral("the connection to the server ended");
+            discard(t);
         }
     running_.clear();
+    waitingPeers_.clear();
+    waitingAccepts_.clear();
+    measured_.clear();
     pendingOffers_.clear();
     ownOffers_.clear();
     offers_.clear();

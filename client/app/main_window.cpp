@@ -276,6 +276,7 @@ void MainWindow::applySettings(const Settings& settings) {
     audio_.apply(settings_);
     // Tests choose for themselves, whatever the computer is doing.
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
+    connection_.setTransferLimits(settings_.uploads, settings_.downloads);
     serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
     // Tests check by hand.
     const bool checkUpdates = useDevices_ && settings_.checkUpdates && updatesSupported() && !updatesForbidden();

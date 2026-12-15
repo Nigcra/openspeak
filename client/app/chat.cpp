@@ -26,6 +26,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace openspeak::app {
 namespace {
@@ -63,6 +64,14 @@ QString messageHtml(const QString& text) {
 
 QString sizeText(std::uint64_t bytes) {
     return QLocale{}.formattedDataSize(static_cast<qint64>(bytes));
+}
+
+/// Like 0:42 or 1:05:30.
+QString durationText(double seconds) {
+    const auto total = static_cast<qint64>(std::ceil(std::max(0.0, seconds)));
+    const auto hours = total / 3600, minutes = total / 60 % 60, rest = total % 60;
+    return hours > 0 ? QStringLiteral("%1:%2:%3").arg(hours).arg(minutes, 2, 10, QChar{u'0'}).arg(rest, 2, 10, QChar{u'0'})
+                     : QStringLiteral("%1:%2").arg(minutes).arg(rest, 2, 10, QChar{u'0'});
 }
 
 }  // namespace
@@ -174,8 +183,12 @@ Chat::Page Chat::createPage(const QString& name) {
             [this, widget = page.widget] { send(widget); });
     page.file = new QToolButton;
     page.file->setText(tr("File…"));
-    page.file->setToolTip(tr("Send a file. You can also drop files here."));
+    page.file->setToolTip(tr("Send a file. You can also drop files and folders here."));
     connect(page.file, &QToolButton::clicked, this, &Chat::chooseFiles);
+    page.folder = new QToolButton;
+    page.folder->setText(tr("Folder…"));
+    page.folder->setToolTip(tr("Send a folder with everything in it."));
+    connect(page.folder, &QToolButton::clicked, this, &Chat::chooseFolder);
 
     auto* layout = new QVBoxLayout{page.widget};
     layout->setContentsMargins(0, 4, 0, 0);
@@ -184,6 +197,7 @@ Chat::Page Chat::createPage(const QString& name) {
     auto* inputRow = new QHBoxLayout;
     inputRow->addWidget(page.input, 1);
     inputRow->addWidget(page.file);
+    inputRow->addWidget(page.folder);
     layout->addLayout(inputRow);
     tabs_->addTab(page.widget, tabTitle(name));
     return page;
@@ -264,8 +278,10 @@ void Chat::updatePages() {
         page.input->setPlaceholderText(hint);
     };
     const bool files = online && connection_.filesSupported();
-    pages_.front().file->setVisible(files);
-    pages_.front().file->setEnabled(present && connection_.maySendFiles(self->channelId));
+    for (auto* button : {pages_.front().file, pages_.front().folder}) {
+        button->setVisible(files);
+        button->setEnabled(present && connection_.maySendFiles(self->channelId));
+    }
     const bool mayWrite = present && connection_.can(permission::kWrite, self->channelId);
     update(pages_.front(), mayWrite,
            mayWrite  ? tr("Message to everyone in %1").arg(QString::fromStdString(channel->second.name))
@@ -283,8 +299,10 @@ void Chat::updatePages() {
             for (const auto& [id, user] : server.users)
                 if (user.accountId == page.accountId)
                     page.sessionId = id;
-        page.file->setVisible(files);
-        page.file->setEnabled(page.sessionId && connection_.maySendFiles(std::nullopt));
+        for (auto* button : {page.file, page.folder}) {
+            button->setVisible(files);
+            button->setEnabled(page.sessionId && connection_.maySendFiles(std::nullopt));
+        }
         const bool may = connection_.can(permission::kWrite);
         update(page, page.sessionId && may,
                !page.sessionId ? tr("%1 is not connected").arg(page.name)
@@ -341,6 +359,12 @@ void Chat::chooseFiles() {
         sendFiles(paths);
 }
 
+void Chat::chooseFolder() {
+    const auto path = QFileDialog::getExistingDirectory(this, tr("Send a folder"));
+    if (!path.isEmpty())
+        sendFiles({path});
+}
+
 void Chat::dragEnterEvent(QDragEnterEvent* event) {
     const auto urls = event->mimeData()->urls();
     if (!urls.isEmpty() && std::all_of(urls.begin(), urls.end(), [](const QUrl& u) { return u.isLocalFile(); }) &&
@@ -372,12 +396,14 @@ void Chat::showOffer(const FileOffer& offer) {
     }
     const auto file = QStringLiteral("%1 (%2)").arg(QString::fromStdString(offer.name), sizeText(offer.size));
     if (own) {
-        add(*page, QStringLiteral("<i>%1</i>").arg(escaped(tr("You offer %1").arg(file))));
+        const auto text = offer.folder ? tr("You offer the folder %1") : tr("You offer %1");
+        add(*page, QStringLiteral("<i>%1</i>").arg(escaped(text.arg(file))));
         return;
     }
+    const auto text = offer.folder ? tr("offers the folder %1") : tr("offers %1");
     add(*page, QStringLiteral("<b>%1</b> %2 <a href=\"%3:%4\">%5</a>")
                    .arg(QString::fromStdString(author->second.nickname).toHtmlEscaped(),
-                        escaped(tr("offers %1").arg(file)), kOfferScheme)
+                        escaped(text.arg(file)), kOfferScheme)
                    .arg(offer.offerId)
                    .arg(tr("Save…")));
     if (page->widget != tabs_->currentWidget())
@@ -392,9 +418,22 @@ void Chat::save(std::uint32_t offerId) {
         addEvent(tr("This file is not offered any more."));
         return;
     }
-    const QDir folder{QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)};
-    const auto path = QFileDialog::getSaveFileName(
-        this, tr("Save file"), folder.filePath(safeFileName(QString::fromStdString(offer->name))));
+    const QDir downloads{QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)};
+    const auto name = safeFileName(QString::fromStdString(offer->name));
+    if (offer->folder) {
+        // Into the folder chosen, under its own name, which nothing there has yet.
+        const auto where = QFileDialog::getExistingDirectory(this, tr("Save the folder %1 in").arg(name),
+                                                             downloads.absolutePath());
+        if (where.isEmpty())
+            return;
+        const QDir parent{where};
+        auto path = parent.filePath(name);
+        for (int n = 2; QFileInfo::exists(path) || QFileInfo::exists(path + QStringLiteral(".part")); ++n)
+            path = parent.filePath(QStringLiteral("%1 (%2)").arg(name).arg(n));
+        connection_.acceptFile(offerId, path);
+        return;
+    }
+    const auto path = QFileDialog::getSaveFileName(this, tr("Save file"), downloads.filePath(name));
     if (!path.isEmpty())
         connection_.acceptFile(offerId, path);
 }
@@ -428,7 +467,8 @@ void Chat::updateTransfers() {
                     if (t.id != id)
                         continue;
                     if (t.status == Transfer::Status::Done)
-                        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo{t.path}.absolutePath()));
+                        QDesktopServices::openUrl(
+                            QUrl::fromLocalFile(t.folder ? t.path : QFileInfo{t.path}.absolutePath()));
                     else
                         connection_.cancelTransfer(id);
                 }
@@ -439,11 +479,18 @@ void Chat::updateTransfers() {
         const auto name = transfer.sending ? tr("%1 to %2", "a file, a person") : tr("%1 from %2", "a file, a person");
         QString status;
         switch (transfer.status) {
+        case Transfer::Status::Waiting:
+            status = tr("waiting until others are done");
+            break;
         case Transfer::Status::Connecting:
             status = tr("connecting…");
             break;
         case Transfer::Status::Running:
             status = transfer.relayed ? tr("through the server, encrypted") : tr("directly");
+            if (transfer.bytesPerSecond > 0)
+                status += QStringLiteral(" · %1/s").arg(sizeText(static_cast<std::uint64_t>(transfer.bytesPerSecond)));
+            if (const auto left = transfer.secondsLeft())
+                status += QStringLiteral(" · ") + tr("%1 left").arg(durationText(*left));
             break;
         case Transfer::Status::Done:
             status = transfer.sending ? tr("sent") : tr("saved");
@@ -455,7 +502,8 @@ void Chat::updateTransfers() {
             status = tr("cancelled");
             break;
         }
-        const bool running = transfer.status == Transfer::Status::Connecting || transfer.status == Transfer::Status::Running;
+        const bool running = transfer.status == Transfer::Status::Waiting ||
+                             transfer.status == Transfer::Status::Connecting || transfer.status == Transfer::Status::Running;
         finished = finished || !running;
         row->label->setText(name.arg(transfer.name, transfer.peerName) + QStringLiteral(" – ") + status);
         row->label->setToolTip(transfer.error.isEmpty() ? transfer.path : transfer.error);

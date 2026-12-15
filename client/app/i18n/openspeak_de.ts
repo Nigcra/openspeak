@@ -118,8 +118,16 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Datei…</translation>
     </message>
     <message>
-        <source>Send a file. You can also drop files here.</source>
-        <translation>Eine Datei senden. Du kannst Dateien auch hierher ziehen.</translation>
+        <source>Send a file. You can also drop files and folders here.</source>
+        <translation>Datei senden. Du kannst Dateien und Ordner auch hierher ziehen.</translation>
+    </message>
+    <message>
+        <source>Folder…</source>
+        <translation>Ordner…</translation>
+    </message>
+    <message>
+        <source>Send a folder with everything in it.</source>
+        <translation>Einen Ordner mit allem darin senden.</translation>
     </message>
     <message>
         <source>%1 (bot)</source>
@@ -158,12 +166,24 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Dateien senden</translation>
     </message>
     <message>
+        <source>Send a folder</source>
+        <translation>Ordner senden</translation>
+    </message>
+    <message>
         <source>You offer %1</source>
         <translation>Du bietest %1 an</translation>
     </message>
     <message>
+        <source>You offer the folder %1</source>
+        <translation>Du bietest den Ordner %1 an</translation>
+    </message>
+    <message>
         <source>offers %1</source>
         <translation>bietet %1 an</translation>
+    </message>
+    <message>
+        <source>offers the folder %1</source>
+        <translation>bietet den Ordner %1 an</translation>
     </message>
     <message>
         <source>Save…</source>
@@ -172,6 +192,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>This file is not offered any more.</source>
         <translation>Diese Datei wird nicht mehr angeboten.</translation>
+    </message>
+    <message>
+        <source>Save the folder %1 in</source>
+        <translation>Ordner %1 speichern in</translation>
     </message>
     <message>
         <source>Save file</source>
@@ -188,6 +212,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>%1 von %2</translation>
     </message>
     <message>
+        <source>waiting until others are done</source>
+        <translation>wartet, bis andere fertig sind</translation>
+    </message>
+    <message>
         <source>connecting…</source>
         <translation>verbinde…</translation>
     </message>
@@ -198,6 +226,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>directly</source>
         <translation>direkt</translation>
+    </message>
+    <message>
+        <source>%1 left</source>
+        <translation>noch %1</translation>
     </message>
     <message>
         <source>sent</source>
@@ -1012,6 +1044,22 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Show me as away after</source>
         <translation>Als abwesend zeigen nach</translation>
+    </message>
+    <message>
+        <source>More wait until one of these is done.</source>
+        <translation>Weitere warten, bis eine davon fertig ist.</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Dateien</translation>
+    </message>
+    <message>
+        <source>Sent at once</source>
+        <translation>Gleichzeitig senden</translation>
+    </message>
+    <message>
+        <source>Received at once</source>
+        <translation>Gleichzeitig empfangen</translation>
     </message>
     <message>
         <source>Updates</source>

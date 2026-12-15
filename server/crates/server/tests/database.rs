@@ -886,6 +886,7 @@ async fn bots_log_in_with_keys(kind: Kind) {
         name: "a".into(),
         size: 1,
         token: 1,
+        folder: false,
     };
     bot.send(&offer).await;
     assert_eq!(bot.error().await, ErrorCode::PermissionDenied);

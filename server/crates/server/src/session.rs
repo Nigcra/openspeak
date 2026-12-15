@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use tracing::{info, warn};
 
-use crate::hub::OUTBOX_CAPACITY;
+use crate::hub::{self, OUTBOX_CAPACITY};
 use crate::refusal::{Refusal, refuse};
 use crate::server::{Credentials, Server, random_hex, verify_identity};
 
@@ -179,8 +179,9 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::SendPrivateMessage { session_id, text } => {
             server.hub.write_to_user(id, session_id, &text)
         }
-        ClientMessage::OfferFile { channel_id, session_id, name, size, token } => {
-            server.hub.offer_file(id, channel_id, session_id, &name, size, token)
+        ClientMessage::OfferFile { channel_id, session_id, name, size, token, folder } => {
+            let file = hub::OfferedFile { name: &name, size, token, folder };
+            server.hub.offer_file(id, channel_id, session_id, file)
         }
         ClientMessage::AcceptFile { offer_id } => server.hub.accept_file(id, offer_id),
         ClientMessage::CancelFile { offer_id } => server.hub.cancel_file(id, offer_id),

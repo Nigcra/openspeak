@@ -30,7 +30,7 @@ Losing the media connection ends the session as well.
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
 | `watch` | `session_id` (null for nobody) | Whose screen to receive, at most one |
-| `offer_file` | `channel_id` or `session_id`, `name`, `size`, `token` | See [Files](#files) |
+| `offer_file` | `channel_id` or `session_id`, `name`, `size`, `token`, optional `folder` | See [Files](#files) |
 | `accept_file` | `offer_id` | Asks the server to connect to the sender |
 | `cancel_file` | `offer_id` | Takes back an own offer |
 | `file_signal` | `offer_id`, `session_id`, `signal` | For the other side of an accepted offer |
@@ -80,7 +80,7 @@ unique regardless of case.
 | `user_sharing` | `session_id`, `sharing` |
 | `screen_limit` | `max_screen_kbps`: the new limit for shared screens, never 0. Whether screens can be shared at all stays as `welcome` said |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
-| `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`; `token` only for the sender |
+| `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`, `folder`; `token` only for the sender |
 | `file_cancelled` | `offer_id`: it can no longer be accepted |
 | `file_peer` | `offer_id`, `session_id` of the other side, `sending`, `ice` [{`address`, `username`, `credential`}] |
 | `file_signal` | `offer_id`, `from`, `signal` |
@@ -185,7 +185,8 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
 1. The sender announces the file with `offer_file`: to its own channel with `channel_id`, or to one
    person with `session_id`. It needs `send_files` in the channel, or server-wide for a person.
    Everybody it goes to gets `file_offered`, and so does the sender, with the `token` it chose so
-   that it knows which of its files the `offer_id` stands for. Empty files are refused. Names lose
+   that it knows which of its files the `offer_id` stands for. With `folder` true it is a folder,
+   and `size` is everything in it together. Empty files are refused. Names lose
    invisible characters and leading dots, `/` and `\` become `_`, and 1 to 255 characters must
    remain. Offers end with `cancel_file`, when the sender leaves, and after the 64th newer one;
    those it went to then get `file_cancelled`.
@@ -195,8 +196,17 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
 3. The receiver waits for the data channel that the sender opens. The two exchange the session
    description (`{"type", "sdp"}`) and candidates (`{"candidate", "mid"}`) in `file_signal`, which
    the server passes on without looking inside.
-4. The sender writes the file in binary messages, and the receiver answers with the text `done`
-   once `size` bytes have arrived.
+4. On a data channel with the protocol `openspeak-file/2`, the sender first sends the text
+   `manifest {"files": [{"path", "size"}]}`. A lone file has one entry with an empty `path`; the
+   files of a folder each have a `path` inside it, with `/` between folders. The sizes add up to
+   `size`. Then come the files one after the other in binary messages, and at the end the text
+   `sha256 <hex>` over all of them. The receiver answers `done` if it is the same, and `damaged`
+   otherwise. A side that gives up sends `failed <reason>` and closes the channel.
+
+   On a channel without that protocol, from older clients, the bare file comes in binary messages,
+   and the receiver answers `done` once `size` bytes have arrived.
+5. A sender that already sends as many files as it is set to may answer in `file_signal` with
+   `{"waiting": true}` and open the channel later. The receiver then shows the file as waiting.
 
 The two clients try to reach each other directly first, which works in the same network and through
 most routers. If that fails, the data goes through the TURN relay of the server, still encrypted, so

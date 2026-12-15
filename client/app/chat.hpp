@@ -48,6 +48,7 @@ private:
         QTextBrowser* view = nullptr;
         QLineEdit* input = nullptr;
         QToolButton* file = nullptr;
+        QToolButton* folder = nullptr;
         QString name;
         std::uint32_t sessionId = 0;  ///< 0 while the person is not connected.
         std::optional<std::uint32_t> accountId;
@@ -59,6 +60,7 @@ private:
     void showOffer(const FileOffer& offer);
     void save(std::uint32_t offerId);
     void chooseFiles();
+    void chooseFolder();
     /// Whether files can be sent from the current tab, and where they would go.
     bool mayDropFiles() const;
     void updateTransfers();

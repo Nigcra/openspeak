@@ -1,9 +1,12 @@
 #include "core/file_transfer.hpp"
 
+#include <algorithm>
+#include <array>
 #include <fstream>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 #include <rtc/rtc.hpp>
 #include <stdexcept>
 #include <utility>
@@ -22,8 +25,52 @@ constexpr std::size_t kHighWater = 1024 * 1024;
 constexpr std::size_t kLowWater = 256 * 1024;
 /// Progress is reported this often.
 constexpr std::uint64_t kProgressStep = 256 * 1024;
-/// What the receiver answers when everything has arrived.
+/// What the receiver answers when everything has arrived, and when it has not arrived intact.
 const std::string kDone = "done";
+const std::string kDamaged = "damaged";
+/// Followed by the reason, when one side gives up.
+const std::string kFailed = "failed ";
+/// Texts of the sender: the list of files first, the checksum at the end.
+const std::string kManifest = "manifest ";
+const std::string kChecksum = "sha256 ";
+/// The kind of data channel of clients that send these. Older ones send the bare file.
+const std::string kProtocol = "openspeak-file/2";
+
+/// SHA-256 of everything that is sent, one piece after the other.
+class Checksum {
+public:
+    Checksum() : ctx_{EVP_MD_CTX_new()} {
+        if (!ctx_ || EVP_DigestInit_ex(ctx_, EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error{"cannot compute checksums"};
+    }
+    ~Checksum() { EVP_MD_CTX_free(ctx_); }
+    Checksum(const Checksum&) = delete;
+    Checksum& operator=(const Checksum&) = delete;
+
+    void add(const void* data, std::size_t size) { EVP_DigestUpdate(ctx_, data, size); }
+
+    /// In lowercase hexadecimal. Only once.
+    std::string hex() {
+        std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+        unsigned int length = 0;
+        EVP_DigestFinal_ex(ctx_, digest.data(), &length);
+        static constexpr char kDigits[] = "0123456789abcdef";
+        std::string text;
+        for (unsigned int i = 0; i < length; ++i) {
+            text += kDigits[digest[i] >> 4];
+            text += kDigits[digest[i] & 15];
+        }
+        return text;
+    }
+
+private:
+    EVP_MD_CTX* ctx_;
+};
+
+std::string utf8(const std::filesystem::path& path) {
+    const auto text = path.generic_u8string();
+    return {text.begin(), text.end()};
+}
 
 const char* nameOf(rtc::Candidate::Type type) {
     switch (type) {
@@ -56,8 +103,33 @@ rtc::IceServer toRtc(const IceServer& server) {
 
 }  // namespace
 
+std::vector<FileTransfer::Item> FileTransfer::listFolder(const std::filesystem::path& folder, std::size_t maxItems) {
+    namespace fs = std::filesystem;
+    std::vector<Item> items;
+    try {
+        // Links are left out: they may lead anywhere, also back into the folder.
+        for (fs::recursive_directory_iterator it{folder}, end; it != end; ++it) {
+            if (it->is_symlink()) {
+                if (it->is_directory())
+                    it.disable_recursion_pending();
+                continue;
+            }
+            if (!it->is_regular_file())
+                continue;
+            if (items.size() == maxItems)
+                throw std::runtime_error{"the folder has too many files"};
+            items.push_back({utf8(fs::relative(it->path(), folder)), it->path(), it->file_size()});
+        }
+    } catch (const fs::filesystem_error& e) {
+        throw std::runtime_error{std::string{"the folder cannot be read: "} + e.what()};
+    }
+    std::ranges::sort(items, {}, &Item::path);
+    return items;
+}
+
 struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
-    Impl(Direction d, std::uint64_t s, Events e) : direction{d}, size{s}, events{std::move(e)} {}
+    Impl(Direction d, Files f, std::uint64_t s, Events e)
+        : direction{d}, files{std::move(f)}, size{s}, events{std::move(e)} {}
 
     void start(const std::vector<IceServer>& ice, bool relayOnly) {
         rtc::Configuration config;
@@ -84,6 +156,7 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
         if (direction == Direction::Send) {
             rtc::DataChannelInit init;
             init.reliability.unordered = false;
+            init.protocol = kProtocol;
             attach(pc->createDataChannel("file", init));
         } else {
             pc->onDataChannel([weak](std::shared_ptr<rtc::DataChannel> channel) {
@@ -99,6 +172,10 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
             if (dc || finished)
                 return;
             dc = channel;
+            // A receiver tells by the kind of channel whether a list and a checksum come.
+            checked = direction == Direction::Send || channel->protocol() == kProtocol;
+            if (!checked)
+                written = {files.place ? files.place({}) : std::filesystem::path{}};
         }
         const auto weak = weak_from_this();
         channel->setBufferedAmountLowThreshold(kLowWater);
@@ -116,8 +193,8 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                     self->received(data);
             },
             [weak](const std::string& text) {
-                if (const auto self = weak.lock(); self && text == kDone)
-                    self->finish({});
+                if (const auto self = weak.lock())
+                    self->text(text);
             });
         channel->onClosed([weak] {
             if (const auto self = weak.lock())
@@ -163,8 +240,115 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
             through = relayed;
         }
         emit(&Events::connected, through);
-        if (direction == Direction::Send)
+        if (direction == Direction::Send) {
+            json list = json::array();
+            for (const auto& item : files.items)
+                list.push_back({{"path", item.path}, {"size", item.size}});
+            sendText(kManifest + json{{"files", list}}.dump());
             pump();
+        }
+    }
+
+    void sendText(const std::string& text) {
+        std::shared_ptr<rtc::DataChannel> channel;
+        {
+            const std::lock_guard lock{mutex};
+            channel = dc;
+        }
+        try {
+            if (channel)
+                channel->send(text);
+        } catch (const std::exception&) {
+            // The end of the connection is noticed elsewhere.
+        }
+    }
+
+    /// What the other side says in words.
+    void text(const std::string& text) {
+        if (text.starts_with(kFailed)) {
+            finish("the other side stopped: " + text.substr(kFailed.size()));
+            return;
+        }
+        if (direction == Direction::Send) {
+            if (text == kDone)
+                finish({});
+            else if (text == kDamaged)
+                finish("the file arrived damaged");
+            return;
+        }
+        if (text.starts_with(kManifest))
+            manifest(text.substr(kManifest.size()));
+        else if (text.starts_with(kChecksum))
+            verify(text.substr(kChecksum.size()));
+    }
+
+    /// Where every file goes, before any of them arrives.
+    void manifest(const std::string& text) {
+        std::string error;
+        {
+            const std::lock_guard lock{mutex};
+            if (finished || !checked || !written.empty())
+                return;
+            try {
+                const auto list = json::parse(text).at("files");
+                if (list.empty() || list.size() > kMaxItems)
+                    throw std::runtime_error{"too many files"};
+                std::uint64_t total = 0;
+                for (const auto& entry : list) {
+                    const std::string path = entry.at("path");
+                    const std::uint64_t bytes = entry.at("size");
+                    // A lone file has no path, and those of a folder all have one.
+                    if (path.empty() != (list.size() == 1 && path.empty()))
+                        throw std::runtime_error{"a file without a name"};
+                    auto file = files.place ? files.place(path) : std::filesystem::path{};
+                    if (file.empty())
+                        throw std::runtime_error{"a name that cannot be used: " + path};
+                    total += bytes;
+                    written.push_back(std::move(file));
+                    sizes.push_back(bytes);
+                }
+                if (total != size)
+                    throw std::runtime_error{"the files do not add up to what was announced"};
+            } catch (const std::exception& e) {
+                error = std::string{"the list of files makes no sense: "} + e.what();
+            }
+            if (error.empty())
+                error = openEmpty();
+        }
+        if (!error.empty())
+            finish(error);
+    }
+
+    /// Creates the files that are next and empty, which no data will open. Called with the lock held.
+    std::string openEmpty() {
+        while (!out.is_open() && current < sizes.size() && sizes[current] == 0) {
+            if (!create(written[current]))
+                return "the file cannot be written";
+            out.close();
+            ++current;
+        }
+        return {};
+    }
+
+    bool create(const std::filesystem::path& file) {
+        std::error_code ignored;
+        if (file.has_parent_path())
+            std::filesystem::create_directories(file.parent_path(), ignored);
+        out.open(file, std::ios::binary | std::ios::trunc);
+        left = current < sizes.size() ? sizes[current] : size;
+        return out.is_open();
+    }
+
+    void verify(const std::string& expected) {
+        bool intact = false;
+        {
+            const std::lock_guard lock{mutex};
+            if (finished || !checked || bytes != size)
+                return;
+            intact = checksum.hex() == expected;
+        }
+        sendText(intact ? kDone : kDamaged);
+        finish(intact ? std::string{} : std::string{"the file arrived damaged"});
     }
 
     /// Sends as much as fits into the buffer.
@@ -178,13 +362,29 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                 return;
             rtc::binary chunk(kChunk);
             while (bytes < size && dc->bufferedAmount() < kHighWater) {
-                const auto wanted = static_cast<std::streamsize>(std::min<std::uint64_t>(kChunk, size - bytes));
+                // The next file, past those that are empty.
+                while (!in.is_open() && current < files.items.size()) {
+                    left = files.items[current].size;
+                    if (left > 0) {
+                        in.open(files.items[current].file, std::ios::binary);
+                        if (!in.is_open())
+                            break;
+                    } else {
+                        ++current;
+                    }
+                }
+                if (!in.is_open()) {
+                    error = "the file cannot be read any more";
+                    break;
+                }
+                const auto wanted = static_cast<std::streamsize>(std::min<std::uint64_t>(kChunk, left));
                 in.read(reinterpret_cast<char*>(chunk.data()), wanted);
                 if (in.gcount() != wanted) {
                     error = "the file cannot be read any more";
                     break;
                 }
                 chunk.resize(static_cast<std::size_t>(wanted));
+                checksum.add(chunk.data(), chunk.size());
                 try {
                     dc->send(chunk);
                 } catch (const std::exception&) {
@@ -192,7 +392,19 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                     break;
                 }
                 bytes += static_cast<std::uint64_t>(wanted);
+                left -= static_cast<std::uint64_t>(wanted);
+                if (left == 0) {
+                    in.close();
+                    ++current;
+                }
                 chunk.resize(kChunk);
+            }
+            if (bytes == size && error.empty() && !std::exchange(summed, true)) {
+                try {
+                    dc->send(kChecksum + checksum.hex());
+                } catch (const std::exception&) {
+                    error = "the connection ended";
+                }
             }
             done = bytes;
             report = done == size || done >= reported + kProgressStep;
@@ -218,20 +430,40 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                 return;
             if (bytes + data.size() > size) {
                 error = "more arrived than was announced";
+            } else if (written.empty()) {
+                error = "the list of files did not come first";
             } else {
-                out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+                checksum.add(data.data(), data.size());
+                std::size_t at = 0;
+                while (error.empty() && at < data.size()) {
+                    if (!out.is_open() && (current >= written.size() || !create(written[current]))) {
+                        error = "the file cannot be written";
+                        break;
+                    }
+                    const auto piece = static_cast<std::size_t>(std::min<std::uint64_t>(left, data.size() - at));
+                    out.write(reinterpret_cast<const char*>(data.data() + at), static_cast<std::streamsize>(piece));
+                    if (!out.good())
+                        error = "the file cannot be written";
+                    at += piece;
+                    left -= piece;
+                    if (left == 0) {
+                        out.close();
+                        ++current;
+                        if (error.empty())
+                            error = openEmpty();
+                    }
+                }
                 bytes += data.size();
-                complete = bytes == size;
-                if (complete)
-                    out.close();
-                if (!out.good() && !(complete && !out.is_open()))
-                    error = "the file cannot be written";
+                complete = bytes == size && error.empty();
             }
             done = bytes;
             report = complete || done >= reported + kProgressStep;
             if (report)
                 reported = done;
             learned = report && learnPath() && relayed;
+            // Newer senders follow with a checksum, which decides.
+            if (checked)
+                complete = false;
             if (complete && error.empty() && dc) {
                 try {
                     dc->send(kDone);
@@ -270,6 +502,7 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void finish(const std::string& error) {
+        std::shared_ptr<rtc::DataChannel> channel;
         {
             const std::lock_guard lock{mutex};
             if (std::exchange(finished, true))
@@ -278,6 +511,19 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                 out.close();
             if (in.is_open())
                 in.close();
+            // Tells the other side why, or it would wait for what never comes. Not to an older
+            // sender, which does not know the words.
+            if (!error.empty() && checked)
+                channel = dc;
+        }
+        if (channel) {
+            try {
+                if (channel->isOpen())
+                    channel->send(kFailed + error);
+                channel->close();
+            } catch (const std::exception&) {
+                // It ends either way.
+            }
         }
         emit(&Events::finished, error);
     }
@@ -347,7 +593,18 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     }
 
     const Direction direction;
+    const Files files;
     const std::uint64_t size;
+    /// Whether the other side sends a list and a checksum; only old senders do not.
+    bool checked = true;
+    Checksum checksum;
+    bool summed = false;
+    /// The file that is being read or written, and what is left of it.
+    std::size_t current = 0;
+    std::uint64_t left = 0;
+    /// Where the receiver writes, and how much goes into each.
+    std::vector<std::filesystem::path> written;
+    std::vector<std::uint64_t> sizes;
     std::mutex eventsMutex;
     Events events;
     std::mutex mutex;
@@ -365,18 +622,9 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     bool finished = false;
 };
 
-FileTransfer::FileTransfer(Direction direction, const std::filesystem::path& file, std::uint64_t size,
-                           const std::vector<IceServer>& ice, Events events, bool relayOnly)
-    : impl_{std::make_shared<Impl>(direction, size, std::move(events))} {
-    if (direction == Direction::Send) {
-        impl_->in.open(file, std::ios::binary);
-        if (!impl_->in)
-            throw std::runtime_error{"cannot open the file"};
-    } else {
-        impl_->out.open(file, std::ios::binary | std::ios::trunc);
-        if (!impl_->out)
-            throw std::runtime_error{"cannot create the file"};
-    }
+FileTransfer::FileTransfer(Direction direction, Files files, std::uint64_t size, const std::vector<IceServer>& ice,
+                           Events events, bool relayOnly)
+    : impl_{std::make_shared<Impl>(direction, std::move(files), size, std::move(events))} {
     impl_->start(ice, relayOnly);
 }
 

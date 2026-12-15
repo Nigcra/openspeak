@@ -101,6 +101,8 @@ struct FileOffer {
     std::uint64_t size = 0;
     /// Only in our own offers: what we passed to Session::offerFile.
     std::optional<std::uint32_t> token;
+    /// A folder with everything in it; `size` is all of it together.
+    bool folder = false;
 };
 
 /// Somebody has accepted our offer, or we theirs: connect to them.
@@ -203,9 +205,9 @@ public:
     void writeToChannel(std::uint32_t channelId, const std::string& text);
     void writeToUser(std::uint32_t sessionId, const std::string& text);
     /// To everyone in our channel, or to one person. `token` comes back in our FileOffer, so
-    /// that we know which file it is about.
+    /// that we know which file it is about. A `folder` is offered as one, `size` being all of it.
     void offerFile(std::optional<std::uint32_t> channelId, std::optional<std::uint32_t> to,
-                   const std::string& name, std::uint64_t size, std::uint32_t token);
+                   const std::string& name, std::uint64_t size, std::uint32_t token, bool folder = false);
     void acceptFile(std::uint32_t offerId);
     /// Withdraws our offer. Running transfers go on.
     void cancelFile(std::uint32_t offerId);

@@ -25,8 +25,8 @@ The order puts technical risk first. Each step should leave something usable.
 7. **Finishing the Windows client** (next): looking for bugs and fixing them, signing the
    installer. From the first test on real machines: voice activation that tells a voice from
    the room, moving people by dragging them, sharing screens at 60 frames per second and up to
-   1440p, then encoding them on the graphics card, and files with speed, time left, a checksum,
-   whole folders and a limit of transfers at once.
+   1440p, and files with speed, time left, a checksum, whole folders and a limit of transfers at
+   once (all done); next, encoding screens on the graphics card.
 8. **Web client**: talking, listening and writing in the browser, without installing
    anything. Planned before it is built.
 9. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
