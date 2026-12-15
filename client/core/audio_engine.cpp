@@ -239,11 +239,14 @@ struct AudioEngine::Impl {
         const float gain = microphoneGain;
         for (float& sample : frame)
             sample *= gain;
+        // The level before the volume is evened out, which would raise the background as well.
+        double energy = 0;
         for (std::size_t i = 0; i < frame.size(); i += VoiceProcessor::kBlock)
-            processor.capture(std::span{frame}.subspan(i).first<VoiceProcessor::kBlock>());
+            energy += processor.capture(std::span{frame}.subspan(i).first<VoiceProcessor::kBlock>());
         for (float& sample : frame)
             sample = std::clamp(sample, -1.0f, 1.0f);
-        microphoneDb = levelDb(frame);
+        const float level = levelDb(energy, frame.size());
+        microphoneDb = level;
 
         chooseAudience();
         if (audience || guardMs > 0)
@@ -251,7 +254,7 @@ struct AudioEngine::Impl {
         const bool silenced =
             muted || deafened || audience != wanted || audience == kNobody || guardMs > 0;
         const bool open =
-            (audience || gate.update(frame, config.frameMs, settings, pushToTalk)) && !silenced;
+            (audience || gate.update(level, config.frameMs, settings, pushToTalk)) && !silenced;
         guardMs = std::max(0, guardMs - config.frameMs);
         transmitting = open;
         whispering = open && audience;

@@ -5,16 +5,19 @@
 
 namespace openspeak {
 
+float levelDb(double energy, std::size_t samples) {
+    const double rms = samples == 0 ? 0 : std::sqrt(energy / static_cast<double>(samples));
+    return static_cast<float>(20 * std::log10(std::max(rms, 1e-6)));
+}
+
 float levelDb(std::span<const float> frame) {
     double sum = 0;
     for (const float sample : frame)
         sum += static_cast<double>(sample) * sample;
-    const double rms = frame.empty() ? 0 : std::sqrt(sum / static_cast<double>(frame.size()));
-    return static_cast<float>(20 * std::log10(std::max(rms, 1e-6)));
+    return levelDb(sum, frame.size());
 }
 
-bool VoiceGate::update(std::span<const float> frame, double frameMs, const Settings& settings,
-                       bool pushToTalkHeld) {
+bool VoiceGate::update(float levelDb, double frameMs, const Settings& settings, bool pushToTalkHeld) {
     switch (settings.mode) {
     case TransmitMode::Continuous:
         return true;
@@ -23,7 +26,7 @@ bool VoiceGate::update(std::span<const float> frame, double frameMs, const Setti
     case TransmitMode::VoiceActivation:
         break;
     }
-    if (levelDb(frame) >= settings.thresholdDb)
+    if (levelDb >= settings.thresholdDb)
         remainingMs_ = settings.hangoverMs;
     else
         remainingMs_ = std::max(0.0, remainingMs_ - frameMs);

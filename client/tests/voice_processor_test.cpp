@@ -106,3 +106,33 @@ TEST_CASE("everything switched off leaves the signal alone") {
         difference = std::max(difference, static_cast<double>(std::abs(voice[i] - original[i])));
     CHECK(difference < 1e-3);
 }
+
+TEST_CASE("the level that decides about sending is measured before the volume is evened out") {
+    // Talking, then a quiet room. Evening out the volume lifts the room as well, so the level
+    // after it would keep voice activation open.
+    std::mt19937 random{7};
+    auto signal = babble(12 * kSecond * kBlock, 6, 0.05f);
+    for (std::size_t i = 8 * kSecond * kBlock; i < signal.size(); ++i)
+        signal[i] = (static_cast<float>(random() % 2000) / 1000.0f - 1.0f) * 0.002f;
+    VoiceProcessor processor{{false, false, true}};
+    const auto original = signal;
+    std::vector<double> energy;
+    for (std::size_t n = 0; n < 12 * kSecond; ++n)
+        energy.push_back(processor.capture(block(signal, n)));
+    const auto measured = [&](std::size_t from, std::size_t to) {
+        double sum = 0;
+        for (std::size_t n = from; n < to; ++n)
+            sum += energy[n];
+        return levelDb(sum, (to - from) * kBlock);
+    };
+    const auto before = [&](std::size_t from, std::size_t to) {
+        return levelDb(std::span{original}.subspan(from * kBlock, (to - from) * kBlock));
+    };
+    const float voice = measured(4 * kSecond, 8 * kSecond);
+    const float room = measured(10 * kSecond, 12 * kSecond);
+    const float roomAfter = level(signal, 10 * kSecond);
+    MESSAGE("voice ", voice, " dB, room ", room, " dB, room after evening out ", roomAfter, " dB");
+    CHECK(voice == doctest::Approx(before(4 * kSecond, 8 * kSecond)).epsilon(0.03));
+    CHECK(room == doctest::Approx(before(10 * kSecond, 12 * kSecond)).epsilon(0.03));
+    CHECK(voice - room > 20);
+}

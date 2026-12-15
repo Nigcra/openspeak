@@ -29,8 +29,10 @@ public:
     /// May be called at any time from any thread.
     void configure(const Settings& settings);
 
-    /// Processes microphone audio in place.
-    void capture(std::span<float, kBlock> block);
+    /// Processes microphone audio in place. Returns the sum of its squared samples after echo
+    /// and noise are removed but before the volume is evened out: that evening out raises
+    /// background noise too, so only this level tells a voice from what is around it.
+    double capture(std::span<float, kBlock> block);
     /// Must see everything that is played, right before it goes to the speakers.
     void playback(std::span<const float, kBlock> block);
 

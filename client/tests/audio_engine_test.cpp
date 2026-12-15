@@ -70,15 +70,16 @@ TEST_CASE("the voice gate") {
     const std::vector<float> quiet(kBlock);
 
     CHECK(levelDb(loud) == doctest::Approx(-9).epsilon(0.02));
-    CHECK_FALSE(gate.update(quiet, 10, settings, false));
-    CHECK(gate.update(loud, 10, settings, false));
+    CHECK(levelDb(quiet) == doctest::Approx(-120));
+    CHECK_FALSE(gate.update(levelDb(quiet), 10, settings, false));
+    CHECK(gate.update(levelDb(loud), 10, settings, false));
     for (int i = 0; i < 29; ++i)
-        CHECK(gate.update(quiet, 10, settings, false));
-    CHECK_FALSE(gate.update(quiet, 10, settings, false));
+        CHECK(gate.update(levelDb(quiet), 10, settings, false));
+    CHECK_FALSE(gate.update(levelDb(quiet), 10, settings, false));
 
     settings.mode = TransmitMode::PushToTalk;
-    CHECK_FALSE(gate.update(loud, 10, settings, false));
-    CHECK(gate.update(quiet, 10, settings, true));
+    CHECK_FALSE(gate.update(levelDb(loud), 10, settings, false));
+    CHECK(gate.update(levelDb(quiet), 10, settings, true));
 }
 
 TEST_CASE("push-to-talk transmits while held and ends cleanly") {
