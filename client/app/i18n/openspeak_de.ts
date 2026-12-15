@@ -200,6 +200,10 @@
         <translation>Zertifikat</translation>
     </message>
     <message>
+        <source>Settings</source>
+        <translation>Einstellungen</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -382,6 +386,14 @@
     <message>
         <source>You are back</source>
         <translation>Du bist wieder da</translation>
+    </message>
+    <message>
+        <source>OpenSpeak crashed</source>
+        <translation>OpenSpeak ist abgestürzt</translation>
+    </message>
+    <message>
+        <source>OpenSpeak crashed last time and wrote a report about it. If you tell the developers, please attach the newest crash file and openspeak.log from the log folder. Open the folder now?</source>
+        <translation>OpenSpeak ist beim letzten Mal abgestürzt und hat einen Bericht darüber geschrieben. Wenn du den Fehler meldest, hänge bitte die neueste crash-Datei und openspeak.log aus dem Log-Ordner an. Ordner jetzt öffnen?</translation>
     </message>
     <message>
         <source>You have the newest version.</source>
@@ -949,6 +961,14 @@
     <message>
         <source>Close</source>
         <translation>Schließen</translation>
+    </message>
+    <message>
+        <source>Open log folder</source>
+        <translation>Log-Ordner öffnen</translation>
+    </message>
+    <message>
+        <source>What OpenSpeak noted down, and reports of crashes. Attach them when you report a problem.</source>
+        <translation>Was OpenSpeak mitgeschrieben hat, und Berichte über Abstürze. Hänge sie an, wenn du ein Problem meldest.</translation>
     </message>
 </context>
 <context>

@@ -1,0 +1,214 @@
+#include "app/log_file.hpp"
+
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QLibraryInfo>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QSysInfo>
+#include <QUrl>
+
+#include <rtc/rtc.hpp>
+
+#include <algorithm>
+#include <string>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+// After windows.h, which it needs.
+#include <dbghelp.h>
+
+#include <atomic>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <cwchar>
+#include <iterator>
+#endif
+
+namespace openspeak::app {
+
+namespace {
+
+constexpr int kCrashReportsKept = 5;
+const auto kCrashPattern = QStringLiteral("crash-*.dmp");
+
+const char* levelName(log::Level level) {
+    switch (level) {
+    case log::Level::Info:
+        return "INFO ";
+    case log::Level::Warning:
+        return "WARN ";
+    case log::Level::Error:
+        return "ERROR";
+    }
+    return "?    ";
+}
+
+// Never destroyed: other threads may still log while the program ends.
+LogFile* logFile = nullptr;
+QtMessageHandler qtHandler = nullptr;
+
+void fromQt(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    // Debug output is for developers at their debugger.
+    if (type != QtDebugMsg) {
+        const auto level = type == QtInfoMsg      ? log::Level::Info
+                           : type == QtWarningMsg ? log::Level::Warning
+                                                  : log::Level::Error;
+        log::write(level, ("Qt: " + message).toStdString());
+    }
+    if (qtHandler)
+        qtHandler(type, context, message);
+}
+
+#ifdef Q_OS_WIN
+
+wchar_t crashFolder[MAX_PATH];
+
+/// Runs while the program is breaking down: no allocations, no locks it may already hold.
+/// The report holds the stacks of all threads, which may contain bits of what was on screen.
+[[noreturn]] void writeCrashReport(EXCEPTION_POINTERS* exception, UINT exitCode) {
+    static std::atomic_flag busy;
+    if (!busy.test_and_set()) {
+        SYSTEMTIME now;
+        GetLocalTime(&now);
+        wchar_t path[MAX_PATH + 32];
+        std::swprintf(path, std::size(path), L"%ls\\crash-%04u%02u%02u-%02u%02u%02u.dmp", crashFolder,
+                      now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+        const HANDLE file =
+            CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            MINIDUMP_EXCEPTION_INFORMATION information{GetCurrentThreadId(), exception, FALSE};
+            MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
+                              static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules),
+                              exception ? &information : nullptr, nullptr, nullptr);
+            CloseHandle(file);
+        }
+    }
+    // Ends here instead of in Windows' own error reporting, which would only ask to close.
+    TerminateProcess(GetCurrentProcess(), exitCode);
+    std::abort();
+}
+
+LONG WINAPI onException(EXCEPTION_POINTERS* exception) {
+    writeCrashReport(exception, exception->ExceptionRecord->ExceptionCode);
+}
+
+void onAbort(int) { writeCrashReport(nullptr, 3); }
+void onPureCall() { writeCrashReport(nullptr, 3); }
+void onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, std::uintptr_t) {
+    writeCrashReport(nullptr, 3);
+}
+
+void catchCrashes(const QString& folder) {
+    const auto path = QDir::toNativeSeparators(folder).toStdWString();
+    if (path.size() >= std::size(crashFolder))
+        return;
+    std::wcsncpy(crashFolder, path.c_str(), std::size(crashFolder) - 1);
+    SetUnhandledExceptionFilter(onException);
+    std::signal(SIGABRT, onAbort);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _set_purecall_handler(onPureCall);
+    _set_invalid_parameter_handler(onInvalidParameter);
+}
+
+#endif
+
+}  // namespace
+
+QString logFolder() {
+    const auto chosen = qEnvironmentVariable("OPENSPEAK_LOG_DIR");
+    if (!chosen.isEmpty())
+        return chosen;
+    // On Windows this is %LOCALAPPDATA%.
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+           QStringLiteral("/OpenSpeak/logs");
+}
+
+void openLogFolder() {
+    const auto folder = logFolder();
+    QDir{}.mkpath(folder);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+LogFile::LogFile(const QString& folder, qint64 limit) : folder_{folder}, limit_{limit} {
+    QDir{}.mkpath(folder_);
+    open();
+}
+
+QString LogFile::path() const { return QDir{folder_}.filePath(QStringLiteral("openspeak.log")); }
+
+void LogFile::open() {
+    file_.close();
+    if (QFileInfo{path()}.size() >= limit_) {
+        const auto old = QDir{folder_}.filePath(QStringLiteral("openspeak.1.log"));
+        QFile::remove(old);
+        QFile::rename(path(), old);
+    }
+    file_.setFileName(path());
+    // Unbuffered, so that every line reaches the disk before a crash can take it along.
+    // Without the file, lines are dropped; the program works on.
+    (void)file_.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text | QIODevice::Unbuffered);
+}
+
+void LogFile::write(log::Level level, std::string_view text) {
+    std::string line = QDateTime::currentDateTime()
+                           .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz"))
+                           .toStdString();
+    line += ' ';
+    line += levelName(level);
+    line += ' ';
+    // One line per entry, whatever the text holds.
+    for (const char c : text)
+        line += c == '\n' || c == '\r' ? ' ' : c;
+    line += '\n';
+
+    const std::lock_guard lock{mutex_};
+    if (!file_.isOpen())
+        return;
+    file_.write(line.data(), static_cast<qint64>(line.size()));
+    if (file_.size() >= limit_)
+        open();
+}
+
+void startLogging() {
+    const auto folder = logFolder();
+    logFile = new LogFile{folder};
+    log::setSink([file = logFile](log::Level level, std::string_view text) { file->write(level, text); });
+    qtHandler = qInstallMessageHandler(fromQt);
+    rtc::InitLogger(rtc::LogLevel::Warning, [](rtc::LogLevel level, const std::string& message) {
+        log::write(level <= rtc::LogLevel::Error ? log::Level::Error : log::Level::Warning,
+                   "network: " + message);
+    });
+#ifdef Q_OS_WIN
+    catchCrashes(folder);
+#endif
+    log::info(QStringLiteral("OpenSpeak %1 started on %2 (%3), Qt %4")
+                  .arg(QStringLiteral(OPENSPEAK_VERSION), QSysInfo::prettyProductName(),
+                       QSysInfo::kernelVersion(), QString::fromLatin1(qVersion()))
+                  .toStdString());
+}
+
+QStringList newCrashReports(const QString& folder) {
+    auto reports = QDir{folder}.entryInfoList({kCrashPattern}, QDir::Files, QDir::Time);
+    while (reports.size() > kCrashReportsKept)
+        QFile::remove(reports.takeLast().filePath());
+
+    QSettings settings;
+    const auto key = QStringLiteral("crashes/seen");
+    const auto seen = settings.value(key, qint64{0}).toLongLong();
+    QStringList fresh;
+    qint64 newest = seen;
+    for (const auto& report : reports) {
+        const auto time = report.lastModified().toMSecsSinceEpoch();
+        if (time > seen)
+            fresh << report.filePath();
+        newest = std::max(newest, time);
+    }
+    settings.setValue(key, newest);
+    return fresh;
+}
+
+}  // namespace openspeak::app

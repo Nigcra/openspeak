@@ -14,8 +14,10 @@
 #include <QVBoxLayout>
 
 #include <chrono>
+#include <string>
 
 #include "app/connect_page.hpp"
+#include "app/log_file.hpp"
 #include "app/screen_window.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
@@ -77,6 +79,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
 
     connect(connectPage_, &ConnectPage::connectRequested, this, &MainWindow::connectToServer);
     connect(connectPage_, &ConnectPage::cancelRequested, &connection_, &Connection::close);
+    connect(connectPage_, &ConnectPage::settingsRequested, this, &MainWindow::openSettings);
     connect(serverPage_, &ServerPage::settingsRequested, this, &MainWindow::openSettings);
     connect(serverPage_, &ServerPage::shareRequested, this, &MainWindow::askWhatToShare);
     connect(&connection_, &Connection::sharingChanged, this, [this] {
@@ -94,6 +97,21 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
     connect(&audio_, &Audio::problem, serverPage_, &ServerPage::log);
+    // What people are told goes into the log file too, in their language.
+    connect(&audio_, &Audio::problem, this, [](const QString& text) { log::warning(text.toStdString()); });
+    connect(&connection_, &Connection::closed, this, [](const QString& text) {
+        if (!text.isEmpty())
+            log::warning("told: " + text.toStdString());
+    });
+    connect(&capture_, &ScreenCapture::failed, this,
+            [](const QString& reason) { log::warning("screen capture ended: " + reason.toStdString()); });
+    connect(&updates_, &Updates::checkFailed, this,
+            [](const QString& reason) { log::warning("update check failed: " + reason.toStdString()); });
+    connect(&updates_, &Updates::downloadFailed, this,
+            [](const QString& reason) { log::warning("update download failed: " + reason.toStdString()); });
+    connect(&updates_, &Updates::available, this, [](const Release& release) {
+        log::info("OpenSpeak " + release.version.toStdString() + " is available");
+    });
     away_.setSpeaking([this] { return audio_.engine().transmitting(); });
     connect(&away_, &AwayDetector::changed, this, [this](bool away) {
         connection_.setAway(away);
@@ -167,6 +185,22 @@ MainWindow::~MainWindow() {
     // Widgets are destroyed after the members they refer to, so take them down first.
     delete takeCentralWidget();
     disconnect(&connection_, nullptr, this, nullptr);
+}
+
+void MainWindow::askAboutCrashes(const QStringList& reports) {
+    if (reports.isEmpty())
+        return;
+    log::warning("found " + std::to_string(reports.size()) + " new crash report(s)");
+    // Once the window is there to stand in front of.
+    QTimer::singleShot(0, this, [this] {
+        const auto answer = QMessageBox::question(
+            this, tr("OpenSpeak crashed"),
+            tr("OpenSpeak crashed last time and wrote a report about it. If you tell the developers, "
+               "please attach the newest crash file and openspeak.log from the log folder. Open the "
+               "folder now?"));
+        if (answer == QMessageBox::Yes)
+            openLogFolder();
+    });
 }
 
 void MainWindow::connectToServer() {
@@ -270,6 +304,7 @@ void MainWindow::installUpdate() {
             return;
         }
     }
+    log::info("starting the installer of OpenSpeak " + offered_->version.toStdString());
     if (!install_(installer_))
         showUpdate(UpdateStep::Failed, tr("the installer could not be started"));
 }

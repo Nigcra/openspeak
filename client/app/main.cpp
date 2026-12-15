@@ -5,12 +5,15 @@
 #include <QTranslator>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
 
+#include "app/log_file.hpp"
 #include "app/main_window.hpp"
 
 namespace {
@@ -40,6 +43,15 @@ int printVersion() {
     return missing ? 1 : 0;
 }
 
+/// For the test of crash reports: breaks down the way named.
+int crashOnPurpose(const char* how) {
+    openspeak::log::info(std::string{"crashing on purpose: "} + how);
+    if (std::strcmp(how, "abort") == 0)
+        std::abort();
+    *static_cast<volatile int*>(nullptr) = 1;
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -50,6 +62,9 @@ int main(int argc, char** argv) {
     QApplication::setWindowIcon(QIcon{QStringLiteral(":/icons/openspeak.svg")});
     if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
         return printVersion();
+    openspeak::app::startLogging();
+    if (argc == 3 && std::strcmp(argv[1], "--test-crash") == 0)
+        return crashOnPurpose(argv[2]);
 
     QTranslator texts, qtTexts;
     if (texts.load(QLocale{}, QStringLiteral("openspeak"), QStringLiteral("_"), QStringLiteral(":/i18n")))
@@ -61,5 +76,8 @@ int main(int argc, char** argv) {
 
     openspeak::app::MainWindow window;
     window.show();
-    return QApplication::exec();
+    window.askAboutCrashes(openspeak::app::newCrashReports(openspeak::app::logFolder()));
+    const int result = QApplication::exec();
+    openspeak::log::info("OpenSpeak ended");
+    return result;
 }

@@ -111,12 +111,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: scripts\test-installer.ps1
+      # Crash reports from people only make sense with the symbols of exactly this build.
+      - name: Pack the symbols
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
+        shell: powershell
+        run: |
+          $setup = Get-Item client\build\installer\OpenSpeak-Setup-*.exe
+          $version = $setup.BaseName -replace '^OpenSpeak-Setup-', ''
+          Compress-Archive -Path client\build\Release\openspeak.pdb -DestinationPath "client\build\installer\OpenSpeak-$version-symbols.zip"
       - name: Keep the installer for download
         if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: openspeak-windows
-          path: client/build/installer/OpenSpeak-Setup-*.exe
+          path: |
+            client/build/installer/OpenSpeak-Setup-*.exe
+            client/build/installer/OpenSpeak-*-symbols.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -135,4 +145,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" OpenSpeak-Setup-*.exe --repo "$GITHUB_REPOSITORY" --title "OpenSpeak ${TAG#v}" --generate-notes
+        run: gh release create "$TAG" OpenSpeak-Setup-*.exe OpenSpeak-*-symbols.zip --repo "$GITHUB_REPOSITORY" --title "OpenSpeak ${TAG#v}" --generate-notes

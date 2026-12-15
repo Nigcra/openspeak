@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include "app/icons.hpp"
+#include "app/log_file.hpp"
 #include "app/updates.hpp"
 #include "core/key_watcher.hpp"
 
@@ -260,8 +261,13 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* version = new QLabel{QStringLiteral("OpenSpeak %1").arg(QStringLiteral(OPENSPEAK_VERSION))};
     version->setObjectName("version");
     version->setEnabled(false);
+    auto* logs = new QPushButton{tr("Open log folder")};
+    logs->setObjectName("openLogs");
+    logs->setToolTip(tr("What OpenSpeak noted down, and reports of crashes. Attach them when you report a problem."));
+    connect(logs, &QPushButton::clicked, this, [] { openLogFolder(); });
     auto* bottom = new QHBoxLayout;
     bottom->addWidget(version);
+    bottom->addWidget(logs);
     bottom->addWidget(buttons, 1);
 
     auto* layout = new QVBoxLayout{this};

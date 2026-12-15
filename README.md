@@ -126,6 +126,10 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
 - `/healthz` is reachable without a password. `/metrics` answers only on the server's own
   machine, unless `--metrics-token` lets Prometheus in from elsewhere; see
   [docs/monitoring.md](docs/monitoring.md).
+- The desktop client writes what it does into `%LOCALAPPDATA%\OpenSpeak\logs`, without chat
+  text or passwords, and a report there when it crashes. Settings → "Open log folder" shows it;
+  nothing is sent anywhere. The symbols for reading a report of a release are attached to it as
+  `OpenSpeak-<version>-symbols.zip`.
 
 ## Accounts
 

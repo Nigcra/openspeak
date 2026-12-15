@@ -1,7 +1,10 @@
 #include "app/audio.hpp"
 
 #include <stdexcept>
+#include <string>
 #include <utility>
+
+#include "core/log.hpp"
 
 namespace openspeak::app {
 namespace {
@@ -101,7 +104,9 @@ void Audio::openMicrophone() {
                          .arg(settings_.microphone));
     try {
         devices_->useMicrophone(index < 0 ? std::nullopt : std::optional{static_cast<std::size_t>(index)});
-    } catch (const std::runtime_error&) {
+        log::info("microphone: " + (index < 0 ? std::string{"system default"} : settings_.microphone.toStdString()));
+    } catch (const std::runtime_error& e) {
+        log::error(std::string{"the microphone cannot be opened: "} + e.what());
         Q_EMIT problem(tr("The microphone cannot be opened. Others will not hear you. "
                         "Check the privacy settings of your system."));
     }
@@ -116,7 +121,9 @@ void Audio::openSpeaker() {
                          .arg(settings_.speaker));
     try {
         devices_->useSpeaker(index < 0 ? std::nullopt : std::optional{static_cast<std::size_t>(index)});
-    } catch (const std::runtime_error&) {
+        log::info("speaker: " + (index < 0 ? std::string{"system default"} : settings_.speaker.toStdString()));
+    } catch (const std::runtime_error& e) {
+        log::error(std::string{"the speaker cannot be opened: "} + e.what());
         Q_EMIT problem(tr("The speaker cannot be opened. You will not hear anybody."));
     }
 }

@@ -7,9 +7,34 @@
 #include <algorithm>
 #include <array>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
+#include "core/log.hpp"
+
 namespace openspeak::app {
+
+namespace {
+
+const char* nameOf(CloseReason reason) {
+    switch (reason) {
+    case CloseReason::Refused:
+        return "refused";
+    case CloseReason::Unreachable:
+        return "unreachable";
+    case CloseReason::Untrusted:
+        return "untrusted";
+    case CloseReason::ProtocolMismatch:
+        return "protocol mismatch";
+    case CloseReason::VoiceFailed:
+        return "voice failed";
+    case CloseReason::ServerClosed:
+        return "closed by the server";
+    }
+    return "?";
+}
+
+}  // namespace
 
 /// Carries events from the network threads to the user interface. Events of a
 /// session that has been replaced in the meantime are dropped there.
@@ -32,6 +57,7 @@ struct Connection::Listener : SessionListener {
     }
     void onVoiceConnected() override {
         post([](Connection& c) {
+            log::info("voice connected");
             c.voiceReady_ = true;
             Q_EMIT c.stateChanged();
         });
@@ -113,6 +139,7 @@ struct Connection::Listener : SessionListener {
     }
     void onError(const std::string& code, const std::string& message) override {
         post([code, message](Connection& c) {
+            log::warning("the server answered " + code + ": " + message);
             if (c.shareRequested_ && (code == "permission_denied" || code == "unavailable"))
                 c.endSharing();
             Q_EMIT c.problem(c.describe(code, message));
@@ -149,6 +176,8 @@ void Connection::open(const ServerAddress& server, const QString& nickname,
     wantedChannel_.reset();
     attempts_ = 0;
     audioUse_.emplace(audio_);
+    log::info("connecting to " + config_.url + (account ? " with an account" : " as a guest") +
+              (config_.caFile ? ", trusting a certificate file" : ""));
     setState(State::Connecting);
     start();
 }
@@ -156,6 +185,7 @@ void Connection::open(const ServerAddress& server, const QString& nickname,
 void Connection::close() {
     if (state_ == State::Offline)
         return;
+    log::info("disconnected by the user");
     stop();
     setState(State::Offline);
     Q_EMIT closed({});
@@ -396,6 +426,7 @@ void Connection::onFilePeer(const FilePeer& peer) {
             session_->sendFileSignal(t.offerId, t.peer, signal);
     });
     events.connected = later([this](Transfer& t, bool relayed) {
+        log::info("file transfer " + std::to_string(t.id) + (relayed ? " goes through the relay" : " is direct"));
         t.status = Transfer::Status::Running;
         t.relayed = relayed;
         Q_EMIT transfersChanged();
@@ -412,7 +443,10 @@ void Connection::onFilePeer(const FilePeer& peer) {
         running_[id] = std::make_unique<FileTransfer>(
             peer.sending ? FileTransfer::Direction::Send : FileTransfer::Direction::Receive,
             std::filesystem::path{file.toStdWString()}, transfer.size, peer.ice, std::move(events), relayOnly_);
+        log::info("file transfer " + std::to_string(id) + (peer.sending ? " sends " : " receives ") +
+                  std::to_string(transfer.size) + " bytes");
     } catch (const std::exception& e) {
+        log::error("file transfer " + std::to_string(id) + " could not start: " + e.what());
         transfers_.back().status = Transfer::Status::Failed;
         transfers_.back().error = QString::fromUtf8(e.what());
     }
@@ -448,6 +482,10 @@ void Connection::onTransferEnded(std::uint64_t id, const std::string& error) {
     } else if (!t->sending) {
         QFile::remove(part);
     }
+    if (error.empty())
+        log::info("file transfer " + std::to_string(id) + " is done");
+    else
+        log::warning("file transfer " + std::to_string(id) + " failed: " + error);
     if (t->status != Transfer::Status::Failed) {
         t->status = error.empty() ? Transfer::Status::Done : Transfer::Status::Failed;
         t->error = QString::fromStdString(error);
@@ -464,6 +502,7 @@ void Connection::cancelTransfer(std::uint64_t id) {
     auto* t = transfer(id);
     if (!t || !running_.erase(id))
         return;
+    log::info("file transfer " + std::to_string(id) + " cancelled");
     t->status = Transfer::Status::Cancelled;
     if (!t->sending)
         QFile::remove(t->path + QStringLiteral(".part"));
@@ -586,6 +625,8 @@ void Connection::sendState() {
 
 void Connection::onWelcome(const ServerState& server) {
     server_ = server;
+    log::info("welcome from \"" + server.serverName + "\": " + std::to_string(server.users.size()) +
+              " user(s), " + std::to_string(server.channels.size()) + " channel(s)");
     attempts_ = 0;
     for (const auto& [id, user] : server_.users)
         audio_.engine().setUserVolume(id, static_cast<float>(volumeOf(user)) / 100);
@@ -607,13 +648,17 @@ void Connection::onClosed(const Closed& closed) {
                            (closed.reason != CloseReason::Refused ||
                             closed.code == "nickname_in_use" || closed.code == "server_full" ||
                             closed.code == "too_many_attempts" || closed.code == "unavailable");
+    log::warning(std::string{"connection ended: "} + nameOf(closed.reason) +
+                 (closed.code.empty() ? "" : " (" + closed.code + ")") +
+                 (closed.message.empty() ? "" : ": " + closed.message));
     if (state_ != State::Connecting && temporary) {
+        const auto step = std::min<std::size_t>(static_cast<std::size_t>(attempts_++), kDelaysMs.size() - 1);
+        log::info("trying again in " + std::to_string(kDelaysMs[step]) + " ms");
         server_.users.clear();
         clearWhisper();
         endScreens();
         setState(State::Reconnecting);
         Q_EMIT serverChanged();
-        const auto step = std::min<std::size_t>(static_cast<std::size_t>(attempts_++), kDelaysMs.size() - 1);
         retry_.start(kDelaysMs[step]);
         return;
     }

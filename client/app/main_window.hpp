@@ -43,6 +43,8 @@ public:
     void checkForUpdates(bool asked);
     /// What starts a downloaded installer and ends the program; tests replace it. True if it started.
     void setInstaller(std::function<bool(const QString& path)> install) { install_ = std::move(install); }
+    /// After a crash: offers to open the folder with the `reports`, if there are any.
+    void askAboutCrashes(const QStringList& reports);
 
 private:
     void offerUpdate(const Release& release, bool asked);

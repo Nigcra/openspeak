@@ -74,6 +74,16 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     button_->setAutoDefault(true);
     button_->setDefault(true);
 
+    // Devices and the log folder, also before the first connection.
+    auto* openSettings = new QPushButton{tr("Settings")};
+    openSettings->setObjectName("settings");
+    openSettings->setAutoDefault(false);
+    connect(openSettings, &QPushButton::clicked, this, &ConnectPage::settingsRequested);
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(openSettings);
+    buttons->addStretch();
+    buttons->addWidget(button_);
+
     auto* column = new QWidget;
     column->setMaximumWidth(460);
     auto* layout = new QVBoxLayout{column};
@@ -82,7 +92,7 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     layout->addWidget(title);
     layout->addWidget(form_);
     layout->addWidget(error_);
-    layout->addWidget(button_, 0, Qt::AlignRight);
+    layout->addLayout(buttons);
     layout->addStretch(2);
 
     auto* outer = new QHBoxLayout{this};

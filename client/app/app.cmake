@@ -8,6 +8,7 @@ add_library(openspeak_ui STATIC
     app/connect_page.cpp app/connect_page.hpp
     app/connection.cpp app/connection.hpp
     app/icons.cpp app/icons.hpp
+    app/log_file.cpp app/log_file.hpp
     app/main_window.cpp app/main_window.hpp
     app/screen_capture.cpp app/screen_capture.hpp
     app/screen_window.cpp app/screen_window.hpp
@@ -16,10 +17,11 @@ add_library(openspeak_ui STATIC
     app/settings_dialog.cpp app/settings_dialog.hpp
     app/share_dialog.cpp app/share_dialog.hpp
     app/updates.cpp app/updates.hpp)
-target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets)
+target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets
+    PRIVATE LibDataChannel::LibDataChannel)
 if(WIN32)
     target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp)
-    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dwmapi windowsapp wintrust)
+    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi windowsapp wintrust)
 else()
     find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
     target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp)
@@ -68,4 +70,10 @@ if(WIN32)
     endforeach()
     # Both write to the same folder and must not do so at the same time.
     add_dependencies(openspeak-app-tests openspeak)
+
+    add_test(NAME crash-report COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:openspeak>
+        -DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/crash-test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_report.cmake)
+    # Crash reports only help with the matching symbols: openspeak.pdb, kept by the CI with
+    # each build. /Z7 puts them into the objects, so that the static libraries bring theirs.
+    target_link_options(openspeak PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
 endif()

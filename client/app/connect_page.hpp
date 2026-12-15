@@ -30,6 +30,7 @@ public:
 Q_SIGNALS:
     void connectRequested();
     void cancelRequested();
+    void settingsRequested();
 
 private:
     void submit();

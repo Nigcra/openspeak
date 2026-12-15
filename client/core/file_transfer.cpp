@@ -1,11 +1,14 @@
 #include "core/file_transfer.hpp"
 
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
 #include <stdexcept>
 #include <utility>
+
+#include "core/log.hpp"
 
 namespace openspeak {
 namespace {
@@ -21,6 +24,22 @@ constexpr std::size_t kLowWater = 256 * 1024;
 constexpr std::uint64_t kProgressStep = 256 * 1024;
 /// What the receiver answers when everything has arrived.
 const std::string kDone = "done";
+
+const char* nameOf(rtc::Candidate::Type type) {
+    switch (type) {
+    case rtc::Candidate::Type::Host:
+        return "host";
+    case rtc::Candidate::Type::ServerReflexive:
+        return "public address";
+    case rtc::Candidate::Type::PeerReflexive:
+        return "address seen by the peer";
+    case rtc::Candidate::Type::Relayed:
+        return "relay";
+    case rtc::Candidate::Type::Unknown:
+        break;
+    }
+    return "unknown";
+}
 
 rtc::IceServer toRtc(const IceServer& server) {
     const auto colon = server.address.rfind(':');
@@ -109,15 +128,29 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
             opened();
     }
 
-    /// Whether the connection goes through the relay, once that is known. The channel can
-    /// open before the pair is chosen on this side. Called with the lock held.
+    static std::string endpoint(const rtc::Candidate& candidate) {
+        return candidate.address().value_or("") + " " + std::to_string(candidate.port().value_or(0));
+    }
+
+    /// Learns whether the connection goes through the relay; true when that became known now.
+    /// The channel can open before the pair is chosen on this side. And the other side's address
+    /// may be known only from its checks at first, before its candidate arrives and tells that
+    /// it is a relay. Called with the lock held.
     bool learnPath() {
+        using Type = rtc::Candidate::Type;
         rtc::Candidate local, remote;
         if (pathKnown || !pc || !pc->getSelectedCandidatePair(&local, &remote))
             return false;
-        pathKnown = true;
-        relayed = local.type() == rtc::Candidate::Type::Relayed || remote.type() == rtc::Candidate::Type::Relayed;
-        return true;
+        auto remoteType = remote.type();
+        if (remoteType == Type::PeerReflexive)
+            if (const auto signaled = remoteTypes.find(endpoint(remote)); signaled != remoteTypes.end())
+                remoteType = signaled->second;
+        relayed = local.type() == Type::Relayed || remoteType == Type::Relayed;
+        pathKnown = relayed || remoteType != Type::PeerReflexive;
+        if (pathKnown)
+            log::info(std::string{"file transfer path: "} + (direction == Direction::Send ? "sending" : "receiving") +
+                      " from " + nameOf(local.type()) + " to " + nameOf(remoteType));
+        return pathKnown;
     }
 
     void opened() {
@@ -263,11 +296,23 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                 connection->setRemoteDescription(
                     {message.at("sdp").get<std::string>(), message.at("type").get<std::string>()});
             else if (message.contains("candidate"))
-                connection->addRemoteCandidate(
-                    {message.at("candidate").get<std::string>(), message.value("mid", std::string{})});
+                addCandidate(*connection, {message.at("candidate").get<std::string>(), message.value("mid", std::string{})});
         } catch (const std::exception&) {
             // Nonsense from the other side; ICE fails by itself if nothing useful comes.
         }
+    }
+
+    /// Also remembers what kind of address it is, which may tell the path afterwards.
+    void addCandidate(rtc::PeerConnection& connection, rtc::Candidate candidate) {
+        connection.addRemoteCandidate(candidate);
+        bool learned = false;
+        if (candidate.resolve(rtc::Candidate::ResolveMode::Simple)) {
+            const std::lock_guard lock{mutex};
+            remoteTypes[endpoint(candidate)] = candidate.type();
+            learned = open && !finished && learnPath() && relayed;
+        }
+        if (learned)
+            emit(&Events::connected, true);
     }
 
     void stop() {
@@ -315,6 +360,8 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     bool open = false;
     bool pathKnown = false;
     bool relayed = false;
+    /// Kinds of the addresses the other side announced.
+    std::map<std::string, rtc::Candidate::Type> remoteTypes;
     bool finished = false;
 };
 

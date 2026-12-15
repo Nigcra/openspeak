@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDateTime>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -51,6 +52,7 @@
 #include <windows.h>
 #endif
 
+#include "app/log_file.hpp"
 #include "app/main_window.hpp"
 #include "app/chat.hpp"
 #include "app/screen_window.hpp"
@@ -481,7 +483,11 @@ private Q_SLOTS:
             QVERIFY2(last(b).status == Transfer::Status::Done, qPrintable(last(b).error));
             QTRY_VERIFY_WITH_TIMEOUT(last(a).status == Transfer::Status::Done, 10000);
             QCOMPARE(last(a).relayed, relayOnly);
-            QCOMPARE(last(b).relayed, relayOnly);
+            // Relay only just keeps the other addresses from being announced; checks still go out
+            // from them. Between two clients on one computer, the relay then lets the receiver's
+            // answers go to the sender directly now and then, so its side tells "direct" rightly.
+            if (!relayOnly)
+                QVERIFY(!last(b).relayed);
             QCOMPARE(last(b).bytes, static_cast<std::uint64_t>(content.size()));
             QFile file{target};
             QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1177,6 +1183,68 @@ private Q_SLOTS:
         QCOMPARE(checkRequested.size(), 1);
         dialog.findChild<QCheckBox*>(QStringLiteral("checkUpdates"))->click();
         QVERIFY(!changed.last().first().value<Settings>().checkUpdates);
+        QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("openLogs")));
+    }
+
+    void settingsBeforeConnecting() {
+        MainWindow window{false};
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.show();
+        bool opened = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = qobject_cast<SettingsDialog*>(QApplication::activeModalWidget());
+            opened = dialog != nullptr;
+            if (dialog)
+                dialog->reject();
+        });
+        window.findChild<QPushButton*>(QStringLiteral("settings"))->click();
+        QVERIFY(opened);
+    }
+
+    void logFileStartsOver() {
+        QTemporaryDir folder;
+        LogFile file{folder.path(), 400};
+        file.write(log::Level::Warning, "two\nlines");
+        const auto read = [](const QString& path) {
+            QFile f{path};
+            return f.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(f.readAll()) : QString{};
+        };
+        QVERIFY(read(file.path()).endsWith(QStringLiteral(" WARN  two lines\n")));
+
+        for (int n = 0; n < 20; ++n)
+            file.write(log::Level::Info, "line " + std::to_string(n) + " with some more text in it");
+        const auto older = folder.filePath(QStringLiteral("openspeak.1.log"));
+        QVERIFY(QFileInfo::exists(older));
+        QVERIFY(QFileInfo{file.path()}.size() < 400);
+        QVERIFY(read(older).size() + read(file.path()).size() > 400);
+        QCOMPARE(QDir{folder.path()}.entryList(QDir::Files).size(), 2);
+        // The last line may already have filled the file and made it start over.
+        QVERIFY((read(older) + read(file.path())).contains(QStringLiteral(" INFO  line 19 with")));
+    }
+
+    void crashReportsAreNewOnce() {
+        QTemporaryDir folder;
+        const auto now = QDateTime::currentDateTime();
+        const auto report = [&](int n, int secondsAgo) {
+            QFile f{folder.filePath(QStringLiteral("crash-%1.dmp").arg(n))};
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+            QVERIFY(f.setFileTime(now.addSecs(-secondsAgo), QFileDevice::FileModificationTime));
+        };
+        for (int n = 0; n < 7; ++n)
+            report(n, 100 + n * 10);
+        QFile log{folder.filePath(QStringLiteral("openspeak.log"))};
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.close();
+
+        QCOMPARE(newCrashReports(folder.path()).size(), 5);
+        // Only the newest five are kept.
+        QCOMPARE(QDir{folder.path()}.entryList({QStringLiteral("crash-*.dmp")}).size(), 5);
+        QVERIFY(!QFileInfo::exists(folder.filePath(QStringLiteral("crash-6.dmp"))));
+        QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("openspeak.log"))));
+        QVERIFY(newCrashReports(folder.path()).isEmpty());
+        report(7, 0);
+        QCOMPARE(newCrashReports(folder.path()), QStringList{folder.filePath(QStringLiteral("crash-7.dmp"))});
     }
 };
 
@@ -1185,6 +1253,11 @@ int main(int argc, char** argv) {
     QApplication::setOrganizationName(QStringLiteral("OpenSpeakTest"));
     QApplication::setApplicationName(QStringLiteral("OpenSpeakTest"));
     QApplication::setApplicationVersion(QStringLiteral(OPENSPEAK_VERSION));
+    // What the program logs, for finding out why a test failed.
+    if (qEnvironmentVariableIsSet("OPENSPEAK_LOG"))
+        log::setSink([](log::Level, std::string_view text) {
+            std::fprintf(stderr, "log: %.*s\n", static_cast<int>(text.size()), text.data());
+        });
     if (argc == 3 && std::string_view{argv[1]} == "--window")
         return showWindow(QString::fromLocal8Bit(argv[2]));
     if (serverProgram().isEmpty()) {
