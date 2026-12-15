@@ -162,7 +162,7 @@ void checkScreens(Client& a, Client& b) {
     a.show(100);
     std::this_thread::sleep_for(500ms);
     check(a.screen().stats().bytesSent == 0, "nothing is sent while nobody is watching");
-    b.session().watch(aId);
+    b.session().watch({aId});
     std::this_thread::sleep_for(300ms);
     std::vector<double> delays;
     for (int i = 0; i < 20; ++i) {
@@ -179,10 +179,10 @@ void checkScreens(Client& a, Client& b) {
                 static_cast<unsigned long long>(b.screen().stats().requests));
     check(delays[10] >= 0 && delays[10] < 200, "median delay of a picture is below 200 ms");
 
-    b.session().watch(std::nullopt);
+    b.session().watch({});
     std::this_thread::sleep_for(300ms);
     check(measurePicture(a, b, 130) < 0, "nothing arrives after watching has ended");
-    b.session().watch(aId);
+    b.session().watch({aId});
     std::this_thread::sleep_for(300ms);
     check(measurePicture(a, b, 170) >= 0, "but when watching again");
     b.session().join(other);
@@ -198,8 +198,8 @@ void checkScreens(Client& a, Client& b) {
         c->session().setSharing(true);
     }
     std::this_thread::sleep_for(300ms);
-    a.session().watch(bId);
-    b.session().watch(aId);
+    a.session().watch({bId});
+    b.session().watch({aId});
     std::this_thread::sleep_for(300ms);
     check(measurePicture(a, b, 220) >= 0 && measurePicture(b, a, 50) >= 0, "two can watch each other");
     a.sing = true;
