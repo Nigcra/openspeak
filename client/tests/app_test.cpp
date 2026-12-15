@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
@@ -43,6 +44,8 @@
 #include <chrono>
 
 #include <algorithm>
+#include <numbers>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <string_view>
@@ -50,6 +53,8 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+// After windows.h, which it needs.
+#include <psapi.h>
 #endif
 
 #include "app/log_file.hpp"
@@ -60,6 +65,8 @@
 #include "app/settings_dialog.hpp"
 #include "app/share_dialog.hpp"
 #include "app/updates.hpp"
+#include "core/audio_engine.hpp"
+#include "core/session.hpp"
 
 using namespace openspeak;
 using namespace openspeak::app;
@@ -359,6 +366,22 @@ private Q_SLOTS:
         QTRY_VERIFY(!a.tree().contains(QStringLiteral("Ben")));
         QVERIFY(a.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("<i>Ben</i>")));
         QVERIFY(b.error().isEmpty());
+    }
+
+    void namesInAnyScript() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Jörg \U0001F3A7"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("日本語のなまえ"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
+        QTRY_VERIFY(a.item(QStringLiteral("日本語のなまえ")));
+        QTRY_VERIFY(b.item(QStringLiteral("Jörg \U0001F3A7")));
+
+        // Invisible characters could make a name look like somebody else's.
+        Window c;
+        c.login(port_, QStringLiteral("Jö\u200Brg"));
+        QTRY_VERIFY_WITH_TIMEOUT(!c.error().isEmpty(), 10000);
+        QVERIFY2(c.error().contains(QStringLiteral("nickname")), qPrintable(c.error()));
     }
 
     void peopleWriteToEachOther() {
@@ -1007,6 +1030,208 @@ private Q_SLOTS:
         a.awayDetector().setManual(false);
         QTRY_COMPARE(a.connection().self()->channelId, 1u);
         QVERIFY(!b.connection().server().users.at(anna).away);
+    }
+
+    /// Two people who talk, write, move, send files and share their screen for as many minutes as
+    /// OPENSPEAK_SOAK_MINUTES says. Memory and handles of the process must not keep growing.
+    void runsForHours() {
+        const int minutes = qEnvironmentVariableIntValue("OPENSPEAK_SOAK_MINUTES");
+        if (minutes < 3)
+            QSKIP("runs for as many minutes as OPENSPEAK_SOAK_MINUTES says, at least 3");
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady() && b.connection().voiceReady(), 10000);
+        QTRY_VERIFY(a.item(QStringLiteral("Ben")));
+
+        // Stand-ins for sound cards: a tone in, the mix out, 10 ms at a time.
+        const auto card = [](AudioEngine& engine, float hz) {
+            return std::jthread{[&engine, hz](const std::stop_token& stop) {
+                std::vector<float> in(kSampleRate / 100), out(kSampleRate / 50);
+                std::size_t n = 0;
+                auto next = std::chrono::steady_clock::now();
+                while (!stop.stop_requested()) {
+                    for (auto& sample : in)
+                        sample = 0.3f * std::sin(2 * std::numbers::pi_v<float> * hz * static_cast<float>(n++ % kSampleRate) /
+                                                 kSampleRate);
+                    engine.capture(in);
+                    engine.renderStereo(out);
+                    next += std::chrono::milliseconds{10};
+                    std::this_thread::sleep_until(next);
+                }
+            }};
+        };
+        auto cardA = card(a.audio().engine(), 440);
+        auto cardB = card(b.audio().engine(), 660);
+
+        QTemporaryDir folder;
+        const auto source = folder.filePath(QStringLiteral("file.bin"));
+        {
+            QFile file{source};
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QByteArray(1024 * 1024, 'x'));
+        }
+        int received = 0, offers = 0;
+        connect(&b.connection(), &Connection::fileOffered, this, [&](const FileOffer& offer) {
+            if (offer.from != b.connection().server().ownSessionId)
+                b.connection().acceptFile(offer.offerId, folder.filePath(QStringLiteral("in-%1.bin").arg(++offers)));
+        });
+        connect(&b.connection(), &Connection::transfersChanged, this, [&] {
+            for (const auto& t : b.connection().transfers())
+                if (t.status == Transfer::Status::Done && QFile::remove(t.path))
+                    ++received;
+        });
+
+        QImage desk{1280, 720, QImage::Format_ARGB32};
+        int second = 0;
+        QTimer clock;
+        connect(&clock, &QTimer::timeout, this, [&] {
+            ++second;
+            a.connection().writeToChannel(QStringLiteral("tick %1").arg(second));
+            // Files and the screen in the first 40 seconds of every minute, moving afterwards.
+            if (second % 60 == 45)
+                b.connection().join(2);
+            if (second % 60 == 55)
+                b.connection().join(1);
+            if (second % 60 == 10)
+                a.findChild<Chat*>()->sendFiles({source});
+            if (second % 60 == 20) {
+                a.connection().startSharing({});
+                for (const auto& [id, user] : b.connection().server().users)
+                    if (user.nickname == "Anna")
+                        b.connection().watch(id);
+            }
+            if (second % 60 > 20 && second % 60 < 40) {
+                desk.fill(QColor::fromHsv(second * 7 % 360, 200, 200));
+                a.connection().screen().submit(desk.constBits(), static_cast<std::size_t>(desk.bytesPerLine()),
+                                               desk.width(), desk.height());
+            }
+            if (second % 60 == 40) {
+                b.connection().watch(std::nullopt);
+                a.connection().stopSharing();
+            }
+            if (second % 60 == 50) {
+                a.connection().clearTransfers();
+                b.connection().clearTransfers();
+            }
+        });
+        clock.start(1000);
+
+        struct Usage {
+            qint64 memory = 0, handles = 0, gui = 0;
+        };
+        const auto usage = [] {
+            Usage u;
+#ifdef Q_OS_WIN
+            PROCESS_MEMORY_COUNTERS_EX counters{};
+            counters.cb = sizeof counters;
+            GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                                 sizeof counters);
+            u.memory = static_cast<qint64>(counters.PrivateUsage) / (1024 * 1024);
+            DWORD handles = 0;
+            GetProcessHandleCount(GetCurrentProcess(), &handles);
+            u.handles = handles;
+            u.gui = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) +
+                    GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
+#endif
+            return u;
+        };
+        Usage settled;
+        for (int minute = 1; minute <= minutes; ++minute) {
+            QTest::qWait(60000);
+            const auto now = usage();
+            // The first minutes fill caches and pools.
+            if (minute == 2)
+                settled = now;
+            const auto heard = [](Window& w) { return w.audio().engine().speakers().size(); };
+            qInfo("minute %d: %lld MB, %lld handles, %lld GUI objects; %d files arrived; hearing %zu and %zu",
+                  minute, now.memory, now.handles, now.gui, received, heard(a), heard(b));
+            QCOMPARE(a.connection().state(), Connection::State::Online);
+            QCOMPARE(b.connection().state(), Connection::State::Online);
+        }
+        clock.stop();
+        const auto end = usage();
+        QVERIFY2(end.memory - settled.memory < 100, "memory keeps growing");
+        QVERIFY2(end.handles - settled.handles < 300, "handles keep growing");
+        QVERIFY2(end.gui - settled.gui < 200, "GUI objects keep growing");
+        QVERIFY(received >= minutes - 2);
+    }
+
+    /// A crowd that arrives, moves and leaves at once keeps the window responsive and right.
+    void manyPeopleComeAndGo() {
+        Window w;
+        w.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(w.connection().voiceReady(), 10000);
+
+        // How long the window could not react, at most.
+        qint64 longest = 0;
+        QElapsedTimer tick;
+        tick.start();
+        QTimer probe;
+        connect(&probe, &QTimer::timeout, this, [&] { longest = std::max(longest, tick.restart()); });
+        probe.start(10);
+
+        constexpr int kCrowd = 50;
+        AudioEngine engine{AudioEngine::Config{}};
+        SessionListener quiet;
+        const auto url = QStringLiteral("ws://127.0.0.1:%1/ws").arg(port_).toStdString();
+        std::vector<std::unique_ptr<Session>> crowd;
+        QElapsedTimer took;
+        took.start();
+        for (int i = 0; i < kCrowd; ++i)
+            crowd.push_back(std::make_unique<Session>(
+                Session::Config{url, "guest" + std::to_string(i), "pw", false, std::nullopt}, engine, quiet));
+        QTRY_COMPARE_WITH_TIMEOUT(w.connection().server().users.size(), std::size_t{kCrowd + 1}, 30000);
+        QTRY_COMPARE(w.tree().count(QStringLiteral("guest")), kCrowd);
+        const auto arrived = took.restart();
+
+        for (const auto& session : crowd)
+            session->join(2);
+        QTRY_VERIFY_WITH_TIMEOUT(w.tree().startsWith(QStringLiteral("Lobby: Anna (you) | Talk: ")) &&
+                                     w.tree().count(QStringLiteral("guest")) == kCrowd,
+                                 20000);
+        const auto moved = took.restart();
+
+        crowd.clear();
+        QTRY_COMPARE_WITH_TIMEOUT(w.connection().server().users.size(), std::size_t{1}, 20000);
+        QTRY_COMPARE(w.tree(), QStringLiteral("Lobby: Anna (you) | Talk: "));
+        qInfo("%d people arrived in %lld ms, moved in %lld ms, left in %lld ms; the window stood still for %lld ms "
+              "at most",
+              kCrowd, arrived, moved, took.elapsed(), longest);
+        QVERIFY2(longest < 500, "the window did not react for too long");
+    }
+
+    /// Like a network that stops answering, or a computer that sleeps: nothing is closed.
+    void comesBackAfterSilence() {
+#ifndef Q_OS_WIN
+        QSKIP("freezes the server with a function of Windows");
+#else
+        if (!qEnvironmentVariableIsSet("OPENSPEAK_SLOW_TESTS"))
+            QSKIP("takes a minute or two, see OPENSPEAK_SLOW_TESTS");
+        Window w;
+        w.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(w.connection().voiceReady(), 10000);
+        w.connection().join(2);
+        QTRY_VERIFY(w.tree().contains(QStringLiteral("Talk: Anna")));
+
+        // A debugger that never lets the server go on freezes all of it.
+        const auto pid = static_cast<DWORD>(server_.processId());
+        QVERIFY(DebugActiveProcess(pid));
+        DebugSetProcessKillOnExit(FALSE);
+        QElapsedTimer silence;
+        silence.start();
+        QTRY_COMPARE_WITH_TIMEOUT(w.connection().state(), Connection::State::Reconnecting, 90000);
+        qInfo("noticed the silence after %lld s", silence.elapsed() / 1000);
+        QTest::qWait(5000);
+        QVERIFY(DebugActiveProcessStop(pid));
+        QElapsedTimer back;
+        back.start();
+        QTRY_VERIFY_WITH_TIMEOUT(w.connection().state() == Connection::State::Online && w.connection().voiceReady(),
+                                 90000);
+        qInfo("back after %lld s", back.elapsed() / 1000);
+        QTRY_VERIFY(w.tree().contains(QStringLiteral("Talk: Anna")));
+        QCOMPARE(w.tree().count(QStringLiteral("Anna")), 1);
+#endif
     }
 
     void comesBackAfterAnInterruption() {
