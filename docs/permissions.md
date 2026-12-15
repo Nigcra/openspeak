@@ -2,17 +2,28 @@
 
 Accounts are kept in the server's database, an SQLite file or PostgreSQL (`--database-url`). The
 first start creates the account `admin` in the group *Admin* with a random password, shown once in
-the console. With `--no-database`, everybody is a guest who may join, speak, whisper, write, send
-files, share their screen and create temporary channels.
+the console. With `--no-database`, nothing is stored, and everybody may join, speak, whisper,
+write, send files, share their screen and create temporary channels.
 
 ## Who somebody is
 
-- **Guests** choose a nickname and, if the server has one, enter the server password.
-- **Accounts** log in with their own password instead. Their nickname is the account's name,
-  and nobody else can use it.
+- **People** come with a profile that the client creates at its first start: a name and a key,
+  without a password. On their first visit the server lists them under *Accounts* with a
+  fingerprint like `7F3A-91C2-4B5D-0E11`; the client shows the same in its settings. Until an
+  admin puts the profile into groups, it may do what everybody may do. If the server has a
+  password, profiles need it as well.
+- **Accounts with a password** are for the web interface, and for those who want to log in to
+  it. The first admin is one.
 - **Bots** are accounts that log in with a key instead of a password, see [bots.md](bots.md).
   Groups and rules apply to them as to everybody else; give a bot only what it needs.
 
+The names of accounts with a password, of bots and of profiles in a group belong to them: nobody
+else can use them, whatever the case. Other profiles may share a name; the fingerprint tells them
+apart.
+
+Whoever reinstalls Windows or changes computers without exporting the profile comes back as a
+new profile. *Hand over* under *Accounts* gives the new profile the name, groups and bans of the
+old one; the old key stops working.
 Accounts belong to any number of groups. A new database has the groups *Admin* (everything) and
 *Moderator* (manage channels, move, kick, ban, read the audit log).
 
@@ -99,12 +110,11 @@ previous channel.
 
 ## Bans
 
-Banning an account keeps it out, and stops the person from coming back as a guest from the same
-address. Banning a guest bans the address. Address bans apply to guests only, so that others in
-the same household can still use their accounts. For IPv6 the first 64 bits count.
+A ban holds the profile or account, whatever name the person uses, and nobody else at the same
+address. Somebody who deletes their profile can come back as a new one; on servers that should
+not allow that, give the rights to speak and write only to groups, and put people into them.
 
-Behind a reverse proxy, set `--trusted-proxy`. Otherwise all guests seem to share the address of
-the proxy, and banning one bans them all.
+Behind a reverse proxy, set `--trusted-proxy`, so that the audit log shows the real addresses.
 
 ## Audit log
 

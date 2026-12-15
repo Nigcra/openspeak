@@ -22,7 +22,6 @@ struct ServerAddress {
 struct Settings {
     ServerAddress server;
     QString nickname;
-    bool account = false;  ///< `nickname` is an account on the server.
 
     QString microphone;  ///< Device name; empty for the system default.
     QString speaker;

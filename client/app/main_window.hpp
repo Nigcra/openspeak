@@ -13,6 +13,7 @@
 #include "app/screen_capture.hpp"
 #include "app/settings.hpp"
 #include "app/updates.hpp"
+#include "core/profile.hpp"
 
 class QLabel;
 class QProgressBar;
@@ -45,6 +46,8 @@ public:
     void setInstaller(std::function<bool(const QString& path)> install) { install_ = std::move(install); }
     /// After a crash: offers to open the folder with the `reports`, if there are any.
     void askAboutCrashes(const QStringList& reports);
+    /// Who we are on servers. Tests give every window one of its own.
+    void setProfile(Profile profile) { profile_ = std::move(profile); }
 
 private:
     void offerUpdate(const Release& release, bool asked);
@@ -62,6 +65,8 @@ private:
 
     bool useDevices_;
     Settings settings_;
+    /// Created when first needed, unless the program did so at its start.
+    std::optional<Profile> profile_;
     Audio audio_;
     Connection connection_;
     AwayDetector away_;

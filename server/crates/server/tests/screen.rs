@@ -142,6 +142,7 @@ async fn bandwidth_is_limited() {
 
     // 1000 kbit/s: 375 kB may come at once. Voice is not affected.
     let content = [7; 1100];
+    let start = std::time::Instant::now();
     for n in 0..500 {
         a.show(n == 0, &content);
         if n % 20 == 19 {
@@ -150,7 +151,11 @@ async fn bandwidth_is_limited() {
         }
     }
     b.run_for(MOMENT).await;
-    assert!((300..400).contains(&b.seen.len()), "{}", b.seen.len());
+    // Short sleeps can take 15 ms on Windows, and the allowance refills
+    // meanwhile: 125 kB/s, about 114 of these pictures.
+    let refilled = (start.elapsed().as_secs_f64() * 114.0) as usize;
+    let seen = b.seen.len();
+    assert!((300..400 + refilled).contains(&seen), "{seen} (+{refilled})");
     a.speak(b"hello");
     a.run_for(Duration::from_millis(20)).await;
     b.run_for(MOMENT).await;

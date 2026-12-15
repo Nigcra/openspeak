@@ -2,6 +2,65 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="de" sourcelanguage="en">
 <context>
+    <name>openspeak::app</name>
+    <message>
+        <source>Welcome to OpenSpeak</source>
+        <translation>Willkommen bei OpenSpeak</translation>
+    </message>
+    <message>
+        <source>Which name should others see? You can change it for every server.
+
+OpenSpeak creates a profile for you on this computer. Servers recognize you by it, without a password.</source>
+        <translation>Welchen Namen sollen andere sehen? Du kannst ihn für jeden Server ändern.
+
+OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich Server, ganz ohne Passwort.</translation>
+    </message>
+    <message>
+        <source>Export profile</source>
+        <translation>Profil exportieren</translation>
+    </message>
+    <message>
+        <source>Choose a password for the file. You need it to import the profile on another computer. Whoever has the file and the password can be you.</source>
+        <translation>Wähle ein Passwort für die Datei. Du brauchst es, um das Profil auf einem anderen Computer zu importieren. Wer Datei und Passwort hat, kann sich als du ausgeben.</translation>
+    </message>
+    <message>
+        <source>The password needs at least 8 characters.</source>
+        <translation>Das Passwort braucht mindestens 8 Zeichen.</translation>
+    </message>
+    <message>
+        <source>Enter the password again.</source>
+        <translation>Gib das Passwort noch einmal ein.</translation>
+    </message>
+    <message>
+        <source>The passwords differ.</source>
+        <translation>Die Passwörter sind verschieden.</translation>
+    </message>
+    <message>
+        <source>OpenSpeak profile (*.ospprofile)</source>
+        <translation>OpenSpeak-Profil (*.ospprofile)</translation>
+    </message>
+    <message>
+        <source>The file cannot be written.</source>
+        <translation>Die Datei kann nicht geschrieben werden.</translation>
+    </message>
+    <message>
+        <source>Import profile</source>
+        <translation>Profil importieren</translation>
+    </message>
+    <message>
+        <source>The file cannot be read.</source>
+        <translation>Die Datei kann nicht gelesen werden.</translation>
+    </message>
+    <message>
+        <source>Password of the file:</source>
+        <translation>Passwort der Datei:</translation>
+    </message>
+    <message>
+        <source>This is no OpenSpeak profile, or the password is wrong.</source>
+        <translation>Das ist kein OpenSpeak-Profil, oder das Passwort ist falsch.</translation>
+    </message>
+</context>
+<context>
     <name>openspeak::app::Audio</name>
     <message>
         <source>The microphone keeps stopping. Others will not hear you. Choose another one in the settings.</source>
@@ -184,10 +243,6 @@
         <translation>Verschlüsselte Verbindung</translation>
     </message>
     <message>
-        <source>I have an account on this server</source>
-        <translation>Ich habe ein Konto auf diesem Server</translation>
-    </message>
-    <message>
         <source>Choose certificate…</source>
         <translation>Zertifikat wählen…</translation>
     </message>
@@ -236,14 +291,6 @@
         <translation>Gib den Namen ein, den andere sehen sollen.</translation>
     </message>
     <message>
-        <source>Enter the password of your account.</source>
-        <translation>Gib das Passwort deines Kontos ein.</translation>
-    </message>
-    <message>
-        <source>Password of your account</source>
-        <translation>Passwort deines Kontos</translation>
-    </message>
-    <message>
         <source>Without encryption, others on the network can read the password and listen in. Use this only in networks you trust.</source>
         <translation>Ohne Verschlüsselung können andere im Netzwerk das Passwort lesen und mithören. Nutze das nur in Netzwerken, denen du vertraust.</translation>
     </message>
@@ -263,10 +310,6 @@
 <context>
     <name>openspeak::app::Connection</name>
     <message>
-        <source>There is no such account, or the password is wrong.</source>
-        <translation>Dieses Konto gibt es nicht, oder das Passwort ist falsch.</translation>
-    </message>
-    <message>
         <source>This server needs a password.</source>
         <translation>Dieser Server verlangt ein Passwort.</translation>
     </message>
@@ -275,8 +318,8 @@
         <translation>Das Passwort ist falsch.</translation>
     </message>
     <message>
-        <source>This name belongs to an account. If it is yours, log in with your account.</source>
-        <translation>Dieser Name gehört zu einem Konto. Wenn es deines ist, melde dich mit deinem Konto an.</translation>
+        <source>This name belongs to somebody else on this server. Choose another one.</source>
+        <translation>Dieser Name gehört auf diesem Server jemand anderem. Wähle einen anderen.</translation>
     </message>
     <message>
         <source>Too many failed attempts. Wait a minute.</source>
@@ -321,10 +364,6 @@
     <message>
         <source>This does not exist any more.</source>
         <translation>Das gibt es nicht mehr.</translation>
-    </message>
-    <message>
-        <source>Accounts are not available on this server right now.</source>
-        <translation>Konten sind auf diesem Server gerade nicht verfügbar.</translation>
     </message>
     <message>
         <source>The server cannot do this right now.</source>
@@ -410,6 +449,14 @@
     <message>
         <source>OpenSpeak crashed last time and wrote a report about it. If you tell the developers, please attach the newest crash file and openspeak.log from the log folder. Open the folder now?</source>
         <translation>OpenSpeak ist beim letzten Mal abgestürzt und hat einen Bericht darüber geschrieben. Wenn du den Fehler meldest, hänge bitte die neueste crash-Datei und openspeak.log aus dem Log-Ordner an. Ordner jetzt öffnen?</translation>
+    </message>
+    <message>
+        <source>Import profile</source>
+        <translation>Profil importieren</translation>
+    </message>
+    <message>
+        <source>The profile on this computer is replaced, together with the rights it has on servers. Export it first if you might need it again. Continue?</source>
+        <translation>Das Profil auf diesem Computer wird ersetzt, zusammen mit seinen Rechten auf Servern. Exportiere es vorher, falls du es noch brauchst. Fortfahren?</translation>
     </message>
     <message>
         <source>You have the newest version.</source>
@@ -664,6 +711,10 @@
         <translation>Verschwindet, wenn niemand mehr darin ist</translation>
     </message>
     <message>
+        <source>Profile %1</source>
+        <translation>Profil %1</translation>
+    </message>
+    <message>
         <source>Others can watch your screen</source>
         <translation>Andere können deinen Bildschirm ansehen</translation>
     </message>
@@ -835,10 +886,6 @@
         <source>Duration</source>
         <translation>Dauer</translation>
     </message>
-    <message>
-        <source>Guests are recognized by their network address. Everybody else there can then only connect with an account.</source>
-        <translation>Gäste werden an ihrer Netzwerkadresse erkannt. Alle anderen dort können sich dann nur noch mit einem Konto verbinden.</translation>
-    </message>
 </context>
 <context>
     <name>openspeak::app::SettingsDialog</name>
@@ -975,6 +1022,26 @@
         <translation>Bei der Installation für diesen Computer abgeschaltet.</translation>
     </message>
     <message>
+        <source>Profile</source>
+        <translation>Profil</translation>
+    </message>
+    <message>
+        <source>Export…</source>
+        <translation>Exportieren…</translation>
+    </message>
+    <message>
+        <source>Saves the profile in a file with a password, to use it on another computer or after reinstalling Windows.</source>
+        <translation>Speichert das Profil in einer Datei mit Passwort, um es auf einem anderen Computer oder nach einer Neuinstallation von Windows zu nutzen.</translation>
+    </message>
+    <message>
+        <source>Import…</source>
+        <translation>Importieren…</translation>
+    </message>
+    <message>
+        <source>Replaces the profile on this computer with one from a file.</source>
+        <translation>Ersetzt das Profil auf diesem Computer durch eines aus einer Datei.</translation>
+    </message>
+    <message>
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
@@ -985,6 +1052,14 @@
     <message>
         <source>What OpenSpeak noted down, and reports of crashes. Attach them when you report a problem.</source>
         <translation>Was OpenSpeak mitgeschrieben hat, und Berichte über Abstürze. Hänge sie an, wenn du ein Problem meldest.</translation>
+    </message>
+    <message>
+        <source>You get a profile when you connect to a server for the first time. Servers recognize you by it, without a password.</source>
+        <translation>Dein Profil entsteht, wenn du dich zum ersten Mal mit einem Server verbindest. Daran erkennen dich Server, ganz ohne Passwort.</translation>
+    </message>
+    <message>
+        <source>Servers recognize you by your profile “%1”, without a password. Admins give it rights. Export it before you reinstall Windows, or it is lost.</source>
+        <translation>Server erkennen dich an deinem Profil “%1”, ohne Passwort. Admins geben ihm Rechte. Exportiere es, bevor du Windows neu installierst, sonst ist es weg.</translation>
     </message>
 </context>
 <context>

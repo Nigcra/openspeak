@@ -1,0 +1,26 @@
+#pragma once
+
+#include <optional>
+
+#include "core/profile.hpp"
+
+class QWidget;
+
+namespace openspeak::app {
+
+/// The profile kept on this computer, if there is one.
+std::optional<Profile> loadProfile();
+
+/// On Windows only the same Windows user can read the secret back.
+void saveProfile(const Profile& profile);
+
+/// The saved profile, or a new one with a name that it asks for, saved right away.
+Profile ensureProfile(QWidget* parent);
+
+/// Asks for a password and a file, and writes the profile there. Returns whether it did.
+bool exportProfileTo(QWidget* parent, const Profile& profile);
+
+/// Asks for a file and its password. The profile in it, or nothing if the user gave up.
+std::optional<Profile> importProfileFrom(QWidget* parent);
+
+}  // namespace openspeak::app

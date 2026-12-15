@@ -54,7 +54,7 @@ function Login(props: { notice?: string; onLogin: () => void }) {
     <main className="login">
       <h1>OpenSpeak</h1>
       <p className="quiet">
-        {t("The voice server's administration. Log in with the same account as in the voice client.")}
+        {t("The voice server's administration. Log in with an account that has a password.")}
       </p>
       {props.notice && <p role="status">{props.notice}</p>}
       {location.protocol !== "https:" && !local && (

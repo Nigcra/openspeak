@@ -30,6 +30,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `DELETE /accounts/{id}` | | `manage_accounts` |
 | `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
+| `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
 | `GET /groups` | | `manage_accounts` or `manage_permissions` |
 | `POST /groups` | `name` | `manage_permissions` |
 | `PATCH /groups/{id}` | `name` | `manage_permissions` |
@@ -56,7 +57,10 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
   one has `manage_channels` there.
 - `/status` tells who is connected and in which channel, including temporary ones.
 - `/accounts` lists people and bots, told apart by `bot`. Bots are deleted, disabled and put into
-  groups like other accounts, but have no password.
+  groups like other accounts, but have no password. Profiles have a `fingerprint` and
+  `last_seen` (seconds since 1970) and no password; both are null for the others.
+- `hand-over` gives the profile `profile_id` the account `{id}`, which must be a profile as well:
+  its key replaces the old one, and its own account is deleted.
 - `POST /bots` answers `{"id": 1, "key": "osbot_…"}`, and `/bots/{id}/key` a new `{"key"}`. The
   server keeps only a fingerprint of the key, so it cannot be shown again. A new key ends the old
   one at once, and disconnects the bot.

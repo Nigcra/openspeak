@@ -16,7 +16,7 @@ use tracing::{info, warn};
 
 use crate::hub::OUTBOX_CAPACITY;
 use crate::refusal::{Refusal, refuse};
-use crate::server::{Credentials, Server};
+use crate::server::{Credentials, Server, random_hex, verify_identity};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -57,23 +57,51 @@ async fn login(
     ip: IpAddr,
     outbox: &mpsc::Sender<ServerMessage>,
 ) -> Option<(SessionId, bool)> {
+    // Profiles sign it, which proves they hold their key, now and here.
+    let Ok(nonce) = random_hex() else { return None };
+    let server_id = server.server_id().to_owned();
+    let challenge = ServerMessage::Challenge { nonce: nonce.clone(), server_id: server_id.clone() };
+    if outbox.try_send(challenge).is_err() {
+        return None;
+    }
     let Frame::Text(hello) = next_frame(stream).await? else {
         let refusal = error(ErrorCode::NotAuthenticated, "the first message must be hello");
         let _ = outbox.try_send(refusal);
         return None;
     };
     let error = match decode(&hello) {
-        Ok(ClientMessage::Hello { nickname, password, account_password, bot_key }) => {
-            let credentials = match (account_password.as_deref(), bot_key.as_deref()) {
-                (_, Some(key)) => Credentials::Bot(key),
-                (Some(password), None) => Credentials::Account(password),
-                (None, None) => Credentials::Guest(password.as_deref()),
+        Ok(ClientMessage::Hello { nickname, password, identity, account_password, bot_key }) => {
+            let key = match (&identity, &account_password, &bot_key) {
+                (Some(identity), None, None) => match verify_identity(identity, &nonce, &server_id)
+                {
+                    Ok(key) => Some(key),
+                    Err(refusal) => {
+                        let _ = outbox.try_send(refused(refusal));
+                        return None;
+                    }
+                },
+                _ => None,
             };
-            let bot = matches!(credentials, Credentials::Bot(_));
-            let outbox = outbox.clone();
-            match server.login(&nickname, credentials, ip, outbox).await {
-                Ok(id) => return Some((id, bot)),
-                Err(refusal) => refused(refusal),
+            let credentials = match (account_password.as_deref(), bot_key.as_deref(), &key) {
+                (_, Some(key), _) => Some(Credentials::Bot(key)),
+                (Some(password), None, _) => Some(Credentials::Account(password)),
+                (None, None, Some(public_key)) => {
+                    Some(Credentials::Profile { public_key, password: password.as_deref() })
+                }
+                (None, None, None) => None,
+            };
+            match credentials {
+                Some(credentials) => {
+                    let bot = matches!(credentials, Credentials::Bot(_));
+                    match server.login(&nickname, credentials, ip, outbox.clone()).await {
+                        Ok(id) => return Some((id, bot)),
+                        Err(refusal) => refused(refusal),
+                    }
+                }
+                None => error(
+                    ErrorCode::ProfileRequired,
+                    "this server needs a profile, a newer OpenSpeak creates one",
+                ),
             }
         }
         Ok(_) => error(ErrorCode::NotAuthenticated, "the first message must be hello"),

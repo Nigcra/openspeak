@@ -43,6 +43,28 @@ pub struct Account {
     /// Logs in with a key, whose SHA-256 this is, and never with a password.
     pub bot: bool,
     pub key_hash: Option<Vec<u8>>,
+    /// Makes it a profile, which logs in by proving it holds the private key to this Ed25519
+    /// key, and never with a password. Its name is the nickname it used last.
+    pub public_key: Option<Vec<u8>>,
+}
+
+impl Account {
+    pub fn profile(&self) -> bool {
+        self.public_key.is_some()
+    }
+
+    pub fn fingerprint(&self) -> Option<String> {
+        self.public_key.as_deref().map(fingerprint)
+    }
+}
+
+/// Of a profile's key, for people to tell profiles apart: 7F3A-91C2-4B5D-0E11.
+pub fn fingerprint(public_key: &[u8]) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(public_key);
+    let hex: Vec<String> =
+        hash[..8].chunks(2).map(|p| format!("{:02X}{:02X}", p[0], p[1])).collect();
+    hex.join("-")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,9 +263,27 @@ impl Access {
         })
     }
 
+    /// The account with a password or the bot of this name. Profiles may share names.
     pub fn account_named(&self, name: &str) -> Option<AccountId> {
         let key = name.to_lowercase();
-        self.accounts.iter().find(|(_, a)| a.name.to_lowercase() == key).map(|(id, _)| *id)
+        let named = |a: &Account| !a.profile() && a.name.to_lowercase() == key;
+        self.accounts.iter().find(|(_, a)| named(a)).map(|(id, _)| *id)
+    }
+
+    /// Whether `name` is reserved for somebody other than `profile`: an account with a password,
+    /// a bot, or a profile in a group.
+    pub fn name_reserved(&self, name: &str, profile: Option<AccountId>) -> bool {
+        let key = name.trim().to_lowercase();
+        self.accounts.iter().any(|(id, a)| {
+            Some(*id) != profile
+                && a.name.to_lowercase() == key
+                && (!a.profile() || !a.groups.is_empty())
+        })
+    }
+
+    pub fn profile_with_key(&self, public_key: &[u8]) -> Option<AccountId> {
+        let has = |a: &Account| a.public_key.as_deref() == Some(public_key);
+        self.accounts.iter().find(|(_, a)| has(a)).map(|(id, _)| *id)
     }
 
     /// The bot whose key has this SHA-256, if it is not disabled.
@@ -314,6 +354,7 @@ mod tests {
             groups: BTreeSet::from([group]),
             bot: false,
             key_hash: None,
+            public_key: None,
         };
         let mut access = Access::open(&["Lobby".into(), "Private".into()], None);
         access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
@@ -444,6 +485,7 @@ mod tests {
             groups: BTreeSet::from([MEMBERS]),
             bot: false,
             key_hash: None,
+            public_key: None,
         };
         access.accounts.insert(MODERATOR, account);
         assert!(access.outranks(MODERATOR, Some(MEMBER)) && access.outranks(MODERATOR, None));

@@ -4,7 +4,7 @@
 // it also saves pictures.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -250,13 +250,24 @@ test("the overview shows who is there", async ({ page }) => {
   await login(page, "Chef");
   await expect(page.getByText("0 of 64")).toBeVisible();
   const guest = new WebSocket(`${address.replace("http", "ws")}ws`);
-  const say = (type: string, data: object) => guest.send(JSON.stringify({ v: 1, type, data }));
-  await new Promise((done) => guest.addEventListener("open", done));
-  say("hello", { nickname: "<i>Guest</i>" });
+  const say = (type: string, data: object) => guest.send(JSON.stringify({ v: 2, type, data }));
+  // Somebody in the voice client logs in with a profile: a key that signs the challenge.
+  const challenge = await new Promise<{ nonce: string; server_id: string }>((done) =>
+    guest.addEventListener("message", (e) => done(JSON.parse(String(e.data)).data), { once: true }));
+  const profile = generateKeyPairSync("ed25519");
+  const publicKey = profile.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  const signed = `openspeak login v1\n${challenge.nonce}\n${challenge.server_id}`;
+  const identity = {
+    public_key: publicKey.toString("base64"),
+    signature: sign(null, Buffer.from(signed), profile.privateKey).toString("base64"),
+  };
+  const fingerprint = createHash("sha256").update(publicKey).digest("hex").slice(0, 16).toUpperCase()
+    .match(/.{4}/g)!.join("-");
+  say("hello", { nickname: "<i>Guest</i>", identity });
   say("set_state", { muted: true, deafened: false });
   say("create_channel", { name: "Corner", temporary: true });
   const corner = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Corner" }) });
-  await expect(corner).toContainText("<i>Guest</i>guestmicrophone off");
+  await expect(corner).toContainText("<i>Guest</i>microphone off");
   await expect(page.getByText("1 of 64")).toBeVisible();
 
   // The load of the last hour, with a value for every point under the pointer, and as a table.
@@ -272,6 +283,15 @@ test("the overview shows who is there", async ({ page }) => {
   await picture(page, "2-overview");
   guest.close();
   await expect(corner).toHaveCount(0);
+
+  // The profile stays known, with its fingerprint, to be given rights.
+  await open(page, "Accounts");
+  const known = row(page, "<i>Guest</i>");
+  await expect(known).toContainText(fingerprint);
+  await expect(known.getByRole("button", { name: "Reset password" })).toHaveCount(0);
+  await known.getByRole("button", { name: "Hand over" }).click();
+  await expect(page.getByRole("dialog")).toContainText("No other profile is there yet.");
+  await picture(page, "2-profile");
 });
 
 test("others see only what they may use, and change their password", async ({ page }) => {

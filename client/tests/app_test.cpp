@@ -14,6 +14,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
@@ -153,6 +156,8 @@ struct FakeWeb : QTcpServer {
 
 struct Window : MainWindow {
     Window() : MainWindow{false} {
+        // Each window is somebody else, with a profile of their own.
+        setProfile(Profile::create("test"));
         setAttribute(Qt::WA_DontShowOnScreen);
         screenWindow().setAttribute(Qt::WA_DontShowOnScreen);
         resize(460, 620);
@@ -165,9 +170,7 @@ struct Window : MainWindow {
             qFatal("no widget named %s", name);
         return found;
     }
-    void login(int port, const QString& nickname, const QString& password = QStringLiteral("pw"),
-               bool account = false) {
-        get<QCheckBox>("account")->setChecked(account);
+    void login(int port, const QString& nickname, const QString& password = QStringLiteral("pw")) {
         get<QLineEdit>("host")->setText(QStringLiteral("127.0.0.1:%1").arg(port));
         get<QCheckBox>("encrypted")->setChecked(false);
         get<QLineEdit>("nickname")->setText(nickname);
@@ -1187,7 +1190,9 @@ private Q_SLOTS:
         took.start();
         for (int i = 0; i < kCrowd; ++i)
             crowd.push_back(std::make_unique<Session>(
-                Session::Config{url, "guest" + std::to_string(kCrowd - 1 - i), "pw", false, std::nullopt}, engine, quiet));
+                Session::Config{url, "guest" + std::to_string(kCrowd - 1 - i), "pw", false, std::nullopt,
+                                Profile::create("guest")},
+                engine, quiet));
         QTRY_COMPARE_WITH_TIMEOUT(w.connection().server().users.size(), std::size_t{kCrowd + 1}, 30000);
         QTRY_COMPARE(w.tree().count(QStringLiteral("guest")), kCrowd);
         const auto arrived = took.restart();
@@ -1285,8 +1290,7 @@ private Q_SLOTS:
             process.closeWriteChannel();
             return process.waitForFinished() && process.exitCode() == 0;
         };
-        QVERIFY(account({"Chef", "--group", "Admin"}));
-        QVERIFY(account({"Anna"}));
+        QVERIFY(account({"Admin", "--group", "Admin"}));
         QProcess createBot;
         createBot.start(serverProgram(), {"--database-url", database, "--channel", "Lobby", "--channel", "Talk",
                                           "account", "bot", "Helper"});
@@ -1297,14 +1301,14 @@ private Q_SLOTS:
         startServer(database);
 
         Window chef, anna, guest;
-        guest.login(port_, QStringLiteral("anna"));
+        // The name of an account belongs to it.
+        guest.login(port_, QStringLiteral("admin"));
         QTRY_COMPARE_WITH_TIMEOUT(guest.connection().state(), Connection::State::Offline, 10000);
-        QVERIFY(guest.error().contains(u"account") || guest.error().contains(u"Konto"));
+        QVERIFY(guest.error().contains(u"somebody else") || guest.error().contains(u"jemand anderem"));
         picture(guest, QStringLiteral("7-account-required"));
         guest.login(port_, QStringLiteral("Gast"));
-        const auto password = QStringLiteral("correct horse");
-        chef.login(port_, QStringLiteral("chef"), password, true);
-        anna.login(port_, QStringLiteral("Anna"), password, true);
+        chef.login(port_, QStringLiteral("Chef"));
+        anna.login(port_, QStringLiteral("Anna"));
         for (auto* w : {&chef, &anna, &guest})
             QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
         const auto who = [](Window& w, const char* nickname) {
@@ -1313,11 +1317,42 @@ private Q_SLOTS:
                     return user;
             return User{};
         };
-        QCOMPARE(chef.connection().self()->nickname, "Chef");
-        QVERIFY(who(chef, "Anna").accountId && !who(chef, "Gast").accountId);
+        // Every profile is known by its fingerprint.
+        QVERIFY(who(chef, "Anna").accountId && who(chef, "Anna").fingerprint.size() == 19);
+        QVERIFY(who(anna, "Chef").fingerprint != who(anna, "Anna").fingerprint);
+
+        // The admin gives the profile of Chef the rights of an admin, in the web interface.
+        QNetworkAccessManager network;
+        QByteArray token;
+        const auto api = [&](const QByteArray& method, const QString& path, const QByteArray& body = {}) {
+            QNetworkRequest request{QUrl{QStringLiteral("http://127.0.0.1:%1/api/v1%2").arg(port_).arg(path)}};
+            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            if (!token.isEmpty())
+                request.setRawHeader("Authorization", "Bearer " + token);
+            auto* reply = network.sendCustomRequest(request, method, body);
+            QElapsedTimer waited;
+            waited.start();
+            while (!reply->isFinished() && waited.elapsed() < 10000)
+                QTest::qWait(10);
+            const auto answer = QJsonDocument::fromJson(reply->readAll());
+            reply->deleteLater();
+            return answer;
+        };
+        token = api("POST", QStringLiteral("/login"), json("{'name': 'Admin', 'password': 'correct horse'}"))
+                    .object()[u"token"].toString().toUtf8();
+        QVERIFY(!token.isEmpty());
+        int chefAccount = 0, adminGroup = 0;
+        for (const auto& entry : api("GET", QStringLiteral("/accounts")).array())
+            if (entry[u"fingerprint"].toString().toStdString() == who(anna, "Chef").fingerprint)
+                chefAccount = entry[u"id"].toInt();
+        for (const auto& entry : api("GET", QStringLiteral("/groups")).array())
+            if (entry[u"name"].toString() == u"Admin")
+                adminGroup = entry[u"id"].toInt();
+        QVERIFY(chefAccount && adminGroup);
+        api("PUT", QStringLiteral("/accounts/%1/groups/%2").arg(chefAccount).arg(adminGroup));
+        QTRY_VERIFY(chef.connection().can(permission::kKick, 1));
 
         // A bot that is not connected writes through the HTTP API, like a script would.
-        QNetworkAccessManager network;
         QNetworkRequest request{QUrl{QStringLiteral("http://127.0.0.1:%1/api/v1/messages").arg(port_)}};
         request.setRawHeader("Authorization", "Bot " + botKey);
         request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));

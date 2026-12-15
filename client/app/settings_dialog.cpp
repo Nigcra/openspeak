@@ -255,6 +255,27 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     }
     updates->setVisible(updatesSupported());
 
+    auto* profile = new QGroupBox{tr("Profile")};
+    auto* profileLayout = new QVBoxLayout{profile};
+    profile_ = new QLabel;
+    profile_->setObjectName("profile");
+    profile_->setWordWrap(true);
+    auto* exportProfile = exportProfile_ = new QPushButton{tr("Export…")};
+    exportProfile->setObjectName("exportProfile");
+    exportProfile->setToolTip(tr("Saves the profile in a file with a password, to use it on another computer "
+                                 "or after reinstalling Windows."));
+    connect(exportProfile, &QPushButton::clicked, this, &SettingsDialog::exportProfileRequested);
+    auto* importProfile = new QPushButton{tr("Import…")};
+    importProfile->setObjectName("importProfile");
+    importProfile->setToolTip(tr("Replaces the profile on this computer with one from a file."));
+    connect(importProfile, &QPushButton::clicked, this, &SettingsDialog::importProfileRequested);
+    auto* profileRow = new QHBoxLayout;
+    profileRow->addWidget(exportProfile);
+    profileRow->addWidget(importProfile);
+    profileRow->addStretch(1);
+    profileLayout->addWidget(profile_);
+    profileLayout->addLayout(profileRow);
+
     auto* buttons = new QDialogButtonBox{QDialogButtonBox::Close};
     buttons->button(QDialogButtonBox::Close)->setText(tr("Close"));
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -271,7 +292,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     bottom->addWidget(buttons, 1);
 
     auto* layout = new QVBoxLayout{this};
-    for (auto* group : {devices, transmit, processing, away, updates})
+    for (auto* group : {devices, transmit, processing, away, profile, updates})
         layout->addWidget(group);
     layout->addLayout(bottom);
 
@@ -312,6 +333,18 @@ void SettingsDialog::updateMode() {
     keyLabel_->setVisible(pushToTalk);
     key_->setVisible(pushToTalk);
     meter_->setThreshold(activation ? std::optional{threshold_->value()} : std::nullopt);
+}
+
+void SettingsDialog::showProfile(const QString& name) {
+    exportProfile_->setEnabled(!name.isEmpty());
+    if (name.isEmpty()) {
+        profile_->setText(tr("You get a profile when you connect to a server for the first time. Servers "
+                             "recognize you by it, without a password."));
+        return;
+    }
+    profile_->setText(tr("Servers recognize you by your profile “%1”, without a password. Admins give it "
+                         "rights. Export it before you reinstall Windows, or it is lost.")
+                          .arg(name));
 }
 
 }  // namespace openspeak::app

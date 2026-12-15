@@ -9,6 +9,7 @@ add_library(openspeak_ui STATIC
     app/connection.cpp app/connection.hpp
     app/icons.cpp app/icons.hpp
     app/log_file.cpp app/log_file.hpp
+    app/profile_store.cpp app/profile_store.hpp
     app/main_window.cpp app/main_window.hpp
     app/screen_capture.cpp app/screen_capture.hpp
     app/screen_window.cpp app/screen_window.hpp

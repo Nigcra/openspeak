@@ -20,7 +20,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr int kProtocolVersion = 1;
+constexpr int kProtocolVersion = 2;
 
 User parseUser(const json& j) {
     User user;
@@ -34,6 +34,8 @@ User parseUser(const json& j) {
     user.sharing = j.value("sharing", false);
     user.away = j.value("away", false);
     user.bot = j.value("bot", false);
+    if (const auto it = j.find("fingerprint"); it != j.end() && it->is_string())
+        user.fingerprint = *it;
     return user;
 }
 
@@ -84,10 +86,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 
         // Callbacks hold weak references, or the object would keep itself alive.
         const auto weak = weak_from_this();
-        ws->onOpen([weak] {
-            if (const auto self = weak.lock())
-                self->hello();
-        });
+        // The server starts with a challenge, which the hello answers.
         ws->onMessage([](const rtc::binary&) {},
                       [weak](const std::string& text) {
                           if (const auto self = weak.lock())
@@ -171,12 +170,18 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
     }
 
-    void hello() {
+    void hello(const std::string& nonce, const std::string& serverId) {
         json data{{"nickname", config.nickname}};
-        if (config.account)
+        if (config.account) {
             data["account_password"] = config.password;
-        else if (!config.password.empty())
-            data["password"] = config.password;
+        } else {
+            if (!config.password.empty())
+                data["password"] = config.password;
+            if (config.profile) {
+                const auto login = signLogin(*config.profile, nonce, serverId);
+                data["identity"] = {{"public_key", login.publicKey}, {"signature", login.signature}};
+            }
+        }
         send("hello", std::move(data));
     }
 
@@ -195,7 +200,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void handle(const std::string& type, const json& data) {
-        if (type == "welcome") {
+        if (type == "challenge") {
+            hello(data.at("nonce"), data.at("server_id"));
+        } else if (type == "welcome") {
             ServerState snapshot;
             {
                 const std::lock_guard lock{stateMutex};

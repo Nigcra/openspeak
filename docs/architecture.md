@@ -32,7 +32,7 @@ every change goes through one function: it takes a lock, checks whether the chan
 writes the audit log and commits. The result is loaded into memory as a whole (`access`), where
 all questions about permissions are answered. This works because such data is small and changes
 are rare, and it has two advantages: voice never waits for the database, and while the database is
-down, conversations and guest logins go on. Only account logins and changes fail then.
+down, conversations go on. Logins and changes fail then.
 
 Other processes, such as `openspeak-server account`, announce their changes with `NOTIFY` in
 PostgreSQL. SQLite cannot, so the running server asks the file twice a second whether somebody

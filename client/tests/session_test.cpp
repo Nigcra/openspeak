@@ -22,7 +22,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-/// Answers every client with what `script` sends once the client says hello.
+/// Challenges every client, and answers with what `script` sends once the client says hello.
 class FakeServer {
 public:
     using Script = std::function<void(rtc::WebSocket&)>;
@@ -34,6 +34,10 @@ public:
         server_ = std::make_unique<rtc::WebSocketServer>(config);
         server_->onClient([this](std::shared_ptr<rtc::WebSocket> client) {
             std::weak_ptr<rtc::WebSocket> weak = client;
+            client->onOpen([weak] {
+                if (const auto socket = weak.lock())
+                    socket->send(R"({"v":2,"type":"challenge","data":{"nonce":"n","server_id":"s"}})");
+            });
             client->onMessage([](const rtc::binary&) {},
                               [this, weak](const std::string& text) {
                                   const auto socket = weak.lock();
@@ -61,7 +65,7 @@ private:
 };
 
 void say(rtc::WebSocket& socket, const std::string& type, const std::string& data) {
-    socket.send(R"({"v":1,"type":")" + type + R"(","data":)" + data + "}");
+    socket.send(R"({"v":2,"type":")" + type + R"(","data":)" + data + "}");
 }
 
 const std::string kWelcome =
@@ -120,7 +124,7 @@ TEST_CASE("an answer for voice before the welcome is reported, not a crash") {
 TEST_CASE("nonsense from the server is reported, and the session goes on") {
     FakeServer server{[](rtc::WebSocket& socket) {
         socket.send("this is not JSON");
-        socket.send(R"({"v":1})");
+        socket.send(R"({"v":2})");
         say(socket, "welcome", "{}");
         say(socket, "welcome", kWelcome);
         say(socket, "user_joined", R"({"user":5})");
@@ -151,7 +155,7 @@ TEST_CASE("a refusal before the welcome is the reason the connection ends") {
 }
 
 TEST_CASE("another protocol version ends the session") {
-    FakeServer server{[](rtc::WebSocket& socket) { socket.send(R"({"v":2,"type":"welcome","data":{}})"); }};
+    FakeServer server{[](rtc::WebSocket& socket) { socket.send(R"({"v":3,"type":"welcome","data":{}})"); }};
     AudioEngine engine{quiet()};
     Recorder recorder;
     Session session{to(server), engine, recorder};

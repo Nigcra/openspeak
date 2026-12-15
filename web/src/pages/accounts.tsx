@@ -118,6 +118,43 @@ export function Accounts({ me }: { me: Me }) {
       </Dialog>,
     );
 
+  const handOver = (account: Account, profiles: Account[]) =>
+    show(
+      <Dialog
+        title={t("Hand over {name}", { name: account.name })}
+        action={t("Hand over")}
+        onClose={close}
+        onSubmit={async (form) => {
+          await call("POST", `/accounts/${account.id}/hand-over`, {
+            profile_id: Number(textOf(form, "profile")),
+          });
+          reload();
+        }}
+      >
+        <p>
+          {t("Somebody who lost their profile, for example with a new computer, comes back as a new profile. Here the new profile gets the name, groups and bans of the old one. The new profile's own entry is removed, and the old key no longer works.")}
+        </p>
+        {profiles.length === 0 ? (
+          <p className="quiet">
+            {t("No other profile is there yet. Let the person connect once with the new computer.")}
+          </p>
+        ) : (
+          <Field label={t("New profile")}
+            hint={t("Compare the fingerprint with the one the person sees in the settings of their client.")}>
+            {(a) => (
+              <select {...a} name="profile" required>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {p.fingerprint}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
+      </Dialog>,
+    );
+
   const ban = (account: Account) =>
     show(
       <Dialog
@@ -175,13 +212,21 @@ export function Accounts({ me }: { me: Me }) {
     >
       {open}
       <ErrorNote>{error ?? groups.error}</ErrorNote>
+      <p className="quiet">
+        {t("People in the voice client come with a profile and are listed here on their first visit. Give them groups to give them rights.")}
+      </p>
       <Loaded from={accounts}>
         {(accounts) => {
           const wanted = filter.trim().toLowerCase();
           const shown = accounts
-            .filter((a) => !a.bot && a.name.toLowerCase().includes(wanted))
+            .filter((a) => !a.bot && (a.name.toLowerCase().includes(wanted) ||
+              (a.fingerprint ?? "").toLowerCase().includes(wanted)))
             .sort((a, b) => a.name.localeCompare(b.name));
           const names = new Map(groups.data?.map((g) => [g.id, g.name]));
+          const profiles = accounts.filter((a) => a.fingerprint);
+          const seen = (time: number | null) =>
+            time === null ? "" : new Date(time * 1000).toLocaleString(undefined,
+              { dateStyle: "short", timeStyle: "short" });
           return (
             <>
               <Field label={t("Filter")}>
@@ -196,7 +241,9 @@ export function Accounts({ me }: { me: Me }) {
                   <thead>
                     <tr>
                       <th>{t("Name")}</th>
+                      <th>{t("Profile")}</th>
                       <th>{t("Groups")}</th>
+                      <th>{t("Last seen")}</th>
                       <th>{t("Status")}</th>
                       <th>{t("Actions")}</th>
                     </tr>
@@ -205,7 +252,9 @@ export function Accounts({ me }: { me: Me }) {
                     {shown.map((account) => (
                       <tr key={account.id}>
                         <th scope="row">{account.name}</th>
+                        <td>{account.fingerprint ? <code>{account.fingerprint}</code> : t("Password account")}</td>
                         <td>{account.groups.map((id) => names.get(id)).join(", ")}</td>
+                        <td>{seen(account.last_seen)}</td>
                         <td>{account.disabled ? t("Disabled") : t("Active")}</td>
                         <td className="actions">
                           {mayGroup && (
@@ -213,7 +262,14 @@ export function Accounts({ me }: { me: Me }) {
                           )}
                           {mayManage && (
                             <>
-                              <button onClick={() => resetPassword(account)}>{t("Reset password")}</button>
+                              {account.fingerprint ? (
+                                <button onClick={() => handOver(account,
+                                  profiles.filter((p) => p.id !== account.id))}>
+                                  {t("Hand over")}
+                                </button>
+                              ) : (
+                                <button onClick={() => resetPassword(account)}>{t("Reset password")}</button>
+                              )}
                               <button disabled={busy} onClick={() => void toggle(account)}>
                                 {account.disabled ? t("Enable") : t("Disable")}
                               </button>

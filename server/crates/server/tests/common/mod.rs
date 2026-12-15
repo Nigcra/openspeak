@@ -68,25 +68,61 @@ pub async fn start_server_config(
     addr
 }
 
-pub struct Signaling(WebSocketStream<MaybeTlsStream<TcpStream>>);
+pub struct Signaling {
+    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// From the server's challenge.
+    pub nonce: String,
+    pub server_id: String,
+}
+
+/// The same name gives the same profile, as people keep theirs.
+pub fn profile_key(nickname: &str) -> aws_lc_rs::signature::Ed25519KeyPair {
+    use aws_lc_rs::digest::{SHA256, digest};
+    let seed = digest(&SHA256, format!("test profile {nickname}").as_bytes());
+    aws_lc_rs::signature::Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).unwrap()
+}
 
 impl Signaling {
     pub async fn open(server: SocketAddr) -> Self {
-        Self(tokio_tungstenite::connect_async(format!("ws://{server}/ws")).await.unwrap().0)
+        let ws = tokio_tungstenite::connect_async(format!("ws://{server}/ws")).await.unwrap().0;
+        let mut this = Self { ws, nonce: String::new(), server_id: String::new() };
+        match this.recv().await {
+            Some(ServerMessage::Challenge { nonce, server_id }) => {
+                this.nonce = nonce;
+                this.server_id = server_id;
+            }
+            other => panic!("expected a challenge, got {other:?}"),
+        }
+        this
+    }
+
+    /// What a profile with this key sends to log in here.
+    pub fn identity(
+        &self,
+        key: &aws_lc_rs::signature::Ed25519KeyPair,
+    ) -> openspeak_protocol::Identity {
+        use aws_lc_rs::signature::KeyPair;
+        use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
+        let message = openspeak_protocol::login_message(&self.nonce, &self.server_id);
+        openspeak_protocol::Identity {
+            public_key: STANDARD.encode(key.public_key().as_ref()),
+            signature: STANDARD.encode(key.sign(message.as_bytes()).as_ref()),
+        }
     }
 
     pub async fn send(&mut self, message: &ClientMessage) {
-        self.0.send(Message::text(encode(message))).await.unwrap();
+        self.ws.send(Message::text(encode(message))).await.unwrap();
     }
 
     /// A packet of Opus, the way bots send sound.
     pub async fn send_sound(&mut self, packet: &[u8]) {
-        self.0.send(Message::binary(packet.to_vec())).await.unwrap();
+        self.ws.send(Message::binary(packet.to_vec())).await.unwrap();
     }
 
     pub async fn recv(&mut self) -> Option<ServerMessage> {
         loop {
-            match timeout(WAIT, self.0.next()).await.expect("server went silent")?.ok()? {
+            match timeout(WAIT, self.ws.next()).await.expect("server went silent")?.ok()? {
                 Message::Text(text) => return Some(decode(&text).unwrap()),
                 Message::Close(_) => return None,
                 _ => {}
@@ -102,11 +138,24 @@ impl Signaling {
         }
     }
 
+    /// As the profile of this name.
     pub async fn login(&mut self, nickname: &str, password: Option<&str>) -> ServerMessage {
-        let password = password.map(Into::into);
-        let nickname = nickname.into();
-        let hello =
-            ClientMessage::Hello { nickname, password, account_password: None, bot_key: None };
+        self.profile_login(nickname, password, &profile_key(nickname)).await
+    }
+
+    pub async fn profile_login(
+        &mut self,
+        nickname: &str,
+        password: Option<&str>,
+        key: &aws_lc_rs::signature::Ed25519KeyPair,
+    ) -> ServerMessage {
+        let hello = ClientMessage::Hello {
+            nickname: nickname.into(),
+            password: password.map(Into::into),
+            identity: Some(self.identity(key)),
+            account_password: None,
+            bot_key: None,
+        };
         self.send(&hello).await;
         self.recv().await.unwrap()
     }
@@ -115,6 +164,7 @@ impl Signaling {
         self.send(&ClientMessage::Hello {
             nickname: String::new(),
             password: None,
+            identity: None,
             account_password: None,
             bot_key: Some(key.into()),
         })
@@ -126,6 +176,7 @@ impl Signaling {
         self.send(&ClientMessage::Hello {
             nickname: name.into(),
             password: None,
+            identity: None,
             account_password: Some(password.into()),
             bot_key: None,
         })

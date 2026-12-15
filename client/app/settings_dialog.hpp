@@ -71,10 +71,14 @@ public:
 
     /// What came of a check for updates that was asked for here.
     void showUpdateStatus(const QString& text);
+    /// The name of the profile on this computer.
+    void showProfile(const QString& name);
 
 Q_SIGNALS:
     void changed(const openspeak::app::Settings& settings);
     void updateCheckRequested();
+    void exportProfileRequested();
+    void importProfileRequested();
 
 private:
     void collect();
@@ -100,6 +104,8 @@ private:
     QSpinBox* awayMinutes_;
     QCheckBox* checkUpdates_;
     QLabel* updateStatus_;
+    QLabel* profile_;
+    QPushButton* exportProfile_;
     QTimer meterTimer_;
 };
 

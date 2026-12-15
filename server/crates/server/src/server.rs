@@ -14,14 +14,14 @@ use subtle::ConstantTimeEq;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use crate::access::{Access, ip_key};
+use crate::access::{Access, fingerprint, ip_key};
 use crate::hub::{Hub, banned};
 use crate::metrics::{Counters, History};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
 use crate::relay::Relay;
 use crate::store::{Actor, Change, Store};
-use crate::text::clean_reason;
+use crate::text::{clean_reason, valid_name};
 
 /// Failed logins per address within the window.
 const MAX_FAILURES: u32 = 10;
@@ -35,8 +35,12 @@ const KEY_PREFIX: &str = "osbot_";
 
 /// How somebody logs in to the voice server.
 pub enum Credentials<'a> {
-    /// With the server password, if there is one.
-    Guest(Option<&'a str>),
+    /// The Ed25519 key of a profile, which has proven to hold its private key, with the server
+    /// password if there is one.
+    Profile {
+        public_key: &'a [u8],
+        password: Option<&'a str>,
+    },
     /// The password of the account called like the nickname.
     Account(&'a str),
     Bot(&'a str),
@@ -62,7 +66,7 @@ pub fn key_hash(key: &str) -> Vec<u8> {
 
 pub struct Config {
     pub name: String,
-    /// Password for guests.
+    /// Password for profiles.
     pub password: Option<String>,
     pub max_users: usize,
     /// Limit for every shared screen; 0 turns sharing off.
@@ -93,6 +97,8 @@ pub struct FileRelay {
 
 pub struct Server {
     pub hub: Hub,
+    /// Profiles derive their key for this server from it.
+    server_id: String,
     pub trusted_proxy: Option<IpAddr>,
     pub started: Instant,
     pub metrics_token: Option<String>,
@@ -141,6 +147,11 @@ impl Server {
             counters: Counters::default(),
             history: History::new(config.stats_interval),
             password: config.password,
+            server_id: match &config.store {
+                Some(store) => store.server_id().to_owned(),
+                // Nothing is kept, so profiles need not be recognized after a restart.
+                None => random_hex()?,
+            },
             store: config.store,
             updating: tokio::sync::Mutex::default(),
             failures: Mutex::default(),
@@ -200,17 +211,52 @@ impl Server {
         ip: IpAddr,
         outbox: mpsc::Sender<ServerMessage>,
     ) -> Result<SessionId, Refusal> {
-        let account = match credentials {
+        let (account, fingerprint) = match credentials {
             Credentials::Account(password) => {
-                Some(self.check_account(nickname, password, ip).await?)
+                (Some(self.check_account(nickname, password, ip).await?), None)
             }
-            Credentials::Bot(key) => Some(self.check_bot(key, ip)?),
-            Credentials::Guest(password) => {
-                self.check_guest(nickname, password, ip)?;
-                None
+            Credentials::Bot(key) => (Some(self.check_bot(key, ip)?), None),
+            Credentials::Profile { public_key, password } => {
+                self.check_server_password(password, ip)?;
+                let account = self.profile_account(public_key, nickname).await?;
+                (account, Some(fingerprint(public_key)))
             }
         };
-        self.hub.login(nickname, account, ip, outbox)
+        self.hub.login(nickname, account, fingerprint, ip, outbox)
+    }
+
+    pub fn server_id(&self) -> &str {
+        &self.server_id
+    }
+
+    /// The account of a profile, created at its first visit. None without a database.
+    async fn profile_account(
+        &self,
+        public_key: &[u8],
+        nickname: &str,
+    ) -> Result<Option<AccountId>, Refusal> {
+        let nickname = nickname.trim();
+        let known = self.hub.with_access(|a| a.profile_with_key(public_key));
+        if self.hub.with_access(|a| a.name_reserved(nickname, known)) {
+            return Err(refuse(
+                ErrorCode::AccountRequired,
+                "this name belongs to somebody else here, choose another one",
+            ));
+        }
+        let Some(store) = &self.store else { return Ok(None) };
+        // Checked here as well, so that no such name is stored.
+        if !valid_name(nickname) {
+            return Err(refuse(
+                ErrorCode::InvalidNickname,
+                "nicknames have 1 to 32 printable characters",
+            ));
+        }
+        let _updating = self.updating.lock().await;
+        let (id, access) = store.seen_profile(public_key, nickname).await?;
+        if let Some(access) = access {
+            self.hub.set_access(access);
+        }
+        Ok(Some(id))
     }
 
     /// The bot a key belongs to. Failures count like wrong passwords.
@@ -251,12 +297,7 @@ impl Server {
         self.hub.write_as_bot(bot, channel_id, session_id, text)
     }
 
-    fn check_guest(
-        &self,
-        nickname: &str,
-        password: Option<&str>,
-        ip: IpAddr,
-    ) -> Result<(), Refusal> {
+    fn check_server_password(&self, password: Option<&str>, ip: IpAddr) -> Result<(), Refusal> {
         self.check_attempts(ip)?;
         if let Some(expected) = &self.password {
             let given = password.unwrap_or_default();
@@ -267,12 +308,6 @@ impl Server {
                 }
                 return Err(refuse(ErrorCode::AuthenticationFailed, "wrong server password"));
             }
-        }
-        if self.hub.with_access(|a| a.account_named(nickname.trim())).is_some() {
-            return Err(refuse(
-                ErrorCode::AccountRequired,
-                "this name belongs to an account, log in with its password",
-            ));
         }
         Ok(())
     }
@@ -451,4 +486,36 @@ impl Server {
     fn tokens(&self) -> MutexGuard<'_, HashMap<String, Token>> {
         self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The key of a profile that has signed the challenge of this connection.
+pub fn verify_identity(
+    identity: &openspeak_protocol::Identity,
+    nonce: &str,
+    server_id: &str,
+) -> Result<Vec<u8>, Refusal> {
+    use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    const WRONG: Refusal = refuse(ErrorCode::AuthenticationFailed, "the profile is not valid");
+    let key = STANDARD.decode(&identity.public_key).map_err(|_| WRONG)?;
+    let signature = STANDARD.decode(&identity.signature).map_err(|_| WRONG)?;
+    if key.len() != 32 {
+        return Err(WRONG);
+    }
+    let message = openspeak_protocol::login_message(nonce, server_id);
+    UnparsedPublicKey::new(&ED25519, &key)
+        .verify(message.as_bytes(), &signature)
+        .map_err(|_| WRONG)?;
+    Ok(key)
+}
+
+/// 16 random bytes in hexadecimal.
+pub fn random_hex() -> Result<String, Refusal> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| {
+        error!("no random numbers: {e}");
+        refuse(ErrorCode::Unavailable, "no random numbers")
+    })?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }

@@ -9,7 +9,7 @@ mod common;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use common::{Client, LOBBY, Signaling, TALK, say, start_server_with};
+use common::{Client, LOBBY, Signaling, TALK, profile_key, say, start_server_with};
 use openspeak_protocol::{ClientMessage, ErrorCode, Permission, ServerMessage};
 use openspeak_server::password;
 use openspeak_server::store::{Actor, Change, Store};
@@ -55,6 +55,10 @@ both!(
     new_databases_get_the_afk_channel,
     bots_play_sound_to_their_channel,
     bots_log_in_with_keys,
+    profiles_become_accounts,
+    only_real_profiles_get_in,
+    names_of_profiles_with_rights_are_protected,
+    a_new_profile_takes_over_an_old_one,
 );
 
 struct Database {
@@ -257,13 +261,16 @@ async fn moderators_throw_out_guests_but_not_admins(kind: Kind) {
     assert_eq!(guest.ws.recv_until(kicked).await, (ErrorCode::Kicked, "tooloud".into()));
     assert_eq!(guest.ws.recv().await, None, "the connection must be closed");
 
-    // A banned guest stays out, others at the same address do not.
+    // A banned profile stays out, also under another name. Other profiles at
+    // the same address are not affected.
     let mut guest = Client::connect(server, "guest").await;
     let ban = |id| ClientMessage::Ban { session_id: id, reason: String::new(), minutes: Some(5) };
     moderator.ws.send(&ban(guest.id)).await;
     assert_eq!(guest.ws.error().await, ErrorCode::Banned);
     let mut again = Signaling::open(server).await;
-    assert_eq!(error_code(again.login("other", None).await), ErrorCode::Banned);
+    let refused = again.profile_login("renamed", None, &profile_key("guest")).await;
+    assert_eq!(error_code(refused), ErrorCode::Banned);
+    Client::connect(server, "other").await;
     let mut member_client = enter(server, "Member").await;
 
     // Lifting the ban by the HTTP API works at once.
@@ -1024,4 +1031,156 @@ async fn the_first_start_creates_an_administrator() {
     second.wait().unwrap();
     assert!(!printed.contains("First start"), "{printed}");
     drop(std::fs::remove_dir_all(&folder));
+}
+
+fn welcome_of(message: ServerMessage) -> (u32, Vec<openspeak_protocol::User>) {
+    match message {
+        ServerMessage::Welcome { session_id, users, .. } => (session_id, users),
+        other => panic!("not let in: {other:?}"),
+    }
+}
+
+async fn profiles_become_accounts(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    let server_id = store.server_id().to_owned();
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+
+    let mut ws = Signaling::open(server).await;
+    assert_eq!(ws.server_id, server_id);
+    let (me, users) = welcome_of(ws.login("Anna", None).await);
+    let anna = users.iter().find(|u| u.session_id == me).unwrap().clone();
+    let account_id = anna.account_id.expect("profiles get an account");
+    let fingerprint = anna.fingerprint.clone().expect("and a fingerprint");
+    assert_eq!(fingerprint.len(), 19, "{fingerprint}");
+    drop(ws);
+
+    // The same profile under another name is still the same account.
+    let mut ws = Signaling::open(server).await;
+    let (me, users) = welcome_of(ws.profile_login("Anna B.", None, &profile_key("Anna")).await);
+    let again = users.iter().find(|u| u.session_id == me).unwrap();
+    assert_eq!(
+        (again.account_id, again.fingerprint.as_ref()),
+        (Some(account_id), Some(&fingerprint))
+    );
+
+    // The admin sees it with its fingerprint and can give it rights.
+    let api = Api::login(server, "Admin").await;
+    let accounts = api.get("/accounts").await;
+    let listed = accounts.as_array().unwrap().iter().find(|a| a["id"] == account_id).unwrap();
+    assert_eq!(listed["fingerprint"], fingerprint.as_str());
+    assert!(!listed["last_seen"].is_null(), "{listed}");
+
+    // The server keeps its id, so keys derived for it stay valid.
+    drop(api);
+    let store = db.open().await;
+    assert_eq!(store.server_id(), server_id);
+}
+
+async fn only_real_profiles_get_in(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    let server = start_server_with(None, Some(store)).await;
+
+    // Without a profile.
+    let mut ws = Signaling::open(server).await;
+    ws.send(&ClientMessage::Hello {
+        nickname: "Nobody".into(),
+        password: None,
+        identity: None,
+        account_password: None,
+        bot_key: None,
+    })
+    .await;
+    assert_eq!(error_code(ws.recv().await.unwrap()), ErrorCode::ProfileRequired);
+
+    // A signature made for another challenge or another server.
+    let key = profile_key("Mallory");
+    let mut first = Signaling::open(server).await;
+    let old = first.identity(&key);
+    let mut ws = Signaling::open(server).await;
+    let replay = ClientMessage::Hello {
+        nickname: "Mallory".into(),
+        password: None,
+        identity: Some(old),
+        account_password: None,
+        bot_key: None,
+    };
+    ws.send(&replay).await;
+    assert_eq!(error_code(ws.recv().await.unwrap()), ErrorCode::AuthenticationFailed);
+    let mut ws = Signaling::open(server).await;
+    ws.server_id = "another server".into();
+    let refused = ws.profile_login("Mallory", None, &key).await;
+    assert_eq!(error_code(refused), ErrorCode::AuthenticationFailed);
+    first.login("Mallory", None).await;
+}
+
+async fn names_of_profiles_with_rights_are_protected(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+
+    let mut ws = Signaling::open(server).await;
+    let (me, users) = welcome_of(ws.login("Chef", None).await);
+    let chef = users.iter().find(|u| u.session_id == me).unwrap().account_id.unwrap();
+    // Without rights of its own, the name is free for others.
+    drop(ws);
+    let mut ws = Signaling::open(server).await;
+    welcome_of(ws.profile_login("Chef", None, &profile_key("someone else")).await);
+    drop(ws);
+
+    let groups = api.get("/groups").await;
+    let moderator = groups.as_array().unwrap().iter().find(|g| g["name"] == "Moderator").unwrap();
+    api.ok("PUT", &format!("/accounts/{chef}/groups/{}", moderator["id"]), Value::Null).await;
+    let mut ws = Signaling::open(server).await;
+    let refused = ws.profile_login("chef", None, &profile_key("someone else")).await;
+    assert_eq!(error_code(refused), ErrorCode::AccountRequired);
+    let mut ws = Signaling::open(server).await;
+    welcome_of(ws.login("Chef", None).await);
+    // Nor can a profile take the name of a password account.
+    let mut ws = Signaling::open(server).await;
+    let refused = ws.profile_login("admin", None, &profile_key("someone else")).await;
+    assert_eq!(error_code(refused), ErrorCode::AccountRequired);
+}
+
+async fn a_new_profile_takes_over_an_old_one(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+
+    let id_of = |message| {
+        let (me, users) = welcome_of(message);
+        users.iter().find(|u| u.session_id == me).unwrap().account_id.unwrap()
+    };
+    let mut ws = Signaling::open(server).await;
+    let old = id_of(ws.profile_login("Ben", None, &profile_key("old pc")).await);
+    drop(ws);
+    let mut ws = Signaling::open(server).await;
+    let new = id_of(ws.profile_login("Ben", None, &profile_key("new pc")).await);
+    drop(ws);
+    assert_ne!(old, new);
+    let groups = api.get("/groups").await;
+    let moderator = groups.as_array().unwrap().iter().find(|g| g["name"] == "Moderator").unwrap();
+    api.ok("PUT", &format!("/accounts/{old}/groups/{}", moderator["id"]), Value::Null).await;
+
+    let path = format!("/accounts/{old}/hand-over");
+    // Not to itself.
+    api.err("POST", &path, json!({ "profile_id": old })).await;
+    api.ok("POST", &path, json!({ "profile_id": new })).await;
+
+    // The new key now opens the old account with its rights; the old key
+    // is a stranger.
+    let mut ws = Signaling::open(server).await;
+    assert_eq!(id_of(ws.profile_login("Ben", None, &profile_key("new pc")).await), old);
+    let accounts = api.get("/accounts").await;
+    let ids: Vec<_> = accounts.as_array().unwrap().iter().map(|a| a["id"].clone()).collect();
+    assert!(!ids.contains(&json!(new)), "the new profile's own account is gone");
+    let mut ws = Signaling::open(server).await;
+    let refused = ws.profile_login("Ben", None, &profile_key("old pc")).await;
+    assert_eq!(error_code(refused), ErrorCode::AccountRequired);
 }

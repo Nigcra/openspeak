@@ -50,7 +50,6 @@ export function Overview() {
                     {users.map((user) => (
                       <li key={user.session_id}>
                         {user.nickname}
-                        {user.account_id === null && <span className="tag">{t("guest")}</span>}
                         {(user.deafened || user.muted) && (
                           <span className="tag">
                             {user.deafened ? t("sound off") : t("microphone off")}

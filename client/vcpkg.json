@@ -10,6 +10,7 @@
     "libvpx",
     "miniaudio",
     "nlohmann-json",
+    "openssl",
     "opus",
     "webrtc-audio-processing"
   ]

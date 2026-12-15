@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(LibDataChannel CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 find_package(unofficial-libvpx CONFIG REQUIRED)
 find_package(webrtc-audio-processing CONFIG REQUIRED)
@@ -21,6 +22,7 @@ add_library(openspeak_core STATIC
     core/jitter_buffer.cpp
     core/key_watcher.cpp
     core/log.cpp
+    core/profile.cpp
     core/rtp.cpp
     core/screen_engine.cpp
     core/session.cpp
@@ -34,7 +36,7 @@ target_include_directories(openspeak_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(openspeak_core SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 target_link_libraries(openspeak_core
     PUBLIC Threads::Threads
-    PRIVATE LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json Opus::opus
+    PRIVATE LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json Opus::opus OpenSSL::Crypto
         unofficial::libvpx::libvpx webrtc-audio-processing::webrtc-audio-processing ${CMAKE_DL_LIBS})
 
 add_executable(openspeak-cli cli/main.cpp)

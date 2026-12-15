@@ -1,9 +1,9 @@
-# Protocol, version 1
+# Protocol, version 2
 
 Signaling uses a WebSocket at `/ws`. Every message is a JSON text frame:
 
 ```json
-{"v": 1, "type": "join", "data": {"channel_id": 2}}
+{"v": 2, "type": "join", "data": {"channel_id": 2}}
 ```
 
 `v` is increased with every incompatible change, and a server refuses other versions. Clients
@@ -11,9 +11,10 @@ must ignore message types they do not know. Messages are limited to 64 KiB.
 
 ## Connecting
 
-1. The client sends `hello` within 10 seconds. Anything else first is an error.
-2. The server answers `welcome`, or `error` and closes the connection.
-3. The client sends `media_offer`, the server answers `media_answer`.
+1. The server sends `challenge` with `nonce` and `server_id`.
+2. The client sends `hello` within 10 seconds. Anything else first is an error.
+3. The server answers `welcome`, or `error` and closes the connection.
+4. The client sends `media_offer`, the server answers `media_answer`.
 
 The server sends WebSocket pings every 15 seconds and drops clients that are silent for 40.
 Losing the media connection ends the session as well.
@@ -22,7 +23,7 @@ Losing the media connection ends the session as well.
 
 | Type | Data | Meaning |
 |---|---|---|
-| `hello` | `nickname`, `password` or `account_password` or `bot_key` (all optional) | Log in as a guest, with an account or as a bot, see [Bots](#bots) |
+| `hello` | `nickname`, `password`, and `identity` or `account_password` or `bot_key` | Log in with a profile, an account or as a bot, see [Profiles](#profiles) and [Bots](#bots) |
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened`, `away` (optional) | Deafened implies not speaking. See [Away](#away) |
 | `media_offer` | `sdp` | Once per connection |
@@ -41,9 +42,25 @@ Losing the media connection ends the session as well.
 | `kick` | `session_id`, `reason` (optional) | |
 | `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
 
-`password` is the server password for guests. `account_password` logs in to the account called
-`nickname` and makes the server password unnecessary. See [permissions.md](permissions.md) for
-who may do what.
+`password` is the server password, if the server has one. `account_password` logs in to the
+account called `nickname` and makes the server password unnecessary. See
+[permissions.md](permissions.md) for who may do what.
+
+### Profiles
+
+People are recognized by a profile, not by a password. The client keeps a secret of 32 random
+bytes and derives a separate Ed25519 key for every server from it:
+`seed = HMAC-SHA256(secret, "openspeak identity v1\n" + server_id)`. Servers therefore cannot
+tell that two keys belong to the same person.
+
+`identity` holds the Base64 of the 32-byte `public_key` and of the `signature` of
+`"openspeak login v1\n" + nonce + "\n" + server_id` with that key. The server stores only the
+public key. A profile it does not know yet gets an account with the profile's nickname, which
+admins can then put into groups; until then it has the rights that everybody has. The
+fingerprint shown to people and admins is the first 8 bytes of SHA-256 of the public key, as
+hexadecimal in groups of four, like `7F3A-91C2-4B5D-0E11`.
+
+Without a database, any valid profile is let in, and nothing is stored.
 
 Nicknames have 1 to 32 characters, without control or invisible formatting characters, and are
 unique regardless of case.
@@ -79,12 +96,13 @@ to; true for at most one). Before a channel is removed, everybody in it is moved
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`. The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
 `invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`,
-`account_required` (the nickname belongs to an account), `too_many_attempts`, `too_many_messages`, `kicked`, `banned`,
+`account_required` (the nickname belongs to an account, a bot or a profile with groups),
+`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `too_many_messages`, `kicked`, `banned`,
 `permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
 their own. Their `message` is the reason given by the moderator and may be empty.

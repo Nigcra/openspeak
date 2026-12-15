@@ -10,6 +10,8 @@ its own voice server and native clients.
 
 - Voice server in Rust: one binary, channels, server password, optional TLS
 - Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
+- Profiles instead of passwords: the client creates a key at its first start, and admins give
+  it rights by its fingerprint
 - Accounts, groups, permissions per server and channel, bans and an audit log, stored in an
   SQLite file the server creates itself, or in PostgreSQL
 - Web interface for administration, in English and German, and an HTTP API
@@ -145,8 +147,9 @@ account `admin` and a random password, which it shows once, in the console:
 ```
 
 Accounts, groups and permissions are managed at that address in the browser, or `https://` with
-TLS. In the desktop client, "I have an account on this server" logs in, and right-clicking
-channels and people manages them. [docs/permissions.md](docs/permissions.md) explains how
+TLS. People in the desktop client need no account: the client creates a profile at its first
+start, and the server lists it under "Accounts" on the first visit, ready to be put into
+groups. Right-clicking channels and people in the client manages them. [docs/permissions.md](docs/permissions.md) explains how
 permissions work.
 
 - `--admin-name` chooses another name for the first account.
@@ -156,7 +159,7 @@ permissions work.
 - `--database-url postgres://user:password@host/database` uses PostgreSQL 15 or newer instead,
   with an empty database at first. Tables are created on their own. To try this on Windows,
   `scripts\postgres.ps1` downloads one into `.tools`, starts it and prints its URL.
-- `--no-database` keeps nothing: guests only, everybody may do everything, and the channels come
+- `--no-database` keeps nothing: any profile is let in, everybody may do everything, and the channels come
   from `--channel` at every start. For trying things out.
 
 With Docker, [compose.yaml](compose.yaml) runs the server with its file in a volume, or with

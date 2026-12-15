@@ -8,11 +8,12 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
             .await?;
     let groups: Vec<(i32, String)> =
         sqlx::query_as("SELECT id, name FROM user_group").fetch_all(&mut *db).await?;
-    type AccountRow = (i32, String, bool, i32, bool, Option<Vec<u8>>);
-    let accounts: Vec<AccountRow> =
-        sqlx::query_as("SELECT id, name, disabled, password_version, bot, key_hash FROM account")
-            .fetch_all(&mut *db)
-            .await?;
+    type AccountRow = (i32, String, bool, i32, bool, Option<Vec<u8>>, Option<Vec<u8>>);
+    let accounts: Vec<AccountRow> = sqlx::query_as(
+        "SELECT id, name, disabled, password_version, bot, key_hash, public_key FROM account",
+    )
+    .fetch_all(&mut *db)
+    .await?;
     let mut memberships = BTreeMap::<i32, BTreeSet<GroupId>>::new();
     let members: Vec<(i32, i32)> =
         sqlx::query_as("SELECT account_id, group_id FROM membership")
@@ -42,9 +43,10 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
         accounts: accounts
             .into_iter()
-            .map(|(id, name, disabled, password_version, bot, key_hash)| {
+            .map(|(id, name, disabled, password_version, bot, key_hash, public_key)| {
                 let groups = memberships.remove(&id).unwrap_or_default();
-                let account = Account { name, disabled, password_version, groups, bot, key_hash };
+                let account =
+                    Account { name, disabled, password_version, groups, bot, key_hash, public_key };
                 (id.cast_unsigned(), account)
             })
             .collect::<BTreeMap<_, _>>(),
@@ -171,6 +173,25 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
         }
         Change::DeleteAccount { account_id } => {
             sqlx::query("DELETE FROM account WHERE id = $1").bind(account_id.cast_signed())
+        }
+        Change::HandOver { account_id, profile_id } => {
+            let key: Option<Vec<u8>> =
+                sqlx::query_scalar("SELECT public_key FROM account WHERE id = $1")
+                    .bind(profile_id.cast_signed())
+                    .fetch_optional(&mut *db)
+                    .await?
+                    .flatten();
+            let Some(key) = key else { return Err(NOT_FOUND) };
+            // First, as keys are unique.
+            sqlx::query("DELETE FROM account WHERE id = $1")
+                .bind(profile_id.cast_signed())
+                .execute(&mut *db)
+                .await?;
+            let name_key: String = key.iter().map(|b| format!("{b:02x}")).collect();
+            sqlx::query("UPDATE account SET public_key = $2, name_key = $3 WHERE id = $1")
+                .bind(account_id.cast_signed())
+                .bind(key)
+                .bind(format!("#{name_key}"))
         }
         // Updating counts as a changed row even if the account is in the group already.
         Change::SetMembership { account_id, group_id, member: true } => sqlx::query(
@@ -369,4 +390,48 @@ pub(super) async fn change(
     }
     record(&mut *db, actor, change, &before).await?;
     Ok((id, after))
+}
+
+/// The id of this server, made up at the first start.
+pub(super) async fn server_id(db: &mut Conn) -> Result<String, sqlx::Error> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let made_up: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    sqlx::query("INSERT INTO setting (name, value) VALUES ('server_id', $1) ON CONFLICT (name) DO NOTHING")
+        .bind(made_up)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query_scalar("SELECT value FROM setting WHERE name = 'server_id'").fetch_one(db).await
+}
+
+/// Finds the profile with this key, or creates it, and notes that it came with this name.
+/// Returns whether anything in [`load`] changed.
+pub(super) async fn seen_profile(
+    db: &mut Conn,
+    public_key: &[u8],
+    name: &str,
+) -> Result<(AccountId, bool), sqlx::Error> {
+    let known: Option<(i32, String)> =
+        sqlx::query_as("SELECT id, name FROM account WHERE public_key = $1")
+            .bind(public_key)
+            .fetch_optional(&mut *db)
+            .await?;
+    if let Some((id, before)) = known {
+        sqlx::query(SEEN).bind(id).bind(name).execute(db).await?;
+        return Ok((id.cast_unsigned(), before != name));
+    }
+    let key: String = public_key.iter().map(|b| format!("{b:02x}")).collect();
+    let id: i32 = sqlx::query_scalar(NEW_PROFILE)
+        .bind(name)
+        .bind(format!("#{key}"))
+        .bind(public_key)
+        .fetch_one(db)
+        .await?;
+    Ok((id.cast_unsigned(), true))
+}
+
+/// When each profile was last there, in seconds since 1970.
+pub(super) async fn last_seen(db: &mut Conn) -> Result<BTreeMap<AccountId, i64>, sqlx::Error> {
+    let rows: Vec<(i32, i64)> = sqlx::query_as(LAST_SEEN).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(id, at)| (id.cast_unsigned(), at)).collect())
 }

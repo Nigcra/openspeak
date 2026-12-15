@@ -31,10 +31,6 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     password_->setEchoMode(QLineEdit::Password);
     password_->setObjectName("password");
 
-    account_ = new QCheckBox{tr("I have an account on this server")};
-    account_->setChecked(settings.account);
-    account_->setObjectName("account");
-
     encrypted_ = new QCheckBox{tr("Encrypted connection")};
     encrypted_->setChecked(settings.server.encrypted);
     encrypted_->setObjectName("encrypted");
@@ -58,7 +54,6 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     form->addRow(tr("&Address"), host_);
     form->addRow(tr("&Nickname"), nickname_);
     form->addRow(tr("&Password"), password_);
-    form->addRow(QString{}, account_);
     form->addRow(QString{}, encrypted_);
     form->addRow(QString{}, hint_);
     form->addRow(tr("Certificate"), certificateRow);
@@ -106,7 +101,6 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
         connect(edit, &QLineEdit::returnPressed, this, &ConnectPage::submit);
     connect(host_, &QLineEdit::textChanged, this, &ConnectPage::updateHints);
     connect(encrypted_, &QCheckBox::toggled, this, &ConnectPage::updateHints);
-    connect(account_, &QCheckBox::toggled, this, &ConnectPage::updateHints);
     connect(chooseCertificate_, &QPushButton::clicked, this, &ConnectPage::chooseCertificate);
     connect(clearCertificate_, &QPushButton::clicked, this, [this] {
         caFile_.clear();
@@ -122,7 +116,6 @@ ServerAddress ConnectPage::server() const {
 }
 QString ConnectPage::nickname() const { return nickname_->text().trimmed(); }
 QString ConnectPage::password() const { return password_->text(); }
-bool ConnectPage::account() const { return account_->isChecked(); }
 
 void ConnectPage::setConnecting(bool connecting) {
     connecting_ = connecting;
@@ -150,17 +143,13 @@ void ConnectPage::submit() {
     } else if (nickname().isEmpty()) {
         showError(tr("Enter the name that others will see."));
         nickname_->setFocus();
-    } else if (account() && password().isEmpty()) {
-        showError(tr("Enter the password of your account."));
-        password_->setFocus();
     } else {
         Q_EMIT connectRequested();
     }
 }
 
 void ConnectPage::updateHints() {
-    password_->setPlaceholderText(account() ? tr("Password of your account")
-                                            : tr("Only if the server has one"));
+    password_->setPlaceholderText(tr("Only if the server has one"));
     const bool encrypted = encrypted_->isChecked();
     hint_->setVisible(!encrypted && !server().isLocal());
     hint_->setText(tr("Without encryption, others on the network can read the password and listen "

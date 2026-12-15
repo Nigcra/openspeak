@@ -350,7 +350,9 @@ int main(int argc, char** argv) {
         openDevices(devices, options);
 
         Printer printer;
-        Session session{{options.url, options.name, options.password, options.account, options.ca},
+        // A new profile every time: the command line client is for trying things out.
+        Session session{{options.url, options.name, options.password, options.account, options.ca,
+                         Profile::create(options.name)},
                         engine, printer};
         runCommands(session, engine, devices, options.audio.processing);
         return 0;

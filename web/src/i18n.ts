@@ -7,8 +7,8 @@ const de = {
   "Log out": "Abmelden",
   Account: "Konto",
   Password: "Passwort",
-  "The voice server's administration. Log in with the same account as in the voice client.":
-    "Die Verwaltung des Sprachservers. Melde dich mit demselben Konto an wie im Sprachprogramm.",
+  "The voice server's administration. Log in with an account that has a password.":
+    "Die Verwaltung des Sprachservers. Melde dich mit einem Konto mit Passwort an.",
   "This connection is not encrypted. Others on the network can read your password.":
     "Diese Verbindung ist nicht verschlüsselt. Andere im Netzwerk können dein Passwort mitlesen.",
   "Your password has been changed. Log in again.":
@@ -48,7 +48,6 @@ const de = {
   "{count} min": "{count} Min.",
   "Nobody is here": "Niemand da",
   temporary: "temporär",
-  guest: "Gast",
   "microphone off": "Mikrofon aus",
   "sound off": "Ton aus",
   // Accounts
@@ -63,6 +62,20 @@ const de = {
   "Change groups": "Gruppen ändern",
   "Groups of {name}": "Gruppen von {name}",
   "Reset password": "Passwort zurücksetzen",
+  "Last seen": "Zuletzt da",
+  Profile: "Profil",
+  "Password account": "Konto mit Passwort",
+  "People in the voice client come with a profile and are listed here on their first visit. Give them groups to give them rights.":
+    "Leute im Sprachprogramm kommen mit einem Profil und stehen hier ab ihrem ersten Besuch. Gib ihnen Gruppen, um ihnen Rechte zu geben.",
+  "Hand over": "Übergeben",
+  "Hand over {name}": "{name} übergeben",
+  "New profile": "Neues Profil",
+  "Somebody who lost their profile, for example with a new computer, comes back as a new profile. Here the new profile gets the name, groups and bans of the old one. The new profile's own entry is removed, and the old key no longer works.":
+    "Wer sein Profil verloren hat, etwa mit einem neuen Computer, kommt als neues Profil wieder. Hier bekommt das neue Profil Namen, Gruppen und Sperren des alten. Der eigene Eintrag des neuen Profils wird entfernt, und der alte Schlüssel gilt nicht mehr.",
+  "Compare the fingerprint with the one the person sees in the settings of their client.":
+    "Vergleiche den Fingerabdruck mit dem, den die Person in den Einstellungen ihres Programms sieht.",
+  "No other profile is there yet. Let the person connect once with the new computer.":
+    "Es gibt noch kein anderes Profil. Lass die Person sich einmal mit dem neuen Computer verbinden.",
   // Load on the overview
   now: "jetzt",
   "As a table": "Als Tabelle",
@@ -158,7 +171,6 @@ const de = {
   Who: "Wer",
   Where: "Wo",
   Everyone: "Alle",
-  "Everyone, including guests": "Alle, auch Gäste",
   "Whole server": "Ganzer Server",
   "Deny always wins, wherever it is set. Without any rule, the answer is no.":
     "Ein Verbot gewinnt immer, egal wo es steht. Ohne Regel ist es nicht erlaubt.",
@@ -204,8 +216,8 @@ const de = {
   "1 week": "1 Woche",
   "Lift ban": "Aufheben",
   "Optional, shown to the person": "Optional, wird der Person angezeigt",
-  "Guests can be banned in the voice client while they are connected.":
-    "Gäste lassen sich im Sprachprogramm sperren, während sie verbunden sind.",
+  "A ban holds the profile of a person, whatever name they use. Ban in the voice client or under Accounts.":
+    "Eine Sperre gilt für das Profil einer Person, egal welchen Namen sie nutzt. Sperren geht im Sprachprogramm oder unter Konten.",
   // Audit log
   When: "Wann",
   "Who did it": "Von wem",

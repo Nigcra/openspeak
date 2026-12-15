@@ -39,6 +39,7 @@ pub const DEFAULT_URL: &str = "sqlite://openspeak.db";
 #[derive(Clone)]
 pub struct Store {
     db: Db,
+    server_id: String,
 }
 
 #[derive(Clone)]
@@ -89,6 +90,12 @@ pub enum Change {
     },
     DeleteAccount {
         account_id: AccountId,
+    },
+    /// Gives a profile that lost its key, on a new computer for example, the key of a new
+    /// profile. The new one disappears; the old one keeps its rights and history.
+    HandOver {
+        account_id: AccountId,
+        profile_id: AccountId,
     },
     SetMembership {
         account_id: AccountId,
@@ -219,8 +226,9 @@ impl Store {
             let mut tx = pool.begin().await?;
             pg::lock(&mut tx).await?;
             pg::first_channels(&mut tx, first_channels, afk_channel).await?;
+            let server_id = pg::server_id(&mut tx).await?;
             tx.commit().await?;
-            return Ok(Self { db: Db::Postgres(pool) });
+            return Ok(Self { db: Db::Postgres(pool), server_id });
         }
         let options = SqliteConnectOptions::from_str(url)
             .with_context(|| format!("{url} is neither postgres://… nor sqlite://…"))?
@@ -239,8 +247,9 @@ impl Store {
             .context("cannot update the database tables")?;
         let mut tx = pool.begin_with(WRITE).await?;
         lite::first_channels(&mut tx, first_channels, afk_channel).await?;
+        let server_id = lite::server_id(&mut tx).await?;
         tx.commit().await?;
-        Ok(Self { db: Db::Sqlite(pool) })
+        Ok(Self { db: Db::Sqlite(pool), server_id })
     }
 
     pub async fn load(&self) -> Result<Access, sqlx::Error> {
@@ -271,6 +280,50 @@ impl Store {
                 let version = sqlx::query_scalar("PRAGMA data_version").fetch_one(&mut db).await?;
                 Ok(Changes::Sqlite { db, version })
             }
+        }
+    }
+
+    /// Stays the same as long as the database does. Profiles derive their key from it.
+    pub fn server_id(&self) -> &str {
+        &self.server_id
+    }
+
+    /// The account of the profile with this key, created if it is new. Also notes when it was
+    /// last seen and its name, and returns the new state if anything in it changed.
+    pub async fn seen_profile(
+        &self,
+        public_key: &[u8],
+        name: &str,
+    ) -> Result<(AccountId, Option<Access>), sqlx::Error> {
+        match &self.db {
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                pg::lock(&mut tx).await?;
+                let (id, changed) = pg::seen_profile(&mut tx, public_key, name).await?;
+                let access = if changed {
+                    sqlx::query("SELECT pg_notify($1, '')").bind(CHANGED).execute(&mut *tx).await?;
+                    Some(pg::load(&mut tx).await?)
+                } else {
+                    None
+                };
+                tx.commit().await?;
+                Ok((id, access))
+            }
+            Db::Sqlite(pool) => {
+                let mut tx = pool.begin_with(WRITE).await?;
+                let (id, changed) = lite::seen_profile(&mut tx, public_key, name).await?;
+                let access = if changed { Some(lite::load(&mut tx).await?) } else { None };
+                tx.commit().await?;
+                Ok((id, access))
+            }
+        }
+    }
+
+    /// When each profile was last there, in seconds since 1970.
+    pub async fn last_seen(&self) -> Result<BTreeMap<AccountId, i64>, sqlx::Error> {
+        match &self.db {
+            Db::Postgres(pool) => pg::last_seen(&mut *pool.acquire().await?).await,
+            Db::Sqlite(pool) => lite::last_seen(&mut *pool.acquire().await?).await,
         }
     }
 
@@ -333,6 +386,12 @@ mod pg {
         "SELECT id, extract(epoch FROM at)::BIGINT, actor_id, actor, action, target,
             details
         FROM audit_log WHERE $1::BIGINT IS NULL OR id < $1 ORDER BY id DESC LIMIT $2";
+    const SEEN: &str = "UPDATE account SET name = $2, last_seen = now() WHERE id = $1";
+    const NEW_PROFILE: &str = "INSERT INTO account (name, name_key, password_hash, public_key,
+            last_seen)
+        VALUES ($1, $2, '!', $3, now()) RETURNING id";
+    const LAST_SEEN: &str = "SELECT id, extract(epoch FROM last_seen)::BIGINT FROM account
+        WHERE last_seen IS NOT NULL";
 
     pub(super) async fn lock(db: &mut Conn) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGE_LOCK).execute(db).await?;
@@ -352,6 +411,11 @@ mod lite {
         VALUES ($1, $2, $3, $4, unixepoch() + CAST($5 * 60 AS INTEGER)) RETURNING id";
     const AUDIT: &str = "SELECT id, at, actor_id, actor, action, target, details
         FROM audit_log WHERE $1 IS NULL OR id < $1 ORDER BY id DESC LIMIT $2";
+    const SEEN: &str = "UPDATE account SET name = $2, last_seen = unixepoch() WHERE id = $1";
+    const NEW_PROFILE: &str = "INSERT INTO account (name, name_key, password_hash, public_key,
+            last_seen)
+        VALUES ($1, $2, '!', $3, unixepoch()) RETURNING id";
+    const LAST_SEEN: &str = "SELECT id, last_seen FROM account WHERE last_seen IS NOT NULL";
 
     include!("store/queries.rs");
 }
@@ -374,6 +438,19 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
             if access.accounts.get(account_id).is_some_and(|a| a.bot) =>
         {
             invalid("bots log in with a key, not with a password")
+        }
+        Change::SetPassword { account_id, .. }
+            if access.accounts.get(account_id).is_some_and(Account::profile) =>
+        {
+            invalid("profiles log in with their key, not with a password")
+        }
+        Change::HandOver { account_id, profile_id } => {
+            let profile = |id| access.accounts.get(id).is_some_and(Account::profile);
+            if account_id == profile_id || !profile(account_id) || !profile(profile_id) {
+                invalid("a profile can only be handed over to another profile")
+            } else {
+                Ok(())
+            }
         }
         Change::RenewBotKey { account_id, .. }
             if access.accounts.get(account_id).is_some_and(|a| !a.bot) =>
@@ -452,6 +529,9 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         | Change::RenewBotKey { account_id, .. } => {
             can(ManageAccounts) && outranks(Some(*account_id))
         }
+        Change::HandOver { account_id, profile_id } => {
+            can(ManageAccounts) && outranks(Some(*account_id)) && outranks(Some(*profile_id))
+        }
         Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
         Change::RenameChannel { channel_id, .. } => {
             access.can(account, ManageChannels, Some(*channel_id))
@@ -500,6 +580,9 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }
         | Change::DeleteAccount { account_id } => account_name(access, *account_id),
+        Change::HandOver { account_id, profile_id } => {
+            format!("{}, {}", account_name(access, *account_id), account_name(access, *profile_id))
+        }
         Change::SetMembership { account_id, group_id, .. } => {
             format!("{}, {}", account_name(access, *account_id), group(group_id))
         }

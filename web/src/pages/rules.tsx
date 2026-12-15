@@ -123,7 +123,7 @@ export function Rules() {
               <Field label={t("Who")}>
                 {(a) => (
                   <select {...a} value={subject} onChange={(e) => setSubject(e.target.value)}>
-                    <option value="everyone">{t("Everyone, including guests")}</option>
+                    <option value="everyone">{t("Everyone")}</option>
                     <optgroup label={t("Groups")}>
                       {groups.data?.map((g) => (
                         <option key={g.id} value={`group:${g.id}`}>{g.name}</option>

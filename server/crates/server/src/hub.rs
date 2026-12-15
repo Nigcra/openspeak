@@ -167,12 +167,13 @@ impl Hub {
         })
     }
 
-    /// Admits somebody whose password has been checked, and queues their `Welcome`.
+    /// Admits somebody whose password or key has been checked, and queues their `Welcome`.
     /// With an account, its name replaces `nickname`.
     pub fn login(
         &self,
         nickname: &str,
         account_id: Option<AccountId>,
+        fingerprint: Option<String>,
         ip: IpAddr,
         outbox: mpsc::Sender<ServerMessage>,
     ) -> Result<SessionId, Refusal> {
@@ -206,6 +207,7 @@ impl Hub {
             session_id: id,
             nickname,
             account_id,
+            fingerprint,
             channel_id: state.default_channel(),
             muted: false,
             deafened: false,

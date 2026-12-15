@@ -18,6 +18,7 @@
 
 #include "app/connect_page.hpp"
 #include "app/log_file.hpp"
+#include "app/profile_store.hpp"
 #include "app/screen_window.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
@@ -206,11 +207,11 @@ void MainWindow::askAboutCrashes(const QStringList& reports) {
 void MainWindow::connectToServer() {
     settings_.server = connectPage_->server();
     settings_.nickname = connectPage_->nickname();
-    settings_.account = connectPage_->account();
     settings_.save();
     serverPage_->clear();
-    connection_.open(settings_.server, settings_.nickname, connectPage_->password(),
-                     settings_.account);
+    if (!profile_)
+        profile_ = ensureProfile(this);
+    connection_.open(settings_.server, settings_.nickname, connectPage_->password(), *profile_);
 }
 
 void MainWindow::askWhatToShare() {
@@ -236,6 +237,28 @@ void MainWindow::openSettings() {
     SettingsDialog dialog{settings_, audio_, this};
     connect(&dialog, &SettingsDialog::changed, this, &MainWindow::applySettings);
     connect(&dialog, &SettingsDialog::updateCheckRequested, this, [this] { checkForUpdates(true); });
+    // Asking for a name belongs to connecting, not to the settings.
+    if (!profile_)
+        profile_ = loadProfile();
+    dialog.showProfile(profile_ ? QString::fromStdString(profile_->name) : QString{});
+    connect(&dialog, &SettingsDialog::exportProfileRequested, this, [this, &dialog] {
+        if (profile_)
+            exportProfileTo(&dialog, *profile_);
+    });
+    connect(&dialog, &SettingsDialog::importProfileRequested, this, [this, &dialog] {
+        const auto answer = QMessageBox::question(
+            &dialog, tr("Import profile"),
+            tr("The profile on this computer is replaced, together with the rights it has on servers. "
+               "Export it first if you might need it again. Continue?"));
+        if (answer != QMessageBox::Yes)
+            return;
+        if (auto imported = importProfileFrom(&dialog)) {
+            profile_ = std::move(*imported);
+            saveProfile(*profile_);
+            dialog.showProfile(QString::fromStdString(profile_->name));
+            log::info("imported a profile");
+        }
+    });
     connect(&updates_, &Updates::upToDate, &dialog,
             [&dialog] { dialog.showUpdateStatus(tr("You have the newest version.")); });
     connect(&updates_, &Updates::checkFailed, &dialog, [&dialog](const QString& reason) {

@@ -1,10 +1,10 @@
 //! Control-plane messages. The wire format is documented in `docs/protocol.md`;
-//! every message is a JSON object `{"v": 1, "type": "...", "data": {...}}`.
+//! every message is a JSON object `{"v": 2, "type": "...", "data": {...}}`.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on every incompatible change to a message.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
@@ -82,13 +82,16 @@ impl Permission {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// Must be the first message on a connection.
+    /// Must be the first message on a connection, after the server's challenge.
     Hello {
         nickname: String,
-        /// Password of the server, for guests.
+        /// Password of the server, needed by profiles if the server has one.
         #[serde(default)]
         password: Option<String>,
-        /// Logs in to the account called `nickname` instead of as a guest.
+        /// Who this is: a profile, which proves it holds its key.
+        #[serde(default)]
+        identity: Option<Identity>,
+        /// Logs in to the account called `nickname` with its password instead.
         #[serde(default)]
         account_password: Option<String>,
         /// Logs in as the bot this key belongs to. `nickname` is ignored then.
@@ -198,9 +201,31 @@ pub enum ClientMessage {
     },
 }
 
+/// A profile's key for one server, and its signature of [`login_message`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    /// Ed25519, 32 bytes in Base64.
+    pub public_key: String,
+    /// Ed25519, 64 bytes in Base64.
+    pub signature: String,
+}
+
+/// What a profile signs to log in: unique for this connection and this server.
+pub fn login_message(nonce: &str, server_id: &str) -> String {
+    format!("openspeak login v1\n{nonce}\n{server_id}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerMessage {
+    /// The first message on a connection. Profiles sign it in their hello.
+    Challenge {
+        /// Random, in Base64.
+        nonce: String,
+        /// Stays the same for this server. Clients derive the profile's key for this server
+        /// from it, so that servers cannot recognize people from other servers.
+        server_id: String,
+    },
     Welcome {
         session_id: SessionId,
         server_name: String,
@@ -350,9 +375,13 @@ pub struct ChannelPermissions {
 pub struct User {
     pub session_id: SessionId,
     pub nickname: String,
-    /// Missing for guests.
+    /// Missing on servers without a database.
     #[serde(default)]
     pub account_id: Option<AccountId>,
+    /// Of the profile's key, such as 7F3A-91C2-4B5D-0E11; tells apart people with the same
+    /// name. Missing for accounts with a password and bots.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
     pub channel_id: ChannelId,
     pub muted: bool,
     pub deafened: bool,
@@ -377,8 +406,10 @@ pub enum ErrorCode {
     ServerFull,
     UnknownChannel,
     MediaFailed,
-    /// The nickname belongs to an account, whose password is needed.
+    /// The nickname belongs to an account, or to a profile with rights.
     AccountRequired,
+    /// Only profiles, accounts and bots may log in; this client is too old.
+    ProfileRequired,
     TooManyAttempts,
     /// Text messages came too quickly; this one was not delivered.
     TooManyMessages,
@@ -434,13 +465,13 @@ mod tests {
     #[test]
     fn wire_format_is_stable() {
         let text = encode(&ClientMessage::Join { channel_id: 3 });
-        assert_eq!(text, r#"{"v":1,"type":"join","data":{"channel_id":3}}"#);
+        assert_eq!(text, r#"{"v":2,"type":"join","data":{"channel_id":3}}"#);
         assert_eq!(decode::<ClientMessage>(&text).unwrap(), ClientMessage::Join { channel_id: 3 });
     }
 
     #[test]
     fn older_clients_are_not_away() {
-        let text = r#"{"v":1,"type":"set_state","data":{"muted":true,"deafened":false}}"#;
+        let text = r#"{"v":2,"type":"set_state","data":{"muted":true,"deafened":false}}"#;
         assert_eq!(
             decode::<ClientMessage>(text).unwrap(),
             ClientMessage::SetState { muted: true, deafened: false, away: false }
@@ -449,13 +480,13 @@ mod tests {
 
     #[test]
     fn version_is_checked_before_content() {
-        let err = decode::<ClientMessage>(r#"{"v":2,"type":"from_the_future"}"#).unwrap_err();
-        assert!(matches!(err, DecodeError::Version(2)));
+        let err = decode::<ClientMessage>(r#"{"v":3,"type":"from_the_future"}"#).unwrap_err();
+        assert!(matches!(err, DecodeError::Version(3)));
     }
 
     #[test]
     fn rejects_missing_version_and_unknown_type() {
-        for text in [r#"{"type":"join","data":{"channel_id":3}}"#, r#"{"v":1,"type":"nope"}"#, "x"]
+        for text in [r#"{"type":"join","data":{"channel_id":3}}"#, r#"{"v":2,"type":"nope"}"#, "x"]
         {
             assert!(matches!(decode::<ClientMessage>(text), Err(DecodeError::Malformed(_))));
         }

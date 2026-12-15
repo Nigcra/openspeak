@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/file_transfer.hpp"
+#include "core/profile.hpp"
 
 namespace openspeak {
 
@@ -18,7 +19,9 @@ class ScreenEngine;
 struct User {
     std::uint32_t sessionId = 0;
     std::string nickname;
-    std::optional<std::uint32_t> accountId;  ///< Missing for guests.
+    std::optional<std::uint32_t> accountId;  ///< Missing on servers without a database.
+    /// Of a profile's key, such as 7F3A-91C2-4B5D-0E11. Missing for accounts with a password and bots.
+    std::string fingerprint;
     std::uint32_t channelId = 0;
     bool muted = false;
     bool deafened = false;
@@ -164,11 +167,14 @@ public:
     struct Config {
         std::string url;  ///< ws://host:port/ws or wss://...
         std::string nickname;
+        /// Of the server, or of the account called `nickname` if `account` is set.
         std::string password;
         /// The password belongs to the account called `nickname`, not to the server.
         bool account = false;
         /// PEM file with the certificate authority of a self-signed server.
         std::optional<std::string> caFile;
+        /// Who we are. Servers only let in profiles, accounts and bots.
+        std::optional<Profile> profile;
     };
 
     /// Connects in the background. Engines and listener must outlive the session. Without

@@ -19,7 +19,7 @@ from .player import Player
 
 log = logging.getLogger("openspeak_bot")
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 # The server lets ten messages follow each other, then one per second.
 BURST = 10
 INTERVAL = 1.0
@@ -297,6 +297,9 @@ class Bot:
             hello = {"nickname": "", "bot_key": self.key}
             await connection.send(json.dumps({"v": PROTOCOL_VERSION, "type": "hello", "data": hello}))
             first = json.loads(await asyncio.wait_for(connection.recv(), 10))
+            if first["type"] == "challenge":
+                # For people's profiles; bots log in with their key instead.
+                first = json.loads(await asyncio.wait_for(connection.recv(), 10))
             if first["type"] == "error":
                 raise BotError(first["data"]["code"], first["data"].get("message", ""))
             self._welcome(first["data"])

@@ -53,10 +53,9 @@ public:
     explicit Connection(Audio& audio, QObject* parent = nullptr);
     ~Connection() override;
 
-    /// With `account`, the password belongs to the account called `nickname`, otherwise
-    /// to the server.
+    /// `password` is the server's, if it has one. The server recognizes us by `profile`.
     void open(const ServerAddress& server, const QString& nickname, const QString& password,
-              bool account);
+              const Profile& profile);
     void close();
 
     State state() const { return state_; }

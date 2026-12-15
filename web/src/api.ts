@@ -45,6 +45,10 @@ export interface Account {
   groups: number[];
   /// Logs in with a key instead of a password, and is listed under bots.
   bot: boolean;
+  /// Of a profile's key, like 7F3A-91C2-4B5D-0E11; missing for password accounts and bots.
+  fingerprint: string | null;
+  /// When the profile last came, in seconds since 1970.
+  last_seen: number | null;
 }
 export interface Group {
   id: number;

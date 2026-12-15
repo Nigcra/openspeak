@@ -6,6 +6,8 @@ Needs the server built in release mode and a PostgreSQL in OPENSPEAK_TEST_DATABA
 """
 
 import asyncio
+import base64
+import hashlib
 import importlib
 import json
 import os
@@ -27,6 +29,8 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parent / "examples")]
 
 from openspeak_bot import Bot, BotError, PlayerError  # noqa: E402
 from openspeak_bot.player import ffmpeg_program, ogg_packets, source_arguments  # noqa: E402
+
+import ed25519  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 PROGRAM = os.environ.get("OPENSPEAK_SERVER") or str(ROOT / f"server/target/release/openspeak-server{EXE}")
@@ -91,18 +95,27 @@ class Person:
     @classmethod
     async def join(cls, port: int, nickname: str) -> "Person":
         connection = await connect(f"ws://127.0.0.1:{port}/ws")
-        await connection.send(json.dumps({"v": 1, "type": "hello", "data": {"nickname": nickname}}))
+        challenge = json.loads(await connection.recv())
+        assert challenge["type"] == "challenge", challenge
+        seed = hashlib.sha256(f"test profile {nickname}".encode()).digest()
+        login = f"openspeak login v1\n{challenge['data']['nonce']}\n{challenge['data']['server_id']}"
+        identity = {
+            "public_key": base64.b64encode(ed25519.public_key(seed)).decode(),
+            "signature": base64.b64encode(ed25519.sign(seed, login.encode())).decode(),
+        }
+        hello = {"nickname": nickname, "identity": identity}
+        await connection.send(json.dumps({"v": 2, "type": "hello", "data": hello}))
         welcome = json.loads(await connection.recv())
         assert welcome["type"] == "welcome", welcome
         return cls(connection, welcome["data"]["session_id"])
 
     async def say(self, channel_id: int, text: str) -> None:
         data = {"channel_id": channel_id, "text": text}
-        await self.connection.send(json.dumps({"v": 1, "type": "send_channel_message", "data": data}))
+        await self.connection.send(json.dumps({"v": 2, "type": "send_channel_message", "data": data}))
 
     async def whisper(self, session_id: int, text: str) -> None:
         data = {"session_id": session_id, "text": text}
-        await self.connection.send(json.dumps({"v": 1, "type": "send_private_message", "data": data}))
+        await self.connection.send(json.dumps({"v": 2, "type": "send_private_message", "data": data}))
 
     async def heard(self, kind: str, matches=lambda data: True) -> dict:
         async def wait():

@@ -416,6 +416,9 @@ void ServerPage::rebuildTree() {
             item->setData(0, kIdRole, userId);
             userItems_.insert(userId, item);
             updateUserItem(item, user, Voice::Silent);
+            // Names can repeat; the fingerprint of the profile tells people apart.
+            if (!user.fingerprint.empty())
+                item->setToolTip(0, tr("Profile %1").arg(QString::fromStdString(user.fingerprint)));
             if (user.sharing) {
                 item->setIcon(kScreenColumn, icon(QStringLiteral("screen"), speakingColor()));
                 const auto text = self && self->sessionId == userId ? tr("Others can watch your screen")
@@ -677,12 +680,6 @@ void ServerPage::askToBan(const User& user) {
     reason->setPlaceholderText(tr("Optional, shown to the person"));
     question.form->addRow(tr("Duration"), duration);
     question.form->addRow(tr("Reason"), reason);
-    if (!user.accountId) {
-        auto* hint = new QLabel{tr("Guests are recognized by their network address. Everybody "
-                                   "else there can then only connect with an account.")};
-        hint->setWordWrap(true);
-        question.form->addRow(hint);
-    }
     if (question.exec() != QDialog::Accepted)
         return;
     const auto minutes = duration->currentData().toUInt();

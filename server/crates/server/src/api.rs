@@ -39,6 +39,7 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/accounts", get(accounts).post(create_account))
         .route("/accounts/{id}", patch(edit_account).delete(delete_account))
         .route("/accounts/{id}/permissions", get(explain_permissions))
+        .route("/accounts/{id}/hand-over", post(hand_over))
         .route("/accounts/{id}/groups/{group}", put(add_to_group).delete(remove_from_group))
         .route("/bots", post(create_bot))
         .route("/bots/{id}/key", post(renew_bot_key))
@@ -260,16 +261,23 @@ struct AccountInfo {
     disabled: bool,
     groups: Vec<GroupId>,
     bot: bool,
+    /// Of a profile's key; missing for accounts with a password and bots.
+    fingerprint: Option<String>,
+    /// When a profile was last there, in seconds since 1970.
+    last_seen: Option<i64>,
 }
 
 async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountInfo>>> {
     let needed = [Permission::ManageAccounts, Permission::ManagePermissions];
+    let seen = server.store()?.last_seen().await?;
     let info = |(id, a): (&AccountId, &Account)| AccountInfo {
         id: *id,
         name: a.name.clone(),
         disabled: a.disabled,
         groups: a.groups.iter().copied().collect(),
         bot: a.bot,
+        fingerprint: a.fingerprint(),
+        last_seen: seen.get(id).copied(),
     };
     user.read(&server, &needed, |access| Json(access.accounts.iter().map(info).collect()))
 }
@@ -374,6 +382,21 @@ async fn edit_account(
         EditAccount::Disabled(disabled) => Change::SetDisabled { account_id, disabled },
     };
     user.change(&server, change).await
+}
+
+#[derive(Deserialize)]
+struct HandOver {
+    profile_id: AccountId,
+}
+
+/// The account gets the key of the profile `profile_id`, which disappears.
+async fn hand_over(
+    State(server): Shared,
+    user: User,
+    Path(account_id): Path<AccountId>,
+    Body(body): Body<HandOver>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::HandOver { account_id, profile_id: body.profile_id }).await
 }
 
 async fn delete_account(

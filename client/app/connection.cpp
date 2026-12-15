@@ -164,19 +164,19 @@ Connection::~Connection() {
 }
 
 void Connection::open(const ServerAddress& server, const QString& nickname,
-                      const QString& password, bool account) {
+                      const QString& password, const Profile& profile) {
     stop();
     config_.url = server.url().toStdString();
     config_.nickname = nickname.trimmed().toStdString();
     config_.password = password.toStdString();
-    config_.account = account;
+    config_.profile = profile;
     config_.caFile = server.encrypted && !server.caFile.isEmpty()
                          ? std::optional{server.caFile.toStdString()}
                          : std::nullopt;
     wantedChannel_.reset();
     attempts_ = 0;
     audioUse_.emplace(audio_);
-    log::info("connecting to " + config_.url + (account ? " with an account" : " as a guest") +
+    log::info("connecting to " + config_.url +
               (config_.caFile ? ", trusting a certificate file" : ""));
     setState(State::Connecting);
     start();
@@ -692,11 +692,9 @@ QString Connection::explain(const Closed& closed) const {
 QString Connection::describe(const std::string& code, const std::string& message) const {
     const auto reason = QString::fromStdString(message);
     if (code == "authentication_failed")
-        return config_.account            ? tr("There is no such account, or the password is wrong.")
-               : config_.password.empty() ? tr("This server needs a password.")
-                                          : tr("The password is wrong.");
+        return config_.password.empty() ? tr("This server needs a password.") : tr("The password is wrong.");
     if (code == "account_required")
-        return tr("This name belongs to an account. If it is yours, log in with your account.");
+        return tr("This name belongs to somebody else on this server. Choose another one.");
     if (code == "too_many_attempts")
         return tr("Too many failed attempts. Wait a minute.");
     if (code == "too_many_messages")
@@ -720,8 +718,7 @@ QString Connection::describe(const std::string& code, const std::string& message
     if (code == "not_found" || code == "unknown_channel")
         return tr("This does not exist any more.");
     if (code == "unavailable")
-        return config_.account ? tr("Accounts are not available on this server right now.")
-                               : tr("The server cannot do this right now.");
+        return tr("The server cannot do this right now.");
     return reason;
 }
 

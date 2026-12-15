@@ -226,7 +226,7 @@ void hush(Client& singer) {
 /// Only listens, for tests of others such as bots: prints every 100 ms who is heard and how
 /// loud on each side, as "speakers <ids> left <dB> right <dB>".
 int listen(const std::string& url, int seconds) {
-    Client client{Session::Config{url, "listener", "", false, std::nullopt}};
+    Client client{Session::Config{url, "listener", "", false, std::nullopt, Profile::create("listener")}};
     if (!client.waitConnected())
         return 1;
     std::printf("connected %u\n", client.session().state().ownSessionId);
@@ -254,11 +254,13 @@ int main(int argc, char** argv) {
                   "       openspeak-e2e --listen <url> <seconds>");
         return 2;
     }
-    Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", false, std::nullopt};
+    Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", false, std::nullopt,
+                           Profile::create("e2e-a")};
     if (argc > 3)
         config.caFile = argv[3];
     Client a{config};
     config.nickname = "e2e-b";
+    config.profile = Profile::create("e2e-b");
     Client b{config};
     const bool connected = a.waitConnected() && b.waitConnected();
     check(connected, "both clients connect");
