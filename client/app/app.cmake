@@ -71,8 +71,11 @@ if(WIN32)
     # Both write to the same folder and must not do so at the same time.
     add_dependencies(openspeak-app-tests openspeak)
 
-    add_test(NAME crash-report COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:openspeak>
-        -DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/crash-test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_report.cmake)
+    # A sanitizer catches the crash itself.
+    if(NOT OPENSPEAK_SANITIZE)
+        add_test(NAME crash-report COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:openspeak>
+            -DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/crash-test -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_report.cmake)
+    endif()
     # Crash reports only help with the matching symbols: openspeak.pdb, kept by the CI with
     # each build. /Z7 puts them into the objects, so that the static libraries bring theirs.
     target_link_options(openspeak PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)

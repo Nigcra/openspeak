@@ -52,6 +52,7 @@ add_executable(openspeak-tests
     tests/network_test.cpp
     tests/rtp_test.cpp
     tests/server_state_test.cpp
+    tests/session_test.cpp
     tests/time_stretch_test.cpp
     tests/video_test.cpp
     tests/voice_processor_test.cpp)
@@ -64,6 +65,10 @@ target_link_libraries(openspeak-e2e PRIVATE openspeak_core)
 
 set(targets openspeak_core openspeak-cli openspeak-tests openspeak-e2e)
 
+# Finds memory errors in tests, which otherwise only crash now and then. In its own build
+# folder: cmake --preset windows -B build-asan -DOPENSPEAK_SANITIZE=ON
+option(OPENSPEAK_SANITIZE "Build with AddressSanitizer" OFF)
+
 option(OPENSPEAK_APP "Build the graphical client (needs Qt 6.8 or newer)" ON)
 if(OPENSPEAK_APP)
     include(app/app.cmake)
@@ -73,8 +78,18 @@ endif()
 foreach(target IN LISTS targets)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 $<$<CONFIG:Release>:/Z7>)
+        if(OPENSPEAK_SANITIZE)
+            target_compile_options(${target} PRIVATE /fsanitize=address)
+            # The libraries from vcpkg are built without it, and must agree on the containers.
+            target_compile_definitions(${target} PRIVATE _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION)
+            target_link_options(${target} PRIVATE /INCREMENTAL:NO /DEBUG)
+        endif()
         target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        if(OPENSPEAK_SANITIZE)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endif()
     endif()
 endforeach()

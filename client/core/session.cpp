@@ -116,15 +116,25 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             listener = nullptr;
         }
         ws->resetCallbacks();
-        for (const auto& track : receiving)
+        // The network thread may be setting up voice right now; afterwards it does not any more.
+        Media current;
+        {
+            const std::lock_guard lock{mediaMutex};
+            stopped = true;
+            current = media;
+        }
+        for (const auto& track : current.receiving)
             track->resetCallbacks();
-        for (const auto& track : {screenTrack, viewTrack})
+        for (const auto& track : {current.microphone, current.screenTrack, current.viewTrack})
             if (track)
                 track->resetCallbacks();
-        if (pc) {
-            pc->resetCallbacks();
-            pc->close();
+        if (current.pc) {
+            current.pc->resetCallbacks();
+            current.pc->close();
         }
+        // The connection may have come up in between and handed out its tracks.
+        engine.setSink(nullptr);
+        endScreens();
         ws->close();
     }
 
@@ -203,6 +213,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             notify([&](auto& l) { l.onWelcome(snapshot); });
             startMedia();
         } else if (type == "media_answer") {
+            const auto pc = currentMedia().pc;
+            if (!pc)
+                throw std::runtime_error{"an answer for voice without an offer"};
             pc->setRemoteDescription({data.at("sdp").get<std::string>(), rtc::Description::Type::Answer});
         } else if (type == "user_joined") {
             const auto user = parseUser(data.at("user"));
@@ -331,9 +344,31 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         notify([&](auto& l) { l.onUserChanged(changed); });
     }
 
-    /// One stream for the microphone and a fixed set to receive speakers on.
+    /// What carries voice and screens. Set up once, on the network thread, and read elsewhere.
+    struct Media {
+        std::shared_ptr<rtc::PeerConnection> pc;
+        std::shared_ptr<rtc::Track> microphone;
+        std::vector<std::shared_ptr<rtc::Track>> receiving;
+        std::shared_ptr<rtc::Track> screenTrack;
+        std::shared_ptr<rtc::Track> viewTrack;
+    };
+
+    Media currentMedia() const {
+        const std::lock_guard lock{mediaMutex};
+        return media;
+    }
+
+    /// One stream for the microphone and a fixed set to receive speakers on. Only after the first
+    /// welcome, and not once the session is being stopped.
     void startMedia() {
+        {
+            const std::lock_guard lock{mediaMutex};
+            if (stopped || media.pc)
+                return;
+        }
         const auto weak = weak_from_this();
+        Media built;
+        auto& pc = built.pc;
         pc = std::make_shared<rtc::PeerConnection>(rtc::Configuration{});
         pc->onStateChange([weak](rtc::PeerConnection::State s) {
             const auto self = weak.lock();
@@ -347,15 +382,17 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         });
         pc->onGatheringStateChange([weak](rtc::PeerConnection::GatheringState s) {
             const auto self = weak.lock();
-            if (self && s == rtc::PeerConnection::GatheringState::Complete)
-                if (const auto offer = self->pc->localDescription())
+            if (!self || s != rtc::PeerConnection::GatheringState::Complete)
+                return;
+            if (const auto connection = self->currentMedia().pc)
+                if (const auto offer = connection->localDescription())
                     self->send("media_offer", {{"sdp", std::string(*offer)}});
         });
 
         rtc::Description::Audio mic{"mic", rtc::Description::Direction::SendOnly};
         mic.addOpusCodec(kOpusPayloadType);
         mic.addSSRC(engine.ssrc(), "openspeak");
-        microphone = pc->addTrack(mic);
+        built.microphone = pc->addTrack(mic);
 
         for (std::size_t i = 0; i < engine.slots(); ++i) {
             rtc::Description::Audio slot{"slot" + std::to_string(i),
@@ -368,14 +405,27 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                         self->engine.receive(i, packet);
                 },
                 [](const std::string&) {});
-            receiving.push_back(std::move(track));
+            built.receiving.push_back(std::move(track));
         }
-        addScreens();
-        pc->setLocalDescription(rtc::Description::Type::Offer);
+        addScreens(built);
+        {
+            const std::lock_guard lock{mediaMutex};
+            if (stopped) {
+                pc->resetCallbacks();
+                pc->close();
+                return;
+            }
+            media = built;
+        }
+        try {
+            pc->setLocalDescription(rtc::Description::Type::Offer);
+        } catch (const std::exception&) {
+            // Closed by stop() in the meantime.
+        }
     }
 
     /// One stream for our screen and one for whichever we are watching.
-    void addScreens() {
+    void addScreens(Media& built) {
         int maxKbps = 0;
         {
             const std::lock_guard lock{stateMutex};
@@ -384,22 +434,22 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         if (!screen || maxKbps <= 0)
             return;
         screen->setMaxKbps(maxKbps);
-        const auto add = [this](const char* name, rtc::Description::Direction direction, auto&& receive) {
+        const auto add = [this, &built](const char* name, rtc::Description::Direction direction, auto&& receive) {
             rtc::Description::Video video{name, direction};
             video.addVP9Codec(kVp9PayloadType, "profile-id=0");
             video.addRtxCodec(kVp9RepairPayloadType, kVp9PayloadType, 90000);
             if (direction == rtc::Description::Direction::SendOnly)
                 video.addSSRC(screen->ssrc(), "openspeak");
-            auto track = pc->addTrack(video);
+            auto track = built.pc->addTrack(video);
             track->onMessage(std::forward<decltype(receive)>(receive), [](const std::string&) {});
             return track;
         };
         const auto weak = weak_from_this();
-        screenTrack = add("screen", rtc::Description::Direction::SendOnly, [weak](const rtc::binary& packet) {
+        built.screenTrack = add("screen", rtc::Description::Direction::SendOnly, [weak](const rtc::binary& packet) {
             if (const auto self = weak.lock())
                 self->screen->receiveFeedback(packet);
         });
-        viewTrack = add("view", rtc::Description::Direction::RecvOnly, [weak](const rtc::binary& packet) {
+        built.viewTrack = add("view", rtc::Description::Direction::RecvOnly, [weak](const rtc::binary& packet) {
             if (const auto self = weak.lock())
                 self->screen->receiveVideo(packet);
         });
@@ -417,9 +467,16 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void onMediaConnected() {
-        engine.setSink(sinkOf(microphone));
-        if (screenTrack)
-            screen->setSinks(sinkOf(screenTrack), sinkOf(viewTrack));
+        Media current;
+        {
+            const std::lock_guard lock{mediaMutex};
+            if (stopped)
+                return;
+            current = media;
+        }
+        engine.setSink(sinkOf(current.microphone));
+        if (current.screenTrack)
+            screen->setSinks(sinkOf(current.screenTrack), sinkOf(current.viewTrack));
         notify([](auto& l) { l.onVoiceConnected(); });
     }
 
@@ -438,11 +495,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     ServerState state;
 
     std::shared_ptr<rtc::WebSocket> ws;
-    std::shared_ptr<rtc::PeerConnection> pc;
-    std::shared_ptr<rtc::Track> microphone;
-    std::vector<std::shared_ptr<rtc::Track>> receiving;
-    std::shared_ptr<rtc::Track> screenTrack;
-    std::shared_ptr<rtc::Track> viewTrack;
+    mutable std::mutex mediaMutex;
+    Media media;
+    bool stopped = false;
 };
 
 Session::Session(Config config, AudioEngine& engine, SessionListener& listener, ScreenEngine* screen)

@@ -3,6 +3,7 @@
 
 # C++ client
 /client/build/
+/client/build-asan/
 /client/vcpkg_installed/
 /client/CMakeUserPresets.json
 

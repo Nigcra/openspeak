@@ -284,7 +284,8 @@ TEST_CASE("a screen gets from one engine to another, if somebody is watching") {
     const auto waitFor = [&](int brightness) {
         const int light = 16 + brightness * 219 / 255;
         std::unique_lock lock{mutex};
-        return changed.wait_for(lock, 3s, [&] { return !seen.empty() && std::abs(seen.back() - light) < 4; });
+        // A still picture gets sharper with every repetition; slow machines repeat it less often.
+        return changed.wait_for(lock, 3s, [&] { return !seen.empty() && std::abs(seen.back() - light) < 8; });
     };
     show(200);  // Not shared yet.
     sharer.share({});
