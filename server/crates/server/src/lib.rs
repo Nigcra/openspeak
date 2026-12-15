@@ -25,7 +25,7 @@ use openspeak_media::{MediaEvent, MediaHandle};
 use tokio::net::UdpSocket;
 
 use crate::server::Server;
-pub use crate::server::{Config, FileRelay};
+pub use crate::server::{Config, FileRelay, new_bot_key};
 
 /// Large enough for any SDP offer, small enough to be harmless.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;

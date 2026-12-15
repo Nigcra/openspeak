@@ -201,6 +201,50 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
 });
 
+test("an administrator sets up a bot, whose key works once shown", async ({ page }) => {
+  await login(page, "Chef");
+  await open(page, "Bots");
+  await expect(page.getByText("No bots yet.")).toBeVisible();
+  await page.getByRole("button", { name: "New bot" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Announcer");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  const shown = page.getByRole("dialog", { name: "Key of Announcer" });
+  const key = await shown.getByLabel("Key").inputValue();
+  expect(key).toMatch(/^osbot_[0-9a-f]{64}$/);
+  await picture(page, "8-bot-key");
+  await shown.getByRole("button", { name: "Done" }).click();
+  await expect(row(page, "Announcer")).toContainText("Active");
+
+  // Scripts write with it. Bots are not among the accounts of people.
+  const write = (secret: string) =>
+    fetch(`${address}api/v1/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bot ${secret}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ channel_id: 1, text: "deployed" }),
+    }).then((r) => r.status);
+  expect(await write(key)).toBe(204);
+  await open(page, "Accounts");
+  await expect(row(page, "Chef")).toBeVisible();
+  await expect(row(page, "Announcer")).toHaveCount(0);
+
+  await open(page, "Bots");
+  await row(page, "Announcer").getByRole("button", { name: "New key" }).click();
+  await dialog.getByRole("button", { name: "New key" }).click();
+  const renewed = await page.getByRole("dialog", { name: "Key of Announcer" }).getByLabel("Key").inputValue();
+  expect(renewed).not.toBe(key);
+  await page.getByRole("button", { name: "Done" }).click();
+  expect(await write(key)).toBe(401);
+  expect(await write(renewed)).toBe(204);
+
+  await open(page, "Audit log");
+  await expect(page.getByRole("row").filter({ hasText: "Bot key renewed" })).toContainText("Announcer");
+  await open(page, "Bots");
+  await row(page, "Announcer").getByRole("button", { name: "Delete" }).click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("No bots yet.")).toBeVisible();
+});
+
 test("the overview shows who is there", async ({ page }) => {
   await login(page, "Chef");
   await expect(page.getByText("0 of 64")).toBeVisible();

@@ -11,7 +11,7 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use openspeak_protocol::{AccountId, ChannelId, ErrorCode, Permission};
+use openspeak_protocol::{AccountId, ChannelId, ErrorCode, Permission, SessionId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use crate::ClientIp;
 use crate::access::{Access, Account, GroupId, StoredChannel, Subject};
 use crate::password;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal};
-use crate::server::Server;
+use crate::server::{Server, new_bot_key};
 use crate::store::{Actor, AuditEntry, Change};
 use crate::text::clean_reason;
 
@@ -39,6 +39,9 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/accounts/{id}", patch(edit_account).delete(delete_account))
         .route("/accounts/{id}/permissions", get(explain_permissions))
         .route("/accounts/{id}/groups/{group}", put(add_to_group).delete(remove_from_group))
+        .route("/bots", post(create_bot))
+        .route("/bots/{id}/key", post(renew_bot_key))
+        .route("/messages", post(bot_message))
         .route("/groups", get(groups).post(create_group))
         .route("/groups/{id}", patch(rename_group).delete(delete_group))
         .route("/channels", get(channels).post(create_channel))
@@ -63,7 +66,9 @@ impl IntoResponse for Refusal {
             ErrorCode::PermissionDenied | ErrorCode::Banned => StatusCode::FORBIDDEN,
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::NameTaken => StatusCode::CONFLICT,
-            ErrorCode::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::TooManyAttempts | ErrorCode::TooManyMessages => {
+                StatusCode::TOO_MANY_REQUESTS
+            }
             ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::BAD_REQUEST,
         };
@@ -245,6 +250,7 @@ struct AccountInfo {
     name: String,
     disabled: bool,
     groups: Vec<GroupId>,
+    bot: bool,
 }
 
 async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountInfo>>> {
@@ -254,6 +260,7 @@ async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountI
         name: a.name.clone(),
         disabled: a.disabled,
         groups: a.groups.iter().copied().collect(),
+        bot: a.bot,
     };
     user.read(&server, &needed, |access| Json(access.accounts.iter().map(info).collect()))
 }
@@ -276,6 +283,63 @@ async fn create_account(
     let password_hash = password::hash(&body.password).await?;
     let change = Change::CreateAccount { name: body.name, password_hash, groups: body.groups };
     user.create(&server, change).await
+}
+
+#[derive(Deserialize)]
+struct NewBot {
+    name: String,
+    #[serde(default)]
+    groups: Vec<GroupId>,
+}
+
+/// Answers the key, which is not stored and cannot be shown again.
+async fn create_bot(
+    State(server): Shared,
+    user: User,
+    Body(body): Body<NewBot>,
+) -> Result<Created> {
+    let (key, key_hash) = new_bot_key()?;
+    let change = Change::CreateBot { name: body.name, key_hash, groups: body.groups };
+    let id = server.change(Actor::Account(user.0), change).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id, "key": key }))))
+}
+
+/// The old key stops working at once.
+async fn renew_bot_key(
+    State(server): Shared,
+    user: User,
+    Path(account_id): Path<AccountId>,
+) -> Result<Json<Value>> {
+    let (key, key_hash) = new_bot_key()?;
+    server.change(Actor::Account(user.0), Change::RenewBotKey { account_id, key_hash }).await?;
+    Ok(Json(json!({ "key": key })))
+}
+
+#[derive(Deserialize)]
+struct BotMessage {
+    channel_id: Option<ChannelId>,
+    session_id: Option<SessionId>,
+    text: String,
+}
+
+/// For scripts: a bot writes without being connected. Authorized by its key, not by a login.
+async fn bot_message(
+    State(server): Shared,
+    ClientIp(ip): ClientIp,
+    parts: Parts,
+    Body(body): Body<BotMessage>,
+) -> Result<StatusCode> {
+    let key = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bot "))
+        .ok_or(Refusal {
+            code: ErrorCode::NotAuthenticated,
+            message: "send the key as \"Authorization: Bot <key>\"".into(),
+        })?;
+    server.bot_message(key, ip, body.channel_id, body.session_id, &body.text)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Exactly one of them. Two would be two changes, of which only one might work.

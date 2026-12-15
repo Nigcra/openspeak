@@ -9,6 +9,8 @@ const PAGE = 50;
 function title({ action, details }: AuditEntry): string {
   const simple: Record<string, Text> = {
     create_account: "Account created",
+    create_bot: "Bot created",
+    renew_bot_key: "Bot key renewed",
     set_password: "Password changed",
     set_disabled: details.disabled ? "Account disabled" : "Account enabled",
     delete_account: "Account deleted",

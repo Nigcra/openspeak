@@ -43,6 +43,8 @@ export interface Account {
   name: string;
   disabled: boolean;
   groups: number[];
+  /// Logs in with a key instead of a password, and is listed under bots.
+  bot: boolean;
 }
 export interface Group {
   id: number;

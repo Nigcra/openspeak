@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { type Me, type Permission, loggedIn, login, logout, useData, whenLoggedOut } from "./api";
 import { type Text, t } from "./i18n";
 import { Accounts } from "./pages/accounts";
+import { Bots } from "./pages/bots";
 import { Audit } from "./pages/audit";
 import { Bans } from "./pages/bans";
 import { Channels } from "./pages/channels";
@@ -17,6 +18,7 @@ import "./style.css";
 const pages: Record<string, { title: Text; needs: Permission[]; page: ComponentType<{ me: Me }> }> = {
   overview: { title: "Overview", needs: [], page: Overview },
   accounts: { title: "Accounts", needs: ["manage_accounts", "manage_permissions"], page: Accounts },
+  bots: { title: "Bots", needs: ["manage_accounts", "manage_permissions"], page: Bots },
   groups: { title: "Groups", needs: ["manage_permissions"], page: Groups },
   channels: { title: "Channels", needs: ["manage_channels", "manage_permissions"], page: Channels },
   permissions: { title: "Permissions", needs: ["manage_permissions"], page: Rules },

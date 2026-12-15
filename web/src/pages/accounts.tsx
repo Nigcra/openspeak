@@ -14,7 +14,7 @@ export function Durations(attributes: { id: string }) {
   );
 }
 
-function GroupChoice(props: { groups: Group[]; chosen: number[] }) {
+export function GroupChoice(props: { groups: Group[]; chosen: number[] }) {
   return (
     <fieldset>
       <legend>{t("Groups")}</legend>
@@ -28,7 +28,39 @@ function GroupChoice(props: { groups: Group[]; chosen: number[] }) {
     </fieldset>
   );
 }
-const chosenGroups = (form: FormData) => form.getAll("group").map(Number);
+export const chosenGroups = (form: FormData) => form.getAll("group").map(Number);
+
+/// Changes the groups of a person or a bot.
+export function GroupsDialog(props: {
+  account: Account;
+  groups: Group[];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { account } = props;
+  return (
+    <Dialog
+      title={t("Groups of {name}", { name: account.name })}
+      action={t("Save")}
+      onClose={props.onClose}
+      onSubmit={async (form) => {
+        const chosen = chosenGroups(form);
+        const path = (id: number) => `/accounts/${account.id}/groups/${id}`;
+        try {
+          // Joining first: moving the last administrator to another group then works.
+          for (const id of chosen.filter((id) => !account.groups.includes(id)))
+            await call("PUT", path(id));
+          for (const id of account.groups.filter((id) => !chosen.includes(id)))
+            await call("DELETE", path(id));
+        } finally {
+          props.onChanged(); // Some changes may have worked.
+        }
+      }}
+    >
+      <GroupChoice groups={props.groups} chosen={account.groups} />
+    </Dialog>
+  );
+}
 
 export function Accounts({ me }: { me: Me }) {
   const accounts = useData<Account[]>("/accounts");
@@ -66,28 +98,7 @@ export function Accounts({ me }: { me: Me }) {
     );
 
   const changeGroups = (account: Account) =>
-    show(
-      <Dialog
-        title={t("Groups of {name}", { name: account.name })}
-        action={t("Save")}
-        onClose={close}
-        onSubmit={async (form) => {
-          const chosen = chosenGroups(form);
-          const path = (id: number) => `/accounts/${account.id}/groups/${id}`;
-          try {
-            // Joining first: moving the last administrator to another group then works.
-            for (const id of chosen.filter((id) => !account.groups.includes(id)))
-              await call("PUT", path(id));
-            for (const id of account.groups.filter((id) => !chosen.includes(id)))
-              await call("DELETE", path(id));
-          } finally {
-            reload(); // Some changes may have worked.
-          }
-        }}
-      >
-        <GroupChoice groups={groups.data ?? []} chosen={account.groups} />
-      </Dialog>,
-    );
+    show(<GroupsDialog account={account} groups={groups.data ?? []} onClose={close} onChanged={reload} />);
 
   const resetPassword = (account: Account) =>
     show(
@@ -168,7 +179,7 @@ export function Accounts({ me }: { me: Me }) {
         {(accounts) => {
           const wanted = filter.trim().toLowerCase();
           const shown = accounts
-            .filter((a) => a.name.toLowerCase().includes(wanted))
+            .filter((a) => !a.bot && a.name.toLowerCase().includes(wanted))
             .sort((a, b) => a.name.localeCompare(b.name));
           const names = new Map(groups.data?.map((g) => [g.id, g.name]));
           return (

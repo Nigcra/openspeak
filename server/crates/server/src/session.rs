@@ -16,7 +16,7 @@ use tracing::{info, warn};
 
 use crate::hub::OUTBOX_CAPACITY;
 use crate::refusal::{Refusal, refuse};
-use crate::server::Server;
+use crate::server::{Credentials, Server};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -58,10 +58,14 @@ async fn login(
     outbox: &mpsc::Sender<ServerMessage>,
 ) -> Option<SessionId> {
     let error = match decode(&next_text(stream).await?) {
-        Ok(ClientMessage::Hello { nickname, password, account_password }) => {
-            let (password, account_password) = (password.as_deref(), account_password.as_deref());
+        Ok(ClientMessage::Hello { nickname, password, account_password, bot_key }) => {
+            let credentials = match (account_password.as_deref(), bot_key.as_deref()) {
+                (_, Some(key)) => Credentials::Bot(key),
+                (Some(password), None) => Credentials::Account(password),
+                (None, None) => Credentials::Guest(password.as_deref()),
+            };
             let outbox = outbox.clone();
-            match server.login(&nickname, password, account_password, ip, outbox).await {
+            match server.login(&nickname, credentials, ip, outbox).await {
                 Ok(id) => return Some(id),
                 Err(refusal) => refused(refusal),
             }

@@ -168,7 +168,9 @@ impl Hub {
         if let Some(reason) = unwelcome(&state.access, account_id, ip) {
             return Err(reason);
         }
-        let nickname = match account_id.and_then(|id| state.access.accounts.get(&id)) {
+        let account = account_id.and_then(|id| state.access.accounts.get(&id));
+        let bot = account.is_some_and(|a| a.bot);
+        let nickname = match account {
             Some(account) => account.name.clone(),
             None => nickname.trim().to_owned(),
         };
@@ -197,6 +199,7 @@ impl Hub {
             deafened: false,
             sharing: false,
             away: false,
+            bot,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
         let session = Session {
@@ -320,6 +323,8 @@ impl Hub {
         let mut state = self.lock();
         let Some(session) = state.sessions.get_mut(&id) else { return };
         let user = &mut session.user;
+        // A program is never away from its keyboard.
+        let away = away && !user.bot;
         if (user.muted, user.deafened, user.away) == (muted, deafened, away) {
             return;
         }
@@ -393,6 +398,7 @@ impl Hub {
         let Some(user) = state.sessions.get(&id).map(|s| &s.user) else { return Ok(()) };
         if sharing
             && (self.max_screen_kbps == 0
+                || user.bot
                 || !state.can(id, Permission::ShareScreen, Some(user.channel_id)))
         {
             return Err(DENIED);
@@ -465,8 +471,52 @@ impl Hub {
             return Err(refuse(ErrorCode::UnknownChannel, "you are not in this channel any more"));
         }
         let text = state.accept_message(by, Some(channel_id), text)?;
-        let message = ServerMessage::ChannelMessage { from: by, channel_id, text };
+        let message = ServerMessage::ChannelMessage { from: by, channel_id, text, bot_name: None };
         self.send(&mut state, &message, |user| user.channel_id == channel_id);
+        self.settle(&mut state);
+        Ok(())
+    }
+
+    /// Text from a bot through the HTTP API, to a channel or a person. Comes from its session if
+    /// it is connected, otherwise from its name. Checked like any other message.
+    pub fn write_as_bot(
+        &self,
+        bot: AccountId,
+        channel_id: Option<ChannelId>,
+        to: Option<SessionId>,
+        text: &str,
+    ) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let name = state.access.accounts.get(&bot).map(|a| a.name.clone()).ok_or(DENIED)?;
+        let place = channel_id.and_then(|id| place_of(&state.temporary, id));
+        if !state.access.can(Some(bot), Permission::Write, place) {
+            return Err(DENIED);
+        }
+        let text = clean_message(text)
+            .ok_or(refuse(ErrorCode::InvalidRequest, "messages have 1 to 2000 characters"))?;
+        let online = state.sessions.values().find(|s| s.user.account_id == Some(bot));
+        let (from, bot_name) = match online {
+            Some(session) => (session.user.session_id, None),
+            None => (0, Some(name)),
+        };
+        let message = match (channel_id, to) {
+            (Some(channel_id), None) if state.has_channel(channel_id) => {
+                ServerMessage::ChannelMessage { from, channel_id, text, bot_name }
+            }
+            (Some(_), None) => return Err(UNKNOWN_CHANNEL),
+            (None, Some(to)) if to != from && state.sessions.contains_key(&to) => {
+                ServerMessage::PrivateMessage { from, to, text, bot_name }
+            }
+            (None, Some(_)) => return Err(UNKNOWN_USER),
+            _ => {
+                let message = "a message goes either to a channel or to a person";
+                return Err(refuse(ErrorCode::InvalidRequest, message));
+            }
+        };
+        self.send(&mut state, &message, |user| match &message {
+            ServerMessage::ChannelMessage { channel_id, .. } => user.channel_id == *channel_id,
+            _ => [from, to.unwrap_or_default()].contains(&user.session_id),
+        });
         self.settle(&mut state);
         Ok(())
     }
@@ -478,7 +528,7 @@ impl Hub {
             return Err(UNKNOWN_USER);
         }
         let text = state.accept_message(by, None, text)?;
-        let message = ServerMessage::PrivateMessage { from: by, to, text };
+        let message = ServerMessage::PrivateMessage { from: by, to, text, bot_name: None };
         self.send(&mut state, &message, |user| [by, to].contains(&user.session_id));
         self.settle(&mut state);
         Ok(())
@@ -498,6 +548,11 @@ impl Hub {
         if self.relay.is_none() {
             return Err(refuse(ErrorCode::Unavailable, "files cannot be sent on this server"));
         }
+        // Files are for people, who decide what to accept.
+        let is_bot = |id| state.sessions.get(&id).is_some_and(|s| s.user.bot);
+        if is_bot(by) {
+            return Err(DENIED);
+        }
         let recipients: BTreeSet<_> = match (channel_id, to) {
             (Some(channel), None) => {
                 if state.sessions.get(&by).is_none_or(|s| s.user.channel_id != channel) {
@@ -509,11 +564,15 @@ impl Hub {
                 state
                     .sessions
                     .values()
-                    .filter(|s| s.user.channel_id == channel && s.user.session_id != by)
+                    .filter(|s| {
+                        s.user.channel_id == channel && s.user.session_id != by && !s.user.bot
+                    })
                     .map(|s| s.user.session_id)
                     .collect()
             }
-            (None, Some(to)) if to != by && state.sessions.contains_key(&to) => [to].into(),
+            (None, Some(to)) if to != by && state.sessions.contains_key(&to) && !is_bot(to) => {
+                [to].into()
+            }
             (None, Some(_)) => return Err(UNKNOWN_USER),
             _ => {
                 let message = "a file goes either to a channel or to a person";
@@ -669,7 +728,18 @@ impl Hub {
         let unwelcome: Vec<_> = state
             .sessions
             .iter()
-            .filter_map(|(id, s)| Some((*id, unwelcome(&access, s.user.account_id, s.ip)?)))
+            .filter_map(|(id, s)| {
+                let account = s.user.account_id;
+                // Whoever has the old key of a bot, perhaps because it leaked, is out at once.
+                let renewed =
+                    account.and_then(|a| Some((old.accounts.get(&a)?, access.accounts.get(&a)?)));
+                if renewed.is_some_and(|(before, now)| before.key_hash != now.key_hash) {
+                    let reason =
+                        refuse(ErrorCode::AuthenticationFailed, "the bot's key was renewed");
+                    return Some((*id, reason));
+                }
+                Some((*id, unwelcome(&access, account, s.ip)?))
+            })
             .collect();
         for (id, reason) in unwelcome {
             self.eject_locked(&mut state, id, reason);

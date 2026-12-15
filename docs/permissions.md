@@ -8,6 +8,8 @@ may join, speak, whisper, write, share their screen and create temporary channel
 - **Guests** choose a nickname and, if the server has one, enter the server password.
 - **Accounts** log in with their own password instead. Their nickname is the account's name,
   and nobody else can use it.
+- **Bots** are accounts that log in with a key instead of a password, see [bots.md](bots.md).
+  Groups and rules apply to them as to everybody else; give a bot only what it needs.
 
 Accounts belong to any number of groups. A new database has the groups *Admin* (everything) and
 *Moderator* (manage channels, move, kick, ban, read the audit log).
@@ -107,5 +109,5 @@ the proxy, and banning one bans them all.
 Every change to accounts, groups, rules, channels and bans is recorded in the same transaction
 that makes it, together with who did it: if it cannot be recorded, it does not happen. Kicks are
 recorded as well, temporary channels and moving users are not. Entries contain the addresses of
-banned people, but never passwords or their hashes. They are kept until somebody deletes them
+banned people, but never passwords, bot keys or their hashes. They are kept until somebody deletes them
 from the table `audit_log`.

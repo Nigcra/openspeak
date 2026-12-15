@@ -24,6 +24,7 @@ struct User {
     bool deafened = false;
     bool sharing = false;  ///< Their screen can be watched by those in the same channel.
     bool away = false;  ///< Nobody has used their computer for a while, or they said so.
+    bool bot = false;  ///< A program, logged in with a key.
 };
 
 struct Channel {
@@ -79,9 +80,10 @@ struct ServerState {
 };
 
 struct TextMessage {
-    std::uint32_t from = 0;
+    std::uint32_t from = 0;  ///< 0 for a bot that is not connected, see `botName`.
     std::optional<std::uint32_t> to;  ///< Missing if it is for everyone in our channel.
     std::string text;
+    std::string botName;  ///< Of a bot that wrote through the HTTP API without being connected.
 };
 
 /// A file somebody wants to send, to our channel or to one person.

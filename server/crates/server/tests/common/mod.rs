@@ -88,7 +88,20 @@ impl Signaling {
     pub async fn login(&mut self, nickname: &str, password: Option<&str>) -> ServerMessage {
         let password = password.map(Into::into);
         let nickname = nickname.into();
-        self.send(&ClientMessage::Hello { nickname, password, account_password: None }).await;
+        let hello =
+            ClientMessage::Hello { nickname, password, account_password: None, bot_key: None };
+        self.send(&hello).await;
+        self.recv().await.unwrap()
+    }
+
+    pub async fn bot_login(&mut self, key: &str) -> ServerMessage {
+        self.send(&ClientMessage::Hello {
+            nickname: String::new(),
+            password: None,
+            account_password: None,
+            bot_key: Some(key.into()),
+        })
+        .await;
         self.recv().await.unwrap()
     }
 
@@ -97,6 +110,7 @@ impl Signaling {
             nickname: name.into(),
             password: None,
             account_password: Some(password.into()),
+            bot_key: None,
         })
         .await;
         self.recv().await.unwrap()

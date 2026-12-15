@@ -451,19 +451,23 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
                       : user.muted  ? QStringLiteral("microphone-off")
                       : voice == Voice::Whispering ? QStringLiteral("whisper")
                       : voice == Voice::Speaking   ? QStringLiteral("speaking")
+                      : user.bot                   ? QStringLiteral("bot")
                                                    : QStringLiteral("user");
     if (item->data(0, kLookRole).toString() == look)
         return;
     item->setData(0, kLookRole, look);
     const auto color = look == QStringLiteral("speaking") ? speakingColor()
                        : look == QStringLiteral("whisper") ? whisperColor()
-                       : look == QStringLiteral("user") || look == QStringLiteral("away")
+                       : look == QStringLiteral("user") || look == QStringLiteral("away") ||
+                               look == QStringLiteral("bot")
                            ? palette().color(QPalette::PlaceholderText)
                                                           : warningColor();
     item->setIcon(0, icon(look, color));
 
     const auto name = QString::fromStdString(user.nickname);
-    item->setText(0, user.sessionId == connection_.server().ownSessionId ? tr("%1 (you)").arg(name) : name);
+    item->setText(0, user.sessionId == connection_.server().ownSessionId ? tr("%1 (you)").arg(name)
+                     : user.bot                                        ? tr("%1 (bot)").arg(name)
+                                                                       : name);
     // Icons alone say nothing to a screen reader.
     item->setData(0, Qt::AccessibleDescriptionRole,
                   user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")

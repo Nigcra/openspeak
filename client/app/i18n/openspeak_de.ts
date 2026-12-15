@@ -47,6 +47,14 @@
         <translation>Eine Datei senden. Du kannst Dateien auch hierher ziehen.</translation>
     </message>
     <message>
+        <source>%1 (bot)</source>
+        <translation>%1 (Bot)</translation>
+    </message>
+    <message>
+        <source>%1 to you</source>
+        <translation>%1 an dich</translation>
+    </message>
+    <message>
         <source>Message to everyone in %1</source>
         <translation>Nachricht an alle in %1</translation>
     </message>
@@ -642,6 +650,10 @@
     <message>
         <source>%1 (you)</source>
         <translation>%1 (du)</translation>
+    </message>
+    <message>
+        <source>%1 (bot)</source>
+        <translation>%1 (Bot)</translation>
     </message>
     <message>
         <source>sound off</source>

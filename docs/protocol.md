@@ -22,7 +22,7 @@ Losing the media connection ends the session as well.
 
 | Type | Data | Meaning |
 |---|---|---|
-| `hello` | `nickname`, `password` or `account_password` (both optional) | Log in as a guest or with an account |
+| `hello` | `nickname`, `password` or `account_password` or `bot_key` (all optional) | Log in as a guest, with an account or as a bot, see [Bots](#bots) |
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened`, `away` (optional) | Deafened implies not speaking. See [Away](#away) |
 | `media_offer` | `sdp` | Once per connection |
@@ -64,8 +64,8 @@ unique regardless of case.
 | `file_cancelled` | `offer_id`: it can no longer be accepted |
 | `file_peer` | `offer_id`, `session_id` of the other side, `sending`, `ice` [{`address`, `username`, `credential`}] |
 | `file_signal` | `offer_id`, `from`, `signal` |
-| `channel_message` | `from`: session id, `channel_id`, `text` |
-| `private_message` | `from`, `to`: session ids, `text` |
+| `channel_message` | `from`: session id, `channel_id`, `text`, `bot_name` (see [Bots](#bots)) |
+| `private_message` | `from`, `to`: session ids, `text`, `bot_name` |
 | `channel_created`, `channel_changed` | `channel`: Channel |
 | `channel_removed` | `channel_id` |
 | `permissions` | `server` [name], `channels` [{`channel_id`, `permissions` [name]}] |
@@ -79,7 +79,7 @@ to; true for at most one). Before a channel is removed, everybody in it is moved
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`, `sharing`, `away`. The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
@@ -100,6 +100,17 @@ instead of telling it to the wrong people.
 
 Ten messages may follow each other directly, then one per second. Whatever is above that is not
 delivered and answered with `too_many_messages`. The server neither stores messages nor logs them.
+
+## Bots
+
+A bot logs in with `bot_key` instead of a password: the key an administrator got when creating
+it. The nickname is ignored, the bot gets the name of its account. Bots are marked with
+`"bot": true` in User, and have the permissions of their groups like everybody else. They are
+never away, and cannot share screens or send and receive files. Bots need a database.
+
+A bot that is not connected can still write through the HTTP API (see [api.md](api.md)). Its
+message has `from` 0 and the bot's name in `bot_name`; otherwise `bot_name` is missing.
+[bots.md](bots.md) explains how to write a bot.
 
 ## Whispering
 

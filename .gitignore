@@ -24,3 +24,8 @@
 
 # Written by aqtinstall while fetching Qt
 aqtinstall.log
+
+# Python bot library
+__pycache__/
+/bots/python/build/
+*.egg-info/

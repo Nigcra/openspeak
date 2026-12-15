@@ -1,0 +1,201 @@
+"""Runs the example bots against a real server, with people played by plain WebSocket clients.
+
+Needs the server built in release mode and a PostgreSQL in OPENSPEAK_TEST_DATABASE_URL:
+
+    python -m unittest discover -s tests
+"""
+
+import asyncio
+import importlib
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from websockets.asyncio.client import connect
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path[:0] = [str(HERE.parent), str(HERE.parent / "examples")]
+
+from openspeak_bot import Bot, BotError  # noqa: E402
+
+EXE = ".exe" if os.name == "nt" else ""
+PROGRAM = os.environ.get("OPENSPEAK_SERVER") or str(ROOT / f"server/target/release/openspeak-server{EXE}")
+PSQL = str(ROOT / ".tools/postgres/pgsql/bin/psql.exe")
+PSQL = PSQL if Path(PSQL).exists() else shutil.which("psql") or "psql"
+DATABASE_SERVER = os.environ.get("OPENSPEAK_TEST_DATABASE_URL", "")
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class Person:
+    """Somebody in a voice client, as far as text goes."""
+
+    def __init__(self, connection, session_id: int):
+        self.connection = connection
+        self.session_id = session_id
+
+    @classmethod
+    async def join(cls, port: int, nickname: str) -> "Person":
+        connection = await connect(f"ws://127.0.0.1:{port}/ws")
+        await connection.send(json.dumps({"v": 1, "type": "hello", "data": {"nickname": nickname}}))
+        welcome = json.loads(await connection.recv())
+        assert welcome["type"] == "welcome", welcome
+        return cls(connection, welcome["data"]["session_id"])
+
+    async def say(self, channel_id: int, text: str) -> None:
+        data = {"channel_id": channel_id, "text": text}
+        await self.connection.send(json.dumps({"v": 1, "type": "send_channel_message", "data": data}))
+
+    async def whisper(self, session_id: int, text: str) -> None:
+        data = {"session_id": session_id, "text": text}
+        await self.connection.send(json.dumps({"v": 1, "type": "send_private_message", "data": data}))
+
+    async def heard(self, kind: str, matches=lambda data: True) -> dict:
+        async def wait():
+            while True:
+                message = json.loads(await self.connection.recv())
+                if message["type"] == kind and matches(message["data"]):
+                    return message["data"]
+
+        return await asyncio.wait_for(wait(), 10)
+
+
+@unittest.skipUnless(DATABASE_SERVER, "OPENSPEAK_TEST_DATABASE_URL is not set")
+class BotTest(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.database = f"openspeak_test_{secrets.token_hex(8)}"
+        cls.database_url = DATABASE_SERVER.rsplit("/", 1)[0] + "/" + cls.database
+        subprocess.run([PSQL, DATABASE_SERVER, "-qc", f"CREATE DATABASE {cls.database}"], check=True)
+        cls.keys = {name: cls.server_command("account", "bot", name).strip().splitlines()[-1]
+                    for name in ("Dice", "Greeter")}
+        cls.port = free_port()
+        cls.server = None
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stop_server()
+        subprocess.run([PSQL, DATABASE_SERVER, "-qc", f"DROP DATABASE IF EXISTS {cls.database} WITH (FORCE)"])
+
+    @classmethod
+    def server_command(cls, *arguments: str) -> str:
+        return subprocess.run([PROGRAM, "--database-url", cls.database_url, *arguments],
+                              check=True, capture_output=True, text=True).stdout
+
+    @classmethod
+    def start_server(cls):
+        arguments = ["--database-url", cls.database_url, "--listen", f"127.0.0.1:{cls.port}",
+                     "--media-port", "0", "--relay-ports", "none"]
+        cls.server = subprocess.Popen([PROGRAM, *arguments], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+
+    @classmethod
+    def stop_server(cls):
+        if cls.server:
+            cls.server.kill()
+            cls.server.wait()
+            cls.server = None
+
+    async def asyncSetUp(self):
+        self.start_server()
+        for _ in range(100):
+            try:
+                _, writer = await asyncio.open_connection("127.0.0.1", self.port)
+                writer.close()
+                break
+            except OSError:
+                await asyncio.sleep(0.1)
+        self.running = []
+
+    async def asyncTearDown(self):
+        for bot, task in self.running:
+            await bot.stop()
+            task.cancel()
+        self.stop_server()
+
+    def example(self, name: str, key: str) -> Bot:
+        os.environ.update(OPENSPEAK_ADDRESS=f"127.0.0.1:{self.port}", OPENSPEAK_BOT_KEY=key,
+                          OPENSPEAK_TLS="0")
+        module = importlib.reload(importlib.import_module(name))
+        return module.bot
+
+    async def started(self, bot: Bot) -> Bot:
+        ready = asyncio.Event()
+
+        @bot.on_ready
+        async def signal():
+            ready.set()
+
+        self.running.append((bot, asyncio.create_task(bot.start())))
+        await asyncio.wait_for(ready.wait(), 10)
+        return bot
+
+    async def test_examples_answer_people(self):
+        dice = await self.started(self.example("dice", self.keys["Dice"]))
+        greeter = await self.started(self.example("greeter", self.keys["Greeter"]))
+        lobby = dice.me.channel_id
+        self.assertTrue(dice.me.bot)
+
+        anna = await Person.join(self.port, "Anna")
+        greeting = await anna.heard("channel_message", lambda d: d["from"] == greeter.session_id)
+        self.assertEqual(greeting["text"], "Welcome, Anna!")
+        self.assertIn(anna.session_id, dice.users)
+
+        await anna.say(lobby, "!roll 3d6")
+        answer = await anna.heard("channel_message", lambda d: d["from"] == dice.session_id)
+        self.assertRegex(answer["text"], r"^Anna rolls \d \+ \d \+ \d = \d+$")
+
+        await anna.whisper(dice.session_id, "!roll lots")
+        answer = await anna.heard("private_message", lambda d: d["from"] == dice.session_id)
+        self.assertEqual(answer["text"], "Write it like !roll 2d6.")
+
+        # Bots ignore each other's commands, and their own.
+        await greeter.send(lobby, "!roll")
+        await anna.say(lobby, "!roll d2")
+        answer = await anna.heard("channel_message", lambda d: d["from"] == dice.session_id)
+        self.assertTrue(answer["text"].startswith("Anna rolls"), answer)
+
+    async def test_connects_again_and_paces_messages(self):
+        connections = []
+        bot = self.example("dice", self.keys["Dice"])
+
+        @bot.on_ready
+        async def count():
+            connections.append(bot.session_id)
+
+        await self.started(bot)
+        self.stop_server()
+        self.start_server()
+        for _ in range(100):
+            if len(connections) == 2:
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(len(connections), 2, "the bot must come back by itself")
+
+        anna = await Person.join(self.port, "Anna")
+        for number in range(13):
+            await bot.send(bot.me.channel_id, str(number))
+        for number in range(13):
+            message = await anna.heard("channel_message", lambda d: d["from"] == bot.session_id)
+            self.assertEqual(message["text"], str(number), "none may be refused")
+
+    async def test_wrong_key_stops_the_bot(self):
+        bot = Bot(f"127.0.0.1:{self.port}", key="osbot_" + "0" * 64, tls=False)
+        with self.assertRaises(BotError) as refused:
+            await asyncio.wait_for(bot.start(), 10)
+        self.assertEqual(refused.exception.code, "authentication_failed")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,6 +16,7 @@ const de = {
   Sections: "Bereiche",
   Overview: "Übersicht",
   Accounts: "Konten",
+  Bots: "Bots",
   Groups: "Gruppen",
   Channels: "Channels",
   Permissions: "Rechte",
@@ -62,6 +63,26 @@ const de = {
   "Change groups": "Gruppen ändern",
   "Groups of {name}": "Gruppen von {name}",
   "Reset password": "Passwort zurücksetzen",
+  // Bots
+  "New bot": "Neuer Bot",
+  "Key of {name}": "Schlüssel von {name}",
+  "Copy it now: it is shown only this once. The bot logs in with it instead of a password.":
+    "Kopiere ihn jetzt: Er wird nur dieses eine Mal angezeigt. Der Bot meldet sich damit statt mit einem Passwort an.",
+  Key: "Schlüssel",
+  Copy: "Kopieren",
+  Copied: "Kopiert",
+  Done: "Fertig",
+  "New key": "Neuer Schlüssel",
+  "New key for {name}?": "Neuer Schlüssel für {name}?",
+  "The old key stops working at once, and the bot is disconnected.":
+    "Der alte Schlüssel gilt sofort nicht mehr, und der Bot wird getrennt.",
+  "Delete the bot {name}?": "Den Bot {name} löschen?",
+  "Its key and permissions are lost.": "Sein Schlüssel und seine Rechte gehen verloren.",
+  "Bots are programs that join like people. They have the permissions of their groups.":
+    "Bots sind Programme, die wie Menschen beitreten. Sie haben die Rechte ihrer Gruppen.",
+  "No bots yet.": "Noch keine Bots.",
+  "Bot created": "Bot erstellt",
+  "Bot key renewed": "Bot-Schlüssel erneuert",
   "New password for {name}": "Neues Passwort für {name}",
   "New password": "Neues Passwort",
   "Anybody logged in to this page with the account is logged out.":

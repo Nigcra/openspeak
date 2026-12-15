@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use openspeak_media::MediaHandle;
 use openspeak_protocol::{AccountId, ChannelId, ErrorCode, ServerMessage, SessionId};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
@@ -24,6 +25,38 @@ use crate::text::clean_reason;
 const MAX_FAILURES: u32 = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const TOKEN_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
+/// Messages a bot may send through the HTTP API at once, and how long until one more is possible.
+const BOT_BURST: u32 = 10;
+const BOT_INTERVAL: Duration = Duration::from_secs(1);
+/// Keys start with this, so that they are recognized when they turn up somewhere.
+const KEY_PREFIX: &str = "osbot_";
+
+/// How somebody logs in to the voice server.
+pub enum Credentials<'a> {
+    /// With the server password, if there is one.
+    Guest(Option<&'a str>),
+    /// The password of the account called like the nickname.
+    Account(&'a str),
+    Bot(&'a str),
+}
+
+/// A new key for a bot, and what to store of it. The key itself is shown only once.
+pub fn new_bot_key() -> Result<(String, Vec<u8>), Refusal> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|e| {
+        error!("no random numbers: {e}");
+        refuse(ErrorCode::Unavailable, "cannot create a key right now")
+    })?;
+    let key =
+        format!("{KEY_PREFIX}{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let hash = key_hash(&key);
+    Ok((key, hash))
+}
+
+/// What is stored of a bot's key.
+pub fn key_hash(key: &str) -> Vec<u8> {
+    Sha256::digest(key.as_bytes()).to_vec()
+}
 
 pub struct Config {
     pub name: String,
@@ -63,6 +96,8 @@ pub struct Server {
     failures: Mutex<HashMap<String, (Instant, u32)>>,
     /// Logins to the HTTP API. Gone after a restart.
     tokens: Mutex<HashMap<String, Token>>,
+    /// When each bot may write through the HTTP API again.
+    bot_messages: Mutex<HashMap<AccountId, Instant>>,
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +133,7 @@ impl Server {
             updating: tokio::sync::Mutex::default(),
             failures: Mutex::default(),
             tokens: Mutex::default(),
+            bot_messages: Mutex::default(),
         });
         if let Some(mut changes) = changes {
             let server = Arc::downgrade(&server);
@@ -140,23 +176,63 @@ impl Server {
         Ok(id)
     }
 
-    /// Admits somebody to the voice server, with an account or as a guest.
+    /// Admits somebody to the voice server, with an account, as a bot or as a guest.
     pub async fn login(
         &self,
         nickname: &str,
-        password: Option<&str>,
-        account_password: Option<&str>,
+        credentials: Credentials<'_>,
         ip: IpAddr,
         outbox: mpsc::Sender<ServerMessage>,
     ) -> Result<SessionId, Refusal> {
-        let account = match account_password {
-            Some(password) => Some(self.check_account(nickname, password, ip).await?),
-            None => {
+        let account = match credentials {
+            Credentials::Account(password) => {
+                Some(self.check_account(nickname, password, ip).await?)
+            }
+            Credentials::Bot(key) => Some(self.check_bot(key, ip)?),
+            Credentials::Guest(password) => {
                 self.check_guest(nickname, password, ip)?;
                 None
             }
         };
         self.hub.login(nickname, account, ip, outbox)
+    }
+
+    /// The bot a key belongs to. Failures count like wrong passwords.
+    pub fn check_bot(&self, key: &str, ip: IpAddr) -> Result<AccountId, Refusal> {
+        self.store()?;
+        self.check_attempts(ip)?;
+        let Some(id) = self.hub.with_access(|a| a.bot_with_key(&key_hash(key))) else {
+            self.count_failure(ip);
+            return Err(refuse(ErrorCode::AuthenticationFailed, "unknown bot key"));
+        };
+        self.check_welcome(id)?;
+        Ok(id)
+    }
+
+    /// Text from a bot that need not be connected, for scripts.
+    pub fn bot_message(
+        &self,
+        key: &str,
+        ip: IpAddr,
+        channel_id: Option<ChannelId>,
+        session_id: Option<SessionId>,
+        text: &str,
+    ) -> Result<(), Refusal> {
+        let bot = self.check_bot(key, ip)?;
+        {
+            let mut allowances = self.bot_messages.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            allowances.retain(|_, until| *until > now);
+            let until = allowances.get(&bot).copied().unwrap_or(now).max(now) + BOT_INTERVAL;
+            if until > now + BOT_INTERVAL * BOT_BURST {
+                return Err(refuse(
+                    ErrorCode::TooManyMessages,
+                    "you are writing too quickly, wait a moment",
+                ));
+            }
+            allowances.insert(bot, until);
+        }
+        self.hub.write_as_bot(bot, channel_id, session_id, text)
     }
 
     fn check_guest(

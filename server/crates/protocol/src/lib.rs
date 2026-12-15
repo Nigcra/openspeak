@@ -91,6 +91,9 @@ pub enum ClientMessage {
         /// Logs in to the account called `nickname` instead of as a guest.
         #[serde(default)]
         account_password: Option<String>,
+        /// Logs in as the bot this key belongs to. `nickname` is ignored then.
+        #[serde(default)]
+        bot_key: Option<String>,
     },
     Join {
         channel_id: ChannelId,
@@ -241,15 +244,21 @@ pub enum ServerMessage {
     },
     /// Goes to everyone in the channel, including the sender.
     ChannelMessage {
+        /// 0 for a bot that is not connected, see `bot_name`.
         from: SessionId,
         channel_id: ChannelId,
         text: String,
+        /// The bot that wrote through the HTTP API without being connected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_name: Option<String>,
     },
     /// Goes to the receiver and, as a confirmation, to the sender.
     PrivateMessage {
         from: SessionId,
         to: SessionId,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_name: Option<String>,
     },
     /// To the sender, as a confirmation, and to everyone it is for.
     FileOffered {
@@ -351,6 +360,9 @@ pub struct User {
     pub sharing: bool,
     #[serde(default)]
     pub away: bool,
+    /// A program, logged in with a key.
+    #[serde(default)]
+    pub bot: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

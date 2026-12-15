@@ -17,6 +17,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QPainter>
 #include <QTabWidget>
 #include <QTextBrowser>
@@ -1042,6 +1044,12 @@ private Q_SLOTS:
         };
         QVERIFY(account({"Chef", "--group", "Admin"}));
         QVERIFY(account({"Anna"}));
+        QProcess createBot;
+        createBot.start(serverProgram(), {"--database-url", database, "--channel", "Lobby", "--channel", "Talk",
+                                          "account", "bot", "Helper"});
+        QVERIFY(createBot.waitForFinished() && createBot.exitCode() == 0);
+        const auto botKey = createBot.readAllStandardOutput().trimmed().split('\n').last().trimmed();
+        QVERIFY(botKey.startsWith("osbot_"));
         stopServer();
         startServer(database);
 
@@ -1064,6 +1072,20 @@ private Q_SLOTS:
         };
         QCOMPARE(chef.connection().self()->nickname, "Chef");
         QVERIFY(who(chef, "Anna").accountId && !who(chef, "Gast").accountId);
+
+        // A bot that is not connected writes through the HTTP API, like a script would.
+        QNetworkAccessManager network;
+        QNetworkRequest request{QUrl{QStringLiteral("http://127.0.0.1:%1/api/v1/messages").arg(port_)}};
+        request.setRawHeader("Authorization", "Bot " + botKey);
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        auto* reply = network.post(request, json("{'channel_id': %1, 'text': 'deployed'}")
+                                                .replace("%1", QByteArray::number(chef.connection().self()->channelId)));
+        QTRY_VERIFY(reply->isFinished());
+        QVERIFY2(reply->error() == QNetworkReply::NoError, qPrintable(reply->errorString()));
+        QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 204);
+        QTRY_VERIFY(anna.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("Helper (bot): deployed")) ||
+                    anna.get<QTextBrowser>("log")->toPlainText().contains(QStringLiteral("Helper (Bot): deployed")));
+        reply->deleteLater();
 
         // Everybody is offered what they may do, and nothing else.
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));

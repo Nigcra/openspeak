@@ -205,6 +205,16 @@ Chat::Page& Chat::pageFor(const User& user) {
 
 void Chat::show(const TextMessage& message) {
     const auto& users = connection_.server().users;
+    if (message.from == 0 && !message.botName.empty()) {
+        // A bot that is not connected, through the HTTP API. There is nobody to answer.
+        const auto name = tr("%1 (bot)").arg(QString::fromStdString(message.botName));
+        add(pages_.front(), QStringLiteral("<b>%1:</b> %2")
+                                .arg((message.to ? tr("%1 to you").arg(name) : name).toHtmlEscaped(),
+                                     messageHtml(QString::fromStdString(message.text))));
+        if (pages_.front().widget != tabs_->currentWidget())
+            setUnread(pages_.front().widget, true);
+        return;
+    }
     const auto author = users.find(message.from);
     if (author == users.end())
         return;
@@ -216,8 +226,9 @@ void Chat::show(const TextMessage& message) {
             return;
         page = &pageFor(other->second);
     }
+    const auto name = QString::fromStdString(author->second.nickname);
     add(*page, QStringLiteral("<b>%1:</b> %2")
-                   .arg(QString::fromStdString(author->second.nickname).toHtmlEscaped(),
+                   .arg((author->second.bot ? tr("%1 (bot)").arg(name) : name).toHtmlEscaped(),
                         messageHtml(QString::fromStdString(message.text))));
     if (own)
         return;

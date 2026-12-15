@@ -33,6 +33,7 @@ User parseUser(const json& j) {
     user.deafened = j.at("deafened");
     user.sharing = j.value("sharing", false);
     user.away = j.value("away", false);
+    user.bot = j.value("bot", false);
     return user;
 }
 
@@ -241,6 +242,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             TextMessage message{data.at("from"), std::nullopt, data.at("text")};
             if (type == "private_message")
                 message.to = data.at("to").get<std::uint32_t>();
+            if (const auto bot = data.find("bot_name"); bot != data.end() && bot->is_string())
+                message.botName = bot->get<std::string>();
             notify([&](auto& l) { l.onMessage(message); });
         } else if (type == "file_offered") {
             FileOffer offer{data.at("offer_id"), data.at("from"), std::nullopt, std::nullopt,

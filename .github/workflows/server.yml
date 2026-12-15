@@ -1,11 +1,11 @@
-# Server and web interface, on Linux.
+# Server, web interface and bot library, on Linux.
 name: Server
 on:
   push:
     branches: [main]
-    paths: [server/**, web/**, .github/workflows/server.yml]
+    paths: [server/**, web/**, bots/**, .github/workflows/server.yml]
   pull_request:
-    paths: [server/**, web/**, .github/workflows/server.yml]
+    paths: [server/**, web/**, bots/**, .github/workflows/server.yml]
   workflow_dispatch:
 
 permissions:
@@ -61,3 +61,9 @@ jobs:
       - name: Test the web interface in a browser
         working-directory: web
         run: npm test
+      - name: Test the bot library
+        working-directory: bots/python
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bots"
+          "$RUNNER_TEMP/bots/bin/pip" install --quiet .
+          "$RUNNER_TEMP/bots/bin/python" -m unittest discover -s tests -v

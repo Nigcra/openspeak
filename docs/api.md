@@ -22,6 +22,9 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `GET /status` | | |
 | `PUT /me/password` | `old_password`, `password` | |
 | `GET /accounts` | | `manage_accounts` or `manage_permissions` |
+| `POST /bots` | `name`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
+| `POST /bots/{id}/key` | | `manage_accounts` |
+| `POST /messages` | `channel_id` or `session_id`, `text` | A bot's key, see below |
 | `POST /accounts` | `name`, `password`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
 | `PATCH /accounts/{id}` | `password` or `disabled` | `manage_accounts` |
 | `DELETE /accounts/{id}` | | `manage_accounts` |
@@ -52,10 +55,29 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 - `/channels` does not list temporary channels, as they are not stored. `manageable` tells whether
   one has `manage_channels` there.
 - `/status` tells who is connected and in which channel, including temporary ones.
+- `/accounts` lists people and bots, told apart by `bot`. Bots are deleted, disabled and put into
+  groups like other accounts, but have no password.
+- `POST /bots` answers `{"id": 1, "key": "osbot_…"}`, and `/bots/{id}/key` a new `{"key"}`. The
+  server keeps only a fingerprint of the key, so it cannot be shown again. A new key ends the old
+  one at once, and disconnects the bot.
 - `/accounts/{id}/permissions` lists for every permission whether it is `allowed` and the `rule`
   that decides, or null if there is none. Without `channel_id` it is about the whole server.
 - The audit log comes newest first, at most 200 entries at a time. Pass the last `id` as
   `before` to get older ones. Times are seconds since 1970.
+
+## Messages from scripts
+
+`POST /messages` is for a bot that is not connected, such as a build server reporting a deploy.
+It is authorized with the key instead of a token, and needs `write` in the channel:
+
+```sh
+curl -H 'Authorization: Bot osbot_…' -H 'Content-Type: application/json' \
+    -d '{"channel_id": 1, "text": "Deployed"}' https://voice.example.org:9870/api/v1/messages
+```
+
+The message comes from the bot's name, also while it is not connected; see
+[protocol.md](protocol.md#bots). It answers 204. Like messages over the WebSocket, ten may follow
+each other, then one per second, and 429 is the answer to more. Wrong keys count as failed logins.
 
 Creating something answers 201 and `{"id": 1}`, other changes 204. Errors look like this, with
 the codes of [protocol.md](protocol.md):

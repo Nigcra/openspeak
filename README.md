@@ -27,6 +27,8 @@ its own voice server and native clients.
 - Echo cancellation, noise suppression and automatic volume
 - Desktop client (Qt 6, English and German): channels, who is speaking, volume per person,
   settings, automatic reconnecting. A command line client exists as well.
+- Bots: accounts that log in with a key, with a Python library and examples, and an HTTP request
+  for scripts that only want to write something
 - Prometheus metrics
 
 See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.
@@ -143,6 +145,9 @@ top says which settings it needs.
 To try this on Windows without installing PostgreSQL, `scripts\postgres.ps1` downloads one into
 `.tools`, starts it and prints its URL.
 
+Bots are created on the "Bots" page, or with `openspeak-server account bot Helper`, which prints
+the bot's key once. [docs/bots.md](docs/bots.md) shows how to write one.
+
 `openspeak-server --help` lists all server options, `/help` the command line client's commands.
 
 ## Test
@@ -176,6 +181,7 @@ update_translations` in `client/` and translate the new entries in `client/app/i
 - [Protocol](docs/protocol.md)
 - [Accounts and permissions](docs/permissions.md)
 - [HTTP API](docs/api.md)
+- [Bots](docs/bots.md)
 - [Roadmap](docs/roadmap.md)
 
 ## License

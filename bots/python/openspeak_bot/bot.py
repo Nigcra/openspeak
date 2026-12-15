@@ -1,0 +1,371 @@
+"""The connection of a bot to an OpenSpeak server, and what it knows about the server."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import logging
+import ssl
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed
+
+log = logging.getLogger("openspeak_bot")
+
+PROTOCOL_VERSION = 1
+# The server lets ten messages follow each other, then one per second.
+BURST = 10
+INTERVAL = 1.0
+# After these, connecting again would only be refused again.
+FINAL_ERRORS = {"authentication_failed", "banned", "kicked", "unsupported_version"}
+
+
+class BotError(Exception):
+    """The server refused something. `code` is one of the error codes in docs/protocol.md."""
+
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(f"{code}: {message}" if message else code)
+        self.code = code
+        self.message = message
+
+
+@dataclass
+class User:
+    session_id: int
+    nickname: str
+    channel_id: int
+    account_id: int | None = None
+    muted: bool = False
+    deafened: bool = False
+    away: bool = False
+    sharing: bool = False
+    bot: bool = False
+
+    @classmethod
+    def _of(cls, data: dict[str, Any]) -> User:
+        return cls(
+            session_id=data["session_id"],
+            nickname=data["nickname"],
+            channel_id=data["channel_id"],
+            account_id=data.get("account_id"),
+            muted=data.get("muted", False),
+            deafened=data.get("deafened", False),
+            away=data.get("away", False),
+            sharing=data.get("sharing", False),
+            bot=data.get("bot", False),
+        )
+
+
+@dataclass
+class Channel:
+    id: int
+    name: str
+    parent_id: int | None = None
+    temporary: bool = False
+    afk: bool = False
+
+    @classmethod
+    def _of(cls, data: dict[str, Any]) -> Channel:
+        return cls(
+            id=data["id"],
+            name=data["name"],
+            parent_id=data.get("parent_id"),
+            temporary=data.get("temporary", False),
+            afk=data.get("afk", False),
+        )
+
+
+@dataclass
+class Message:
+    """A text in a channel, or to the bot alone if `private`."""
+
+    bot: Bot = field(repr=False)
+    text: str
+    author: User | None
+    author_name: str
+    channel_id: int | None
+    private: bool
+
+    async def reply(self, text: str) -> None:
+        """Answers where the message was written: privately, or in the channel."""
+        if self.private and self.author:
+            await self.bot.send_private(self.author.session_id, text)
+        elif self.channel_id is not None:
+            await self.bot.send(self.channel_id, text)
+
+
+Handler = Callable[..., Awaitable[None]]
+
+
+class Bot:
+    """Connects to `address` (`host:port`, or a `ws://` or `wss://` URL) with the bot's `key`.
+
+    Register handlers with the decorators, then call `run()`. The bot connects again by itself
+    after the connection is lost, unless its key was refused or it was kicked or banned.
+    """
+
+    def __init__(
+        self,
+        address: str,
+        key: str,
+        *,
+        prefix: str = "!",
+        cafile: str | None = None,
+        insecure: bool = False,
+        tls: bool = True,
+    ):
+        if "://" not in address:
+            address = ("wss://" if tls else "ws://") + address
+        self.url = address.rstrip("/") + ("" if address.endswith("/ws") else "/ws")
+        self.key = key
+        self.prefix = prefix
+        self._ssl: ssl.SSLContext | None = None
+        if self.url.startswith("wss://"):
+            self._ssl = ssl.create_default_context(cafile=cafile)
+            if insecure:  # Only for trying things out with a self-signed certificate.
+                self._ssl.check_hostname = False
+                self._ssl.verify_mode = ssl.CERT_NONE
+
+        self.session_id: int | None = None
+        self.server_name = ""
+        self.users: dict[int, User] = {}
+        self.channels: dict[int, Channel] = {}
+
+        self._handlers: dict[str, list[Handler]] = {}
+        self._commands: dict[str, Handler] = {}
+        self._connection: ClientConnection | None = None
+        self._tokens = float(BURST)
+        self._refilled = time.monotonic()
+        self._stopping = False
+
+    # --- What the bot knows -------------------------------------------------------------
+
+    @property
+    def me(self) -> User | None:
+        return self.users.get(self.session_id) if self.session_id is not None else None
+
+    def channel_named(self, name: str) -> Channel | None:
+        return next((c for c in self.channels.values() if c.name.lower() == name.lower()), None)
+
+    def user_named(self, nickname: str) -> User | None:
+        return next((u for u in self.users.values() if u.nickname.lower() == nickname.lower()), None)
+
+    def users_in(self, channel_id: int) -> list[User]:
+        return [u for u in self.users.values() if u.channel_id == channel_id]
+
+    # --- Handlers --------------------------------------------------------------------------
+
+    def _register(self, event: str) -> Callable[[Handler], Handler]:
+        def register(handler: Handler) -> Handler:
+            if not inspect.iscoroutinefunction(handler):
+                raise TypeError(f"{handler.__name__} must be declared with async def")
+            self._handlers.setdefault(event, []).append(handler)
+            return handler
+
+        return register
+
+    def on_ready(self, handler: Handler) -> Handler:
+        """`handler()` after every (re)connection, once users and channels are known."""
+        return self._register("ready")(handler)
+
+    def on_message(self, handler: Handler) -> Handler:
+        """`handler(message)` for every text the bot receives, except its own."""
+        return self._register("message")(handler)
+
+    def on_join(self, handler: Handler) -> Handler:
+        """`handler(user)` when somebody connects to the server."""
+        return self._register("join")(handler)
+
+    def on_leave(self, handler: Handler) -> Handler:
+        """`handler(user)` when somebody disconnects."""
+        return self._register("leave")(handler)
+
+    def on_move(self, handler: Handler) -> Handler:
+        """`handler(user, old_channel_id)` when somebody changes the channel."""
+        return self._register("move")(handler)
+
+    def command(self, name: str) -> Callable[[Handler], Handler]:
+        """`handler(message, arguments)` for messages like `!name arguments`."""
+
+        def register(handler: Handler) -> Handler:
+            if not inspect.iscoroutinefunction(handler):
+                raise TypeError(f"{handler.__name__} must be declared with async def")
+            self._commands[name.lower()] = handler
+            return handler
+
+        return register
+
+    # --- Doing things ------------------------------------------------------------------------
+
+    async def send(self, channel_id: int, text: str) -> None:
+        """Writes in a channel. The bot must be in it; see `join`."""
+        await self._send("send_channel_message", channel_id=channel_id, text=text)
+
+    async def send_private(self, session_id: int, text: str) -> None:
+        await self._send("send_private_message", session_id=session_id, text=text)
+
+    async def join(self, channel_id: int) -> None:
+        await self._send("join", channel_id=channel_id)
+
+    async def move(self, session_id: int, channel_id: int) -> None:
+        await self._send("move_user", session_id=session_id, channel_id=channel_id)
+
+    async def kick(self, session_id: int, reason: str | None = None) -> None:
+        await self._send("kick", session_id=session_id, reason=reason)
+
+    async def _send(self, kind: str, **data: Any) -> None:
+        if self._connection is None:
+            raise BotError("not_connected", "the bot is not connected")
+        if kind.startswith("send_"):
+            await self._wait_for_turn()
+        message = {"v": PROTOCOL_VERSION, "type": kind, "data": data}
+        await self._connection.send(json.dumps(message))
+
+    async def _wait_for_turn(self) -> None:
+        """Paces messages so that the server does not refuse them."""
+        now = time.monotonic()
+        self._tokens = min(BURST, self._tokens + (now - self._refilled) / INTERVAL)
+        self._refilled = now
+        if self._tokens < 1:
+            await asyncio.sleep((1 - self._tokens) * INTERVAL * 1.05)  # A little to spare.
+            self._tokens = 1.0
+            self._refilled = time.monotonic()
+        self._tokens -= 1
+
+    # --- Running -----------------------------------------------------------------------------
+
+    def run(self) -> None:
+        """Runs until stopped with Ctrl+C, or until the server refuses the bot for good."""
+        try:
+            asyncio.run(self.start())
+        except KeyboardInterrupt:
+            pass
+
+    async def start(self) -> None:
+        """Like `run`, inside a running event loop."""
+        delay = 1.0
+        self._stopping = False
+        while not self._stopping:
+            try:
+                await self._session()
+                delay = 1.0
+            except BotError as error:
+                if error.code in FINAL_ERRORS:
+                    raise
+                log.warning("refused: %s", error)
+            except (OSError, ConnectionClosed, asyncio.TimeoutError) as error:
+                log.warning("connection lost: %s", error)
+            if self._stopping:
+                break
+            log.info("connecting again in %.0f seconds", delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60.0)
+
+    async def stop(self) -> None:
+        self._stopping = True
+        if self._connection is not None:
+            await self._connection.close()
+
+    async def _session(self) -> None:
+        async with connect(self.url, ssl=self._ssl, max_size=64 * 1024, open_timeout=10) as connection:
+            hello = {"nickname": "", "bot_key": self.key}
+            await connection.send(json.dumps({"v": PROTOCOL_VERSION, "type": "hello", "data": hello}))
+            first = json.loads(await asyncio.wait_for(connection.recv(), 10))
+            if first["type"] == "error":
+                raise BotError(first["data"]["code"], first["data"].get("message", ""))
+            self._welcome(first["data"])
+            self._connection = connection
+            try:
+                log.info("connected to %s as %s", self.server_name, self.me and self.me.nickname)
+                await self._emit("ready")
+                async for raw in connection:
+                    await self._receive(json.loads(raw))
+            finally:
+                self._connection = None
+
+    def _welcome(self, data: dict[str, Any]) -> None:
+        self.session_id = data["session_id"]
+        self.server_name = data.get("server_name", "")
+        self.channels = {c["id"]: Channel._of(c) for c in data["channels"]}
+        self.users = {u["session_id"]: User._of(u) for u in data["users"]}
+
+    async def _receive(self, message: dict[str, Any]) -> None:
+        kind, data = message.get("type"), message.get("data") or {}
+        if kind == "error":
+            error = BotError(data["code"], data.get("message", ""))
+            if error.code in FINAL_ERRORS:
+                raise error
+            log.warning("the server refused a request: %s", error)
+        elif kind == "user_joined":
+            user = User._of(data["user"])
+            self.users[user.session_id] = user
+            await self._emit("join", user)
+        elif kind == "user_left":
+            user = self.users.pop(data["session_id"], None)
+            if user:
+                await self._emit("leave", user)
+        elif kind == "user_moved":
+            user = self.users.get(data["session_id"])
+            if user:
+                old, user.channel_id = user.channel_id, data["channel_id"]
+                await self._emit("move", user, old)
+        elif kind == "user_state":
+            user = self.users.get(data["session_id"])
+            if user:
+                user.muted = data.get("muted", user.muted)
+                user.deafened = data.get("deafened", user.deafened)
+                user.away = data.get("away", user.away)
+        elif kind == "user_sharing":
+            user = self.users.get(data["session_id"])
+            if user:
+                user.sharing = data["sharing"]
+        elif kind in ("channel_created", "channel_changed"):
+            channel = Channel._of(data["channel"])
+            self.channels[channel.id] = channel
+        elif kind == "channel_removed":
+            self.channels.pop(data["channel_id"], None)
+        elif kind in ("channel_message", "private_message"):
+            await self._text(kind == "private_message", data)
+        # Anything else is of no interest to bots, or newer than this library.
+
+    async def _text(self, private: bool, data: dict[str, Any]) -> None:
+        sender = data.get("from", 0)
+        if sender == self.session_id:
+            return  # The server confirms our own messages.
+        author = self.users.get(sender)
+        name = author.nickname if author else data.get("bot_name") or "?"
+        message = Message(
+            bot=self,
+            text=data["text"],
+            author=author,
+            author_name=name,
+            channel_id=None if private else data.get("channel_id"),
+            private=private,
+        )
+        await self._emit("message", message)
+        if author and not author.bot and message.text.startswith(self.prefix):
+            name, _, arguments = message.text[len(self.prefix) :].partition(" ")
+            handler = self._commands.get(name.lower())
+            if handler:
+                await self._call(handler, message, arguments.strip())
+
+    async def _emit(self, event: str, *arguments: Any) -> None:
+        for handler in self._handlers.get(event, []):
+            await self._call(handler, *arguments)
+
+    async def _call(self, handler: Handler, *arguments: Any) -> None:
+        # A mistake in one handler must not take the bot offline.
+        try:
+            await handler(*arguments)
+        except BotError as error:
+            if error.code in FINAL_ERRORS:
+                raise
+            log.warning("%s: %s", handler.__name__, error)
+        except ConnectionClosed:
+            raise
+        except Exception:
+            log.exception("error in %s", handler.__name__)

@@ -52,6 +52,19 @@ pub enum Change {
         #[serde(skip)]
         password_hash: String,
     },
+    CreateBot {
+        name: String,
+        /// Of the key, which is shown only once.
+        #[serde(skip)]
+        key_hash: Vec<u8>,
+        groups: Vec<GroupId>,
+    },
+    /// The old key stops working.
+    RenewBotKey {
+        account_id: AccountId,
+        #[serde(skip)]
+        key_hash: Vec<u8>,
+    },
     SetDisabled {
         account_id: AccountId,
         disabled: bool,
@@ -254,9 +267,10 @@ async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
             .await?;
     let groups: Vec<(i32, String)> =
         sqlx::query_as("SELECT id, name FROM user_group").fetch_all(&mut *db).await?;
-    let accounts: Vec<(i32, String, bool, i32, Vec<i32>)> = sqlx::query_as(
+    type AccountRow = (i32, String, bool, i32, Vec<i32>, bool, Option<Vec<u8>>);
+    let accounts: Vec<AccountRow> = sqlx::query_as(
         "SELECT id, name, disabled, password_version,
-            ARRAY(SELECT group_id FROM membership WHERE account_id = account.id)
+            ARRAY(SELECT group_id FROM membership WHERE account_id = account.id), bot, key_hash
          FROM account",
     )
     .fetch_all(&mut *db)
@@ -287,9 +301,10 @@ async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
         groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
         accounts: accounts
             .into_iter()
-            .map(|(id, name, disabled, password_version, groups)| {
+            .map(|(id, name, disabled, password_version, groups, bot, key_hash)| {
                 let groups = groups.into_iter().map(i32::cast_unsigned).collect();
-                (id.cast_unsigned(), Account { name, disabled, password_version, groups })
+                let account = Account { name, disabled, password_version, groups, bot, key_hash };
+                (id.cast_unsigned(), account)
             })
             .collect::<BTreeMap<_, _>>(),
         rules: rules
@@ -328,6 +343,7 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
     let invalid = |message| Err(refuse(ErrorCode::InvalidRequest, message));
     match change {
         Change::CreateAccount { name, .. }
+        | Change::CreateBot { name, .. }
         | Change::CreateGroup { name }
         | Change::RenameGroup { name, .. }
         | Change::CreateChannel { name, .. }
@@ -335,6 +351,16 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
             if !valid_name(name) =>
         {
             invalid("names have 1 to 32 printable characters")
+        }
+        Change::SetPassword { account_id, .. }
+            if access.accounts.get(account_id).is_some_and(|a| a.bot) =>
+        {
+            invalid("bots log in with a key, not with a password")
+        }
+        Change::RenewBotKey { account_id, .. }
+            if access.accounts.get(account_id).is_some_and(|a| !a.bot) =>
+        {
+            invalid("only bots have keys")
         }
         Change::DeleteChannel { channel_id }
             if access.channels.keys().next() == Some(channel_id) =>
@@ -396,14 +422,16 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         None => target.is_none(),
     };
     match change {
-        Change::CreateAccount { groups, .. } => {
+        Change::CreateAccount { groups, .. } | Change::CreateBot { groups, .. } => {
             can(ManageAccounts) && (groups.is_empty() || can(ManagePermissions))
         }
         Change::SetPassword { account_id, .. } => account.is_some_and(|actor| {
             actor == *account_id
                 || can(ManageAccounts) && access.may_impersonate(actor, *account_id)
         }),
-        Change::SetDisabled { account_id, .. } | Change::DeleteAccount { account_id } => {
+        Change::SetDisabled { account_id, .. }
+        | Change::DeleteAccount { account_id }
+        | Change::RenewBotKey { account_id, .. } => {
             can(ManageAccounts) && outranks(Some(*account_id))
         }
         Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
@@ -460,6 +488,26 @@ async fn apply(db: &mut PgConnection, change: &Change) -> Result<Option<u32>, Re
             }
             return created(id);
         }
+        Change::CreateBot { name, key_hash, groups } => {
+            // "!" is no valid hash, so no password matches.
+            let id: i32 = sqlx::query_scalar(
+                "INSERT INTO account (name, name_key, password_hash, bot, key_hash)
+                 VALUES ($1, $2, '!', true, $3) RETURNING id",
+            )
+            .bind(name)
+            .bind(name.to_lowercase())
+            .bind(key_hash)
+            .fetch_one(&mut *db)
+            .await?;
+            for group in groups {
+                sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")
+                    .bind(id)
+                    .bind(group.cast_signed())
+                    .execute(&mut *db)
+                    .await?;
+            }
+            return created(id);
+        }
         Change::CreateGroup { name } => {
             let id = sqlx::query_scalar(
                 "INSERT INTO user_group (name, name_key) VALUES ($1, $2) RETURNING id",
@@ -500,6 +548,11 @@ async fn apply(db: &mut PgConnection, change: &Change) -> Result<Option<u32>, Re
             sqlx::query("UPDATE account SET password_hash = $2, password_version = password_version + 1 WHERE id = $1")
                 .bind(account_id.cast_signed())
                 .bind(password_hash)
+        }
+        Change::RenewBotKey { account_id, key_hash } => {
+            sqlx::query("UPDATE account SET key_hash = $2 WHERE id = $1 AND bot")
+                .bind(account_id.cast_signed())
+                .bind(key_hash)
         }
         Change::SetDisabled { account_id, disabled } => {
             sqlx::query("UPDATE account SET disabled = $2 WHERE id = $1")
@@ -630,11 +683,13 @@ fn target(change: &Change, access: &Access) -> String {
         |id: &ChannelId| access.channels.get(id).map(|c| c.name.clone()).unwrap_or_default();
     match change {
         Change::CreateAccount { name, .. }
+        | Change::CreateBot { name, .. }
         | Change::CreateGroup { name }
         | Change::CreateChannel { name, .. }
         | Change::Ban { name, .. }
         | Change::Kick { name, .. } => name.clone(),
         Change::SetPassword { account_id, .. }
+        | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }
         | Change::DeleteAccount { account_id } => account_name(access, *account_id),
         Change::SetMembership { account_id, group_id, .. } => {

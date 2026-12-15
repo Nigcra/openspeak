@@ -40,6 +40,9 @@ pub struct Account {
     /// Logins to the HTTP API end when this changes.
     pub password_version: i32,
     pub groups: BTreeSet<GroupId>,
+    /// Logs in with a key, whose SHA-256 this is, and never with a password.
+    pub bot: bool,
+    pub key_hash: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +246,15 @@ impl Access {
         self.accounts.iter().find(|(_, a)| a.name.to_lowercase() == key).map(|(id, _)| *id)
     }
 
+    /// The bot whose key has this SHA-256, if it is not disabled.
+    pub fn bot_with_key(&self, hash: &[u8]) -> Option<AccountId> {
+        use subtle::ConstantTimeEq;
+        self.accounts
+            .iter()
+            .find(|(_, a)| a.key_hash.as_deref().is_some_and(|known| bool::from(known.ct_eq(hash))))
+            .map(|(id, _)| *id)
+    }
+
     /// The ban that keeps somebody out, if any. Addresses only count for guests: several
     /// people may share one, and account holders are known by name.
     pub fn ban(&self, account: Option<AccountId>, ip: Option<IpAddr>) -> Option<&Ban> {
@@ -300,6 +312,8 @@ mod tests {
             disabled: false,
             password_version: 1,
             groups: BTreeSet::from([group]),
+            bot: false,
+            key_hash: None,
         };
         let mut access = Access::open(&["Lobby".into(), "Private".into()], None);
         access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
@@ -428,6 +442,8 @@ mod tests {
             disabled: false,
             password_version: 1,
             groups: BTreeSet::from([MEMBERS]),
+            bot: false,
+            key_hash: None,
         };
         access.accounts.insert(MODERATOR, account);
         assert!(access.outranks(MODERATOR, Some(MEMBER)) && access.outranks(MODERATOR, None));

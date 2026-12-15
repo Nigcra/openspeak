@@ -20,7 +20,8 @@ The order puts technical risk first. Each step should leave something usable.
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)
-   - bot API
+   - bot API: bots log in with a key, a Python library, messages from scripts (done)
+   - bots that play sound, such as music (next, to be planned)
 7. **Linux client** (last, after the Windows client is finished): global keys for push-to-talk and
    whispering, away detection on the whole desktop, trying screens and sound cards for real.
 

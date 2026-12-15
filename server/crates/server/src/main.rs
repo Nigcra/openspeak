@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use anyhow::{Context, ensure};
 use axum_server::tls_rustls::RustlsConfig;
 use clap::{Parser, Subcommand};
+use openspeak_server::access::Access;
 use openspeak_server::store::{Actor, Change, Store};
-use openspeak_server::{Config, FileRelay, app, detect_ip, password};
+use openspeak_server::{Config, FileRelay, app, detect_ip, new_bot_key, password};
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -93,6 +94,15 @@ enum AccountCommand {
     },
     /// Set a new password
     Password { name: String },
+    /// Create a bot and print its key, which logs it in instead of a password
+    Bot {
+        name: String,
+        /// Group to join; repeat for more
+        #[arg(long = "group")]
+        groups: Vec<String>,
+    },
+    /// Give a bot a new key and print it; the old one stops working
+    BotKey { name: String },
 }
 
 /// UDP ports as first-last, or none.
@@ -117,13 +127,7 @@ async fn manage_accounts(store: &Store, command: AccountCommand) -> anyhow::Resu
     let access = store.load().await?;
     match command {
         AccountCommand::Add { name, groups } => {
-            let groups = groups
-                .iter()
-                .map(|wanted| {
-                    let found = access.groups.iter().find(|(_, g)| g.eq_ignore_ascii_case(wanted));
-                    found.map(|(id, _)| *id).with_context(|| format!("there is no group {wanted}"))
-                })
-                .collect::<anyhow::Result<_>>()?;
+            let groups = group_ids(&access, &groups)?;
             let password_hash = password::hash(&ask_password()?).await?;
             let change = Change::CreateAccount { name: name.clone(), password_hash, groups };
             store.change(Actor::Console, &change).await?;
@@ -139,8 +143,33 @@ async fn manage_accounts(store: &Store, command: AccountCommand) -> anyhow::Resu
                 .await?;
             println!("Changed the password of {name}.");
         }
+        AccountCommand::Bot { name, groups } => {
+            let groups = group_ids(&access, &groups)?;
+            let (key, key_hash) = new_bot_key().map_err(|e| anyhow::anyhow!(e.message))?;
+            store
+                .change(Actor::Console, &Change::CreateBot { name: name.clone(), key_hash, groups })
+                .await?;
+            println!("Created the bot {name}. Its key, which is not shown again:\n{key}");
+        }
+        AccountCommand::BotKey { name } => {
+            let account_id =
+                access.account_named(&name).with_context(|| format!("there is no bot {name}"))?;
+            let (key, key_hash) = new_bot_key().map_err(|e| anyhow::anyhow!(e.message))?;
+            store.change(Actor::Console, &Change::RenewBotKey { account_id, key_hash }).await?;
+            println!("The new key of {name}, which is not shown again:\n{key}");
+        }
     }
     Ok(())
+}
+
+fn group_ids(access: &Access, names: &[String]) -> anyhow::Result<Vec<u32>> {
+    names
+        .iter()
+        .map(|wanted| {
+            let found = access.groups.iter().find(|(_, g)| g.eq_ignore_ascii_case(wanted));
+            found.map(|(id, _)| *id).with_context(|| format!("there is no group {wanted}"))
+        })
+        .collect()
 }
 
 /// Without a terminal, the password is one line of standard input.

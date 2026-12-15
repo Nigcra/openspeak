@@ -691,3 +691,161 @@ async fn new_databases_get_the_afk_channel() {
     assert_eq!(store.load().await.unwrap().afk_channel(), Some(3));
     db.drop().await;
 }
+
+/// Like the HTTP API helper, but with a bot's key instead of a login.
+async fn bot_message(server: SocketAddr, key: &str, body: Value) -> (u16, Value) {
+    let body = body.to_string();
+    let request = format!(
+        "POST /api/v1/messages HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+         Authorization: Bot {key}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut tcp = TcpStream::connect(server).await.unwrap();
+    tcp.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    tcp.read_to_string(&mut answer).await.unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn bots_log_in_with_keys() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut admin = enter(server, "Admin").await;
+
+    // Only those who manage accounts create bots, and the key is shown once.
+    let member_api = Api::login(server, "Member").await;
+    assert_eq!(
+        member_api.err("POST", "/bots", json!({ "name": "Nope" })).await,
+        "permission_denied"
+    );
+    let created = api.ok("POST", "/bots", json!({ "name": "Helper" })).await;
+    let (id, key) = (created["id"].as_u64().unwrap(), created["key"].as_str().unwrap().to_owned());
+    assert!(key.starts_with("osbot_") && key.len() == 70, "{key}");
+    let accounts = api.get("/accounts").await;
+    let helper = accounts.as_array().unwrap().iter().find(|a| a["id"] == id).unwrap();
+    assert_eq!(helper["bot"], true);
+
+    // In with the key, marked as a bot, under its own name whatever the nickname says.
+    let mut bot = Signaling::open(server).await;
+    let ServerMessage::Welcome { session_id: bot_id, users, .. } = bot.bot_login(&key).await else {
+        panic!("the key must work");
+    };
+    assert!(users.iter().any(|u| u.session_id == bot_id && u.bot && u.nickname == "Helper"));
+    let joined = |m| match m {
+        ServerMessage::UserJoined { user } => Some(user),
+        _ => None,
+    };
+    let seen = admin.ws.recv_until(joined).await;
+    assert!(seen.bot && seen.session_id == bot_id);
+
+    // Never with a password, neither on the voice server nor in the HTTP API.
+    let mut again = Signaling::open(server).await;
+    let refused = again.account_login("Helper", PASSWORD).await;
+    assert_eq!(error_code(refused), ErrorCode::AuthenticationFailed);
+    let login = Api { server, token: String::new() };
+    let (status, _) =
+        login.call("POST", "/login", json!({ "name": "Helper", "password": "!" })).await;
+    assert_eq!(status, 401);
+    let set_password = json!({ "password": "a long password" });
+    assert_eq!(api.err("PATCH", &format!("/accounts/{id}"), set_password).await, "invalid_request");
+
+    // Never away, never sharing a screen, never sending files.
+    bot.send(&ClientMessage::SetState { muted: true, deafened: false, away: true }).await;
+    let state = |m| match m {
+        ServerMessage::UserState { session_id, muted, away, .. } if session_id == bot_id => {
+            Some((muted, away))
+        }
+        _ => None,
+    };
+    assert_eq!(admin.ws.recv_until(state).await, (true, false));
+    bot.send(&ClientMessage::SetSharing { sharing: true }).await;
+    assert_eq!(bot.error().await, ErrorCode::PermissionDenied);
+    let offer = ClientMessage::OfferFile {
+        channel_id: Some(LOBBY),
+        session_id: None,
+        name: "a".into(),
+        size: 1,
+        token: 1,
+    };
+    bot.send(&offer).await;
+    assert_eq!(bot.error().await, ErrorCode::PermissionDenied);
+
+    // Writing like everybody else, and through the HTTP API from its session while connected.
+    let text = |m| match m {
+        ServerMessage::ChannelMessage { from, text, bot_name, .. } => Some((from, text, bot_name)),
+        _ => None,
+    };
+    bot.send(&ClientMessage::SendChannelMessage { channel_id: LOBBY, text: "hello".into() }).await;
+    assert_eq!(admin.ws.recv_until(text).await, (bot_id, "hello".into(), None));
+    let (status, _) =
+        bot_message(server, &key, json!({ "channel_id": LOBBY, "text": "built" })).await;
+    assert_eq!(status, 204);
+    assert_eq!(admin.ws.recv_until(text).await, (bot_id, "built".into(), None));
+    let private = json!({ "session_id": admin.id, "text": "psst" });
+    assert_eq!(bot_message(server, &key, private).await.0, 204);
+    let private = |m| match m {
+        ServerMessage::PrivateMessage { from, to, text, .. } => Some((from, to, text)),
+        _ => None,
+    };
+    assert_eq!(admin.ws.recv_until(private).await, (bot_id, admin.id, "psst".into()));
+
+    // Without being connected, the message comes from its name.
+    drop(bot);
+    let left = |m| {
+        matches!(m, ServerMessage::UserLeft { session_id } if session_id == bot_id).then_some(())
+    };
+    admin.ws.recv_until(left).await;
+    let (status, _) =
+        bot_message(server, &key, json!({ "channel_id": TALK, "text": "away" })).await;
+    assert_eq!(status, 204, "any channel the bot may write to");
+    admin.join(TALK).await;
+    assert_eq!(
+        bot_message(server, &key, json!({ "channel_id": TALK, "text": "done" })).await.0,
+        204
+    );
+    assert_eq!(admin.ws.recv_until(text).await, (0, "done".into(), Some("Helper".into())));
+    assert_eq!(
+        bot_message(server, "osbot_wrong", json!({ "channel_id": TALK, "text": "x" })).await.0,
+        401
+    );
+    assert_eq!(bot_message(server, &key, json!({ "channel_id": 999, "text": "x" })).await.0, 400);
+    let mut statuses = Vec::new();
+    for _ in 0..12 {
+        statuses
+            .push(bot_message(server, &key, json!({ "channel_id": TALK, "text": "x" })).await.0);
+    }
+    assert!(statuses.contains(&429), "{statuses:?}");
+
+    // A new key ends the old one, also for whoever is connected with it, and a disabled bot
+    // stays out.
+    let mut connected = Signaling::open(server).await;
+    assert!(matches!(connected.bot_login(&key).await, ServerMessage::Welcome { .. }));
+    let renewed = api.ok("POST", &format!("/bots/{id}/key"), Value::Null).await;
+    let new_key = renewed["key"].as_str().unwrap();
+    assert_eq!(connected.error().await, ErrorCode::AuthenticationFailed);
+    let mut old = Signaling::open(server).await;
+    assert_eq!(error_code(old.bot_login(&key).await), ErrorCode::AuthenticationFailed);
+    let mut new = Signaling::open(server).await;
+    assert!(matches!(new.bot_login(new_key).await, ServerMessage::Welcome { .. }));
+    api.ok("PATCH", &format!("/accounts/{id}"), json!({ "disabled": true })).await;
+    let mut disabled = Signaling::open(server).await;
+    assert_eq!(error_code(disabled.bot_login(new_key).await), ErrorCode::Banned);
+    assert_eq!(
+        member_api.err("POST", &format!("/bots/{id}/key"), Value::Null).await,
+        "permission_denied"
+    );
+
+    let log = api.get("/audit").await;
+    let actions: Vec<_> = log.as_array().unwrap().iter().map(|e| e["action"].clone()).collect();
+    assert!(actions.contains(&json!("create_bot")) && actions.contains(&json!("renew_bot_key")));
+    assert!(!log.to_string().contains("key_hash"), "the key stays secret: {log}");
+    db.drop().await;
+}

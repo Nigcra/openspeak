@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openspeak-bot"
+version = "0.1.0"
+description = "Write bots for OpenSpeak voice servers"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+dependencies = ["websockets>=14"]
+
+[tool.setuptools]
+packages = ["openspeak_bot"]
