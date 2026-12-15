@@ -52,6 +52,8 @@ export interface Channel {
   name: string;
   inherit: boolean;
   parent_id: number | null;
+  /// Where people who are away are moved to. At most one channel.
+  afk: boolean;
   /// Whether we may rename it, delete it and create channels in it.
   manageable: boolean;
 }

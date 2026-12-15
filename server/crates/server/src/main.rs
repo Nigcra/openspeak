@@ -42,6 +42,12 @@ struct Args {
     /// database, this only counts at the first start
     #[arg(long = "channel", default_values = ["Lobby", "Talk", "AFK"])]
     channels: Vec<String>,
+
+    /// Where users who are away are moved to, one of the channels above; empty for nowhere. With
+    /// a database it is only used when the channels are created, and chosen in the web interface
+    /// later.
+    #[arg(long, env = "OPENSPEAK_AFK_CHANNEL", default_value = "AFK")]
+    afk_channel: String,
     /// Password required to connect without an account
     #[arg(long, env = "OPENSPEAK_PASSWORD", hide_env_values = true)]
     password: Option<String>,
@@ -146,8 +152,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     ensure!(args.password.as_deref() != Some(""), "the password must not be empty");
+    let afk_channel = Some(args.afk_channel.clone()).filter(|name| !name.is_empty());
     let store = match &args.database_url {
-        Some(url) => Some(Store::open(url, &args.channels).await?),
+        Some(url) => Some(Store::open(url, &args.channels, afk_channel.as_deref()).await?),
         None => None,
     };
     if let Some(Command::Account(command)) = args.command {
@@ -169,6 +176,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config {
         name: args.name,
         channels: args.channels,
+        afk_channel,
         password: args.password,
         max_users: args.max_users,
         max_screen_kbps: args.max_screen_kbps,

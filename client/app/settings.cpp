@@ -69,6 +69,7 @@ Settings Settings::load() {
     s.processing.echoCancellation = flag("processing/echo", true);
     s.processing.noiseSuppression = flag("processing/noise", true);
     s.processing.automaticGain = flag("processing/gain", true);
+    s.awayMinutes = number("away/minutes", s.awayMinutes, 0, 240);
     return s;
 }
 
@@ -95,6 +96,7 @@ void Settings::save() const {
     set("processing/echo", processing.echoCancellation);
     set("processing/noise", processing.noiseSuppression);
     set("processing/gain", processing.automaticGain);
+    set("away/minutes", awayMinutes);
 }
 
 }  // namespace openspeak::app

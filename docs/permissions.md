@@ -78,7 +78,9 @@ no permission of its own: whoever is in the channel may.
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
 first channel, losing `speak` silences them in the middle of a sentence, and
 losing `share_screen` ends what they are sharing. Users who were
-moved somewhere by others may stay without having `join`.
+moved somewhere by others may stay without having `join`. That includes the AFK channel, where
+the server moves people who are away; it moves them back only if they may still join their
+previous channel.
 
 ## Protection against taking over
 

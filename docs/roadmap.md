@@ -18,7 +18,7 @@ The order puts technical risk first. Each step should leave something usable.
    - subchannels, which take over the permissions of the channel around them (done)
    - whispering to chosen people and channels (done)
    - screen sharing with people in the same channel (done)
-   - AFK detection
+   - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer
    - bot API
 
@@ -35,6 +35,7 @@ The order puts technical risk first. Each step should leave something usable.
 - People cannot register themselves. They change their password in the web interface.
 - The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
   card yet. It has no global keys for push-to-talk and whispering. Capturing screens has not been tried
-  there at all.
+  there at all. It notices that somebody is away only by what happens in its own window, not on the
+  whole desktop.
 - The device opened by default follows the system, but a device that is unplugged while
   selected explicitly is not replaced automatically.

@@ -33,6 +33,8 @@ pub struct Config {
     pub max_screen_kbps: u32,
     /// Channels to use without a database. Must not be empty then.
     pub channels: Vec<String>,
+    /// The one of `channels` for users who are away.
+    pub afk_channel: Option<String>,
     pub store: Option<Store>,
     /// A reverse proxy whose `X-Forwarded-For` is believed.
     pub trusted_proxy: Option<IpAddr>,
@@ -66,7 +68,7 @@ impl Server {
                 let changes = store.listen().await?;
                 (store.load().await?, Some(changes))
             }
-            None => (Access::open(&config.channels), None),
+            None => (Access::open(&config.channels, config.afk_channel.as_deref()), None),
         };
         anyhow::ensure!(!access.channels.is_empty(), "at least one channel is needed");
         let server = Arc::new(Self {

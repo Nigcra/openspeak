@@ -50,6 +50,9 @@ public:
     bool deafened() const { return deafened_; }
     void setMuted(bool muted);
     void setDeafened(bool deafened);
+    /// Others see it, and the server may move us to its AFK channel and back.
+    bool away() const { return away_; }
+    void setAway(bool away);
 
     /// Whether the server would let us do this, in a channel or in general.
     bool can(const char* permission) const { return server_.permissions.can(permission); }
@@ -138,6 +141,7 @@ private:
     std::optional<std::uint32_t> wantedChannel_;
     bool muted_ = false;
     bool deafened_ = false;
+    bool away_ = false;
     QHash<QString, int> volumes_;
     std::set<std::uint32_t> whisperUsers_;
     std::set<std::uint32_t> whisperChannels_;

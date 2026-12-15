@@ -3,6 +3,7 @@ set(CMAKE_AUTOMOC ON)
 
 add_library(openspeak_ui STATIC
     app/audio.cpp app/audio.hpp
+    app/away.cpp app/away.hpp
     app/chat.cpp app/chat.hpp
     app/connect_page.cpp app/connect_page.hpp
     app/connection.cpp app/connection.hpp

@@ -324,6 +324,11 @@ void Connection::setDeafened(bool deafened) {
     sendState();
 }
 
+void Connection::setAway(bool away) {
+    away_ = away;
+    sendState();
+}
+
 int Connection::volumeOf(const User& user) const {
     return volumes_.value(QString::fromStdString(user.nickname), 100);
 }
@@ -364,7 +369,7 @@ void Connection::sendState() {
     audio_.engine().setMuted(muted_);
     audio_.engine().setDeafened(deafened_);
     if (session_ && state_ == State::Online)
-        session_->setState(muted_, deafened_);
+        session_->setState(muted_, deafened_, away_);
     Q_EMIT stateChanged();
 }
 
@@ -375,7 +380,7 @@ void Connection::onWelcome(const ServerState& server) {
         audio_.engine().setUserVolume(id, static_cast<float>(volumeOf(user)) / 100);
     setState(State::Online);
     Q_EMIT serverChanged();
-    if (muted_ || deafened_)
+    if (muted_ || deafened_ || away_)
         sendState();
     if (wantedChannel_ && server_.channels.contains(*wantedChannel_))
         session_->join(*wantedChannel_);

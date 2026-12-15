@@ -274,6 +274,14 @@
         <translation>Dein Bildschirm wird nicht mehr geteilt: %1</translation>
     </message>
     <message>
+        <source>Others see you as away now</source>
+        <translation>Die anderen sehen dich jetzt als abwesend</translation>
+    </message>
+    <message>
+        <source>You are back</source>
+        <translation>Du bist wieder da</translation>
+    </message>
+    <message>
         <source>Transmits when you speak</source>
         <translation>Sendet, wenn du sprichst</translation>
     </message>
@@ -454,6 +462,10 @@
         <translation>kein Zutritt</translation>
     </message>
     <message>
+        <source>Whoever is away is moved here</source>
+        <translation>Wer abwesend ist, wird hierher verschoben</translation>
+    </message>
+    <message>
         <source>Disappears when nobody is in it any more</source>
         <translation>Verschwindet, wenn niemand mehr darin ist</translation>
     </message>
@@ -482,12 +494,20 @@
         <translation>Mikrofon aus</translation>
     </message>
     <message>
+        <source>away</source>
+        <translation>abwesend</translation>
+    </message>
+    <message>
         <source>whispering</source>
         <translation>flüstert</translation>
     </message>
     <message>
         <source>speaking</source>
         <translation>spricht</translation>
+    </message>
+    <message>
+        <source>I am away</source>
+        <translation>Ich bin abwesend</translation>
     </message>
     <message>
         <source>Create channel…</source>
@@ -711,6 +731,26 @@
     <message>
         <source>Voice quality</source>
         <translation>Sprachqualität</translation>
+    </message>
+    <message>
+        <source> min</source>
+        <translation> Min.</translation>
+    </message>
+    <message>
+        <source>Never</source>
+        <translation>Nie</translation>
+    </message>
+    <message>
+        <source>When you have not used keyboard or mouse for this long, others see you as away, and the server may move you to its AFK channel.</source>
+        <translation>Wenn du Tastatur und Maus so lange nicht benutzt hast, sehen dich die anderen als abwesend, und der Server verschiebt dich eventuell in seinen AFK-Channel.</translation>
+    </message>
+    <message>
+        <source>Away</source>
+        <translation>Abwesenheit</translation>
+    </message>
+    <message>
+        <source>Show me as away after</source>
+        <translation>Als abwesend zeigen nach</translation>
     </message>
     <message>
         <source>Close</source>

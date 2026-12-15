@@ -143,7 +143,13 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await expect(dialog.getByLabel("Into").getByRole("option")).toHaveText(["Top level", "Lobby", "AFK"]);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await picture(page, "5-channels");
-  await row(page, "Loose").getByRole("button", { name: "Delete" }).click();
+  // People who are away go to one channel, which can be another one.
+  const away = page.getByRole("row").filter({ hasText: "People who are away go here" });
+  await expect(away.getByRole("rowheader")).toContainText("AFK");
+  await row(page, "Loose").getByRole("button", { name: "Use for people who are away" }).click();
+  await expect(away.getByRole("rowheader")).toContainText("Loose");
+  await expect(away).toHaveCount(1);
+  await away.getByRole("button", { name: "Delete" }).click();
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(row(page, "Loose")).toHaveCount(0);
   await row(page, "Talk").getByRole("button", { name: "Make private" }).click();

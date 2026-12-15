@@ -17,6 +17,8 @@ its own voice server and native clients.
 - Text messages in channels and between two people; the server keeps none of them
 - Whispering to chosen people or channels while a key is held, without the own channel hearing it
 - Screen sharing: whole screens or single windows, for those in the channel who want to watch
+- Away detection: whoever leaves the computer alone for a while is shown as away and moved to
+  the AFK channel, and back when they return
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
@@ -95,6 +97,8 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
   certificate: "Choose certificate…" in the desktop client, `--ca` on the command line.
 - A shared screen uses up to 4 Mbit/s, and the server sends that to every watcher.
   `--max-screen-kbps` changes the limit, and 0 turns screen sharing off.
+- People who are away are moved to the channel called AFK. `--afk-channel` chooses another one,
+  and `--afk-channel ""` none. With a database it is chosen in the web interface instead.
 - The server can hear and see everything it forwards; there is no end-to-end encryption.
 - `/metrics` and `/healthz` are reachable without a password. Block them in a reverse proxy
   if that bothers you.

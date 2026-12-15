@@ -98,6 +98,10 @@ pub enum ClientMessage {
     SetState {
         muted: bool,
         deafened: bool,
+        /// Nobody has used the computer for a while, or the user said so. Moves the user to the
+        /// AFK channel, if there is one, and back afterwards.
+        #[serde(default)]
+        away: bool,
     },
     /// Who hears packets that carry `id` as CSRC, which are heard by nobody else. Replaces the
     /// previous choice, whose packets are dropped from then on. Empty lists end whispering.
@@ -190,6 +194,8 @@ pub enum ServerMessage {
         session_id: SessionId,
         muted: bool,
         deafened: bool,
+        #[serde(default)]
+        away: bool,
     },
     UserSharing {
         session_id: SessionId,
@@ -242,6 +248,9 @@ pub struct Channel {
     /// The channel this one is in, if it is a subchannel. May come later in a list.
     #[serde(default)]
     pub parent_id: Option<ChannelId>,
+    /// Where users who are away are moved to. At most one channel has it.
+    #[serde(default)]
+    pub afk: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +271,8 @@ pub struct User {
     pub deafened: bool,
     #[serde(default)]
     pub sharing: bool,
+    #[serde(default)]
+    pub away: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +346,15 @@ mod tests {
         let text = encode(&ClientMessage::Join { channel_id: 3 });
         assert_eq!(text, r#"{"v":1,"type":"join","data":{"channel_id":3}}"#);
         assert_eq!(decode::<ClientMessage>(&text).unwrap(), ClientMessage::Join { channel_id: 3 });
+    }
+
+    #[test]
+    fn older_clients_are_not_away() {
+        let text = r#"{"v":1,"type":"set_state","data":{"muted":true,"deafened":false}}"#;
+        assert_eq!(
+            decode::<ClientMessage>(text).unwrap(),
+            ClientMessage::SetState { muted: true, deafened: false, away: false }
+        );
     }
 
     #[test]

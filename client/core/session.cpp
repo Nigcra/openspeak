@@ -32,11 +32,12 @@ User parseUser(const json& j) {
     user.muted = j.at("muted");
     user.deafened = j.at("deafened");
     user.sharing = j.value("sharing", false);
+    user.away = j.value("away", false);
     return user;
 }
 
 Channel parseChannel(const json& j) {
-    Channel channel{j.at("name"), j.value("temporary", false), std::nullopt};
+    Channel channel{j.at("name"), j.value("temporary", false), std::nullopt, j.value("afk", false)};
     if (const auto parent = j.find("parent_id"); parent != j.end() && !parent->is_null())
         channel.parentId = parent->get<std::uint32_t>();
     return channel;
@@ -223,6 +224,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             changeUser(data, [&](User& u) {
                 u.muted = data.at("muted");
                 u.deafened = data.at("deafened");
+                u.away = data.value("away", false);
             });
         } else if (type == "user_sharing") {
             const bool sharing = data.at("sharing");
@@ -421,10 +423,10 @@ Session::~Session() { impl_->stop(); }
 
 void Session::join(std::uint32_t channelId) { impl_->send("join", {{"channel_id", channelId}}); }
 
-void Session::setState(bool muted, bool deafened) {
+void Session::setState(bool muted, bool deafened, bool away) {
     impl_->engine.setMuted(muted);
     impl_->engine.setDeafened(deafened);
-    impl_->send("set_state", {{"muted", muted}, {"deafened", deafened}});
+    impl_->send("set_state", {{"muted", muted}, {"deafened", deafened}, {"away", away}});
 }
 
 void Session::setWhisper(const std::set<std::uint32_t>& users,

@@ -109,8 +109,8 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
             Err(refuse(ErrorCode::BadMessage, "already logged in"))
         }
         ClientMessage::Join { channel_id } => server.hub.join(id, channel_id),
-        ClientMessage::SetState { muted, deafened } => {
-            server.hub.set_state(id, muted, deafened);
+        ClientMessage::SetState { muted, deafened, away } => {
+            server.hub.set_state(id, muted, deafened, away);
             Ok(())
         }
         ClientMessage::SetWhisper { id: whisper, session_ids, channel_ids } => {

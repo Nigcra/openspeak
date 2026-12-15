@@ -24,7 +24,7 @@ Losing the media connection ends the session as well.
 |---|---|---|
 | `hello` | `nickname`, `password` or `account_password` (both optional) | Log in as a guest or with an account |
 | `join` | `channel_id` | Switch channel |
-| `set_state` | `muted`, `deafened` | Deafened implies not speaking |
+| `set_state` | `muted`, `deafened`, `away` (optional) | Deafened implies not speaking. See [Away](#away) |
 | `media_offer` | `sdp` | Once per connection |
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
@@ -53,7 +53,7 @@ unique regardless of case.
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
 | `user_moved` | `session_id`, `channel_id` |
-| `user_state` | `session_id`, `muted`, `deafened` |
+| `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_sharing` | `session_id`, `sharing` |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
 | `channel_message` | `from`: session id, `channel_id`, `text` |
@@ -64,13 +64,14 @@ unique regardless of case.
 | `error` | `code`, `message` |
 
 Channel: `id`, `name`, `temporary`, `parent_id` (the channel it is in, null on the top level; that
-one may come later in the list or disappear first). Before a channel is removed, everybody in it is moved.
+one may come later in the list or disappear first), `afk` (where people who are away are moved
+to; true for at most one). Before a channel is removed, everybody in it is moved.
 
 `permissions` says what the receiver may do. It follows `welcome` and is repeated after changes.
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`, `sharing`. The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null for guests), `channel_id`, `muted`, `deafened`, `sharing`, `away`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
@@ -115,6 +116,17 @@ is watching, and should send video only while that is not empty.
 Sharing ends when the sharer changes the channel, is moved, or loses the permission. Watching ends
 when the sharing does, or when the watcher goes elsewhere. The server announces the end of sharing but does
 not confirm the end of watching, as it follows from `user_sharing`, `user_moved` and `user_left`.
+
+## Away
+
+Only the client knows whether somebody uses the computer. It sends `away` with `set_state` when
+nobody has used keyboard or mouse for a while, or when the user says so, and false again when they
+are back; a missing `away` counts as false. Everybody sees it in `user_state`.
+
+Whoever becomes away is moved to the channel marked `afk`, if there is one, and back to the previous
+channel when they return. They stay where they are if they changed the channel in between, or if the
+previous channel is gone or they may not join it any more. Nobody is moved while sharing the screen,
+or out of the AFK channel if they were there already.
 
 ## Media
 

@@ -29,6 +29,8 @@ pub struct StoredChannel {
     pub inherit: bool,
     /// Top level if missing.
     pub parent: Option<ChannelId>,
+    /// Where users who are away are moved to. At most one channel has it.
+    pub afk: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -69,8 +71,9 @@ pub struct Ban {
 }
 
 impl Access {
-    /// For servers without a database: no accounts, and everyone may talk.
-    pub fn open(channels: &[String]) -> Self {
+    /// For servers without a database: no accounts, and everyone may talk. Users who are away
+    /// are moved to the first channel called `afk`.
+    pub fn open(channels: &[String], afk: Option<&str>) -> Self {
         let allowed = [
             Permission::Join,
             Permission::Speak,
@@ -83,7 +86,13 @@ impl Access {
             channels: (1..)
                 .zip(channels)
                 .map(|(id, name)| {
-                    (id, StoredChannel { name: name.clone(), inherit: true, parent: None })
+                    let channel = StoredChannel {
+                        name: name.clone(),
+                        inherit: true,
+                        parent: None,
+                        afk: false,
+                    };
+                    (id, channel)
                 })
                 .collect(),
             rules: allowed
@@ -96,6 +105,19 @@ impl Access {
                 .into(),
             ..Self::default()
         }
+        .with_afk(afk)
+    }
+
+    fn with_afk(mut self, name: Option<&str>) -> Self {
+        if let Some(channel) = self.channels.values_mut().find(|c| Some(c.name.as_str()) == name) {
+            channel.afk = true;
+        }
+        self
+    }
+
+    /// Where users who are away are moved to, if anywhere.
+    pub fn afk_channel(&self) -> Option<ChannelId> {
+        self.channels.iter().find(|(_, c)| c.afk).map(|(id, _)| *id)
     }
 
     pub fn can(
@@ -278,7 +300,7 @@ mod tests {
             password_version: 1,
             groups: BTreeSet::from([group]),
         };
-        let mut access = Access::open(&["Lobby".into(), "Private".into()]);
+        let mut access = Access::open(&["Lobby".into(), "Private".into()], None);
         access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
         access.accounts.insert(MEMBER, account("Member", MEMBERS));
         access.accounts.insert(ADMIN, account("Admin", ADMINS));
@@ -350,7 +372,8 @@ mod tests {
         const INNER: ChannelId = 4;
         let nested = |rules: &[Rule], outer_inherits, inner_inherits| {
             let mut access = access(rules);
-            let channel = |inherit, parent| StoredChannel { name: "x".into(), inherit, parent };
+            let channel =
+                |inherit, parent| StoredChannel { name: "x".into(), inherit, parent, afk: false };
             access.channels.insert(OUTER, channel(outer_inherits, Some(LOBBY)));
             access.channels.insert(INNER, channel(inner_inherits, Some(OUTER)));
             access

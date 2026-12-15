@@ -35,6 +35,7 @@ struct Settings {
     int whisperCode = 0;
     QString whisperName;
     VoiceProcessor::Settings processing;
+    int awayMinutes = 10;  ///< Without keyboard and mouse; 0 for never.
 
     static Settings load();
     void save() const;

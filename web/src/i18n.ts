@@ -98,6 +98,9 @@ const de = {
   "Make private": "Privat machen",
   "Make public": "Öffentlich machen",
   "Users arrive here": "Hier kommen alle an",
+  "People who are away go here": "Abwesende kommen hierher",
+  "Use for people who are away": "Für Abwesende verwenden",
+  "Stop using for people who are away": "Nicht mehr für Abwesende",
   "Make {name} private?": "{name} privat machen?",
   "Afterwards only people with a permission for this channel can join, not even admins. Set it up under Permissions.":
     "Danach kommen nur noch Personen mit einem Recht für diesen Channel hinein, auch Admins nicht ohne. Richte es unter Rechte ein.",
@@ -178,6 +181,8 @@ const de = {
   "Channel made private": "Channel privat gemacht",
   "Channel made public": "Channel öffentlich gemacht",
   "Channel moved": "Channel verschoben",
+  "Channel for people who are away chosen": "Channel für Abwesende festgelegt",
+  "Channel no longer for people who are away": "Channel nicht mehr für Abwesende",
   "Channel deleted": "Channel gelöscht",
   "Permission allowed": "Recht erlaubt",
   "Permission denied": "Recht verboten",

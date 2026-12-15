@@ -12,7 +12,7 @@ use openspeak_protocol::{
 };
 use tokio::sync::mpsc;
 
-use crate::access::{Access, Ban};
+use crate::access::{Access, Ban, StoredChannel};
 use crate::refusal::{DENIED, Refusal, refuse};
 use crate::text::{clean_message, valid_name};
 
@@ -63,6 +63,8 @@ struct Session {
     whisper: Option<Whisper>,
     /// Whose screen they see. Always somebody who is sharing in the same channel.
     watching: Option<SessionId>,
+    /// Where they were before they were moved to the AFK channel. Forgotten when they move.
+    back_to: Option<ChannelId>,
     /// The last `Watchers` message, to send only changes.
     watchers: Vec<SessionId>,
     /// When all text messages sent so far are paid off, see `MESSAGE_INTERVAL`.
@@ -170,6 +172,7 @@ impl Hub {
             muted: false,
             deafened: false,
             sharing: false,
+            away: false,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
         let session = Session {
@@ -177,6 +180,7 @@ impl Hub {
             ip,
             whisper: None,
             watching: None,
+            back_to: None,
             watchers: Vec::new(),
             permissions: None,
             messages_until: Instant::now(),
@@ -265,7 +269,8 @@ impl Hub {
         let id = state.next_temporary;
         state.next_temporary = id.checked_add(1).unwrap_or(FIRST_TEMPORARY);
         state.temporary.insert(id, Temporary { name: name.to_owned(), parent });
-        let channel = Channel { id, name: name.to_owned(), temporary: true, parent_id: parent };
+        let channel =
+            Channel { id, name: name.to_owned(), temporary: true, parent_id: parent, afk: false };
         self.broadcast(&mut state, &ServerMessage::ChannelCreated { channel });
         self.place(&mut state, by, id);
         self.settle(&mut state);
@@ -286,16 +291,48 @@ impl Hub {
         Ok(true)
     }
 
-    pub fn set_state(&self, id: SessionId, muted: bool, deafened: bool) {
+    pub fn set_state(&self, id: SessionId, muted: bool, deafened: bool, away: bool) {
         let mut state = self.lock();
         let Some(session) = state.sessions.get_mut(&id) else { return };
-        if (session.user.muted, session.user.deafened) == (muted, deafened) {
+        let user = &mut session.user;
+        if (user.muted, user.deafened, user.away) == (muted, deafened, away) {
             return;
         }
-        (session.user.muted, session.user.deafened) = (muted, deafened);
+        let was_away = std::mem::replace(&mut user.away, away);
+        (user.muted, user.deafened) = (muted, deafened);
         self.update_route(&state, id);
-        self.broadcast(&mut state, &ServerMessage::UserState { session_id: id, muted, deafened });
+        let message = ServerMessage::UserState { session_id: id, muted, deafened, away };
+        self.broadcast(&mut state, &message);
+        match (was_away, away) {
+            (false, true) => self.send_away(&mut state, id),
+            (true, false) => self.bring_back(&mut state, id),
+            _ => {}
+        }
         self.settle(&mut state);
+    }
+
+    /// To the AFK channel, if there is one. Not while sharing the screen: whoever shows it to
+    /// others is not really gone.
+    fn send_away(&self, state: &mut State, id: SessionId) {
+        let Some(afk) = state.access.afk_channel() else { return };
+        let Some(user) = state.sessions.get(&id).map(|s| &s.user) else { return };
+        if user.channel_id == afk || user.sharing {
+            return;
+        }
+        let from = user.channel_id;
+        self.place(state, id, afk);
+        if let Some(session) = state.sessions.get_mut(&id) {
+            session.back_to = Some(from);
+        }
+    }
+
+    /// Back to where `send_away` took them from, unless they have moved since, the channel is
+    /// gone, or they may not join it any more.
+    fn bring_back(&self, state: &mut State, id: SessionId) {
+        let Some(to) = state.sessions.get_mut(&id).and_then(|s| s.back_to.take()) else { return };
+        if state.has_channel(to) && state.can(id, Permission::Join, Some(to)) {
+            self.place(state, id, to);
+        }
     }
 
     /// Chooses who hears voice that is marked with `whisper`. People who have just left are
@@ -439,7 +476,10 @@ impl Hub {
 
         for (id, channel) in &access.channels {
             let before = old.channels.get(id);
-            if before.is_some_and(|c| (&c.name, c.parent) == (&channel.name, channel.parent)) {
+            fn shown(c: &StoredChannel) -> (&String, Option<ChannelId>, bool) {
+                (&c.name, c.parent, c.afk)
+            }
+            if before.is_some_and(|c| shown(c) == shown(channel)) {
                 continue;
             }
             let channel = Channel {
@@ -447,6 +487,7 @@ impl Hub {
                 name: channel.name.clone(),
                 temporary: false,
                 parent_id: channel.parent,
+                afk: channel.afk,
             };
             let message = match before {
                 Some(_) => ServerMessage::ChannelChanged { channel },
@@ -507,6 +548,7 @@ impl Hub {
         self.change_sharing(state, id, false);
         let Some(session) = state.sessions.get_mut(&id) else { return };
         session.user.channel_id = channel_id;
+        session.back_to = None;
         self.update_route(state, id);
         self.broadcast(state, &ServerMessage::UserMoved { session_id: id, channel_id });
     }
@@ -627,15 +669,17 @@ impl State {
     }
 
     fn channels(&self) -> Vec<Channel> {
-        let stored = self.access.channels.iter().map(|(id, c)| (id, &c.name, false, c.parent));
-        let temporary = self.temporary.iter().map(|(id, c)| (id, &c.name, true, c.parent));
+        let stored =
+            self.access.channels.iter().map(|(id, c)| (id, &c.name, false, c.parent, c.afk));
+        let temporary = self.temporary.iter().map(|(id, c)| (id, &c.name, true, c.parent, false));
         stored
             .chain(temporary)
-            .map(|(id, name, temporary, parent_id)| Channel {
+            .map(|(id, name, temporary, parent_id, afk)| Channel {
                 id: *id,
                 name: name.clone(),
                 temporary,
                 parent_id,
+                afk,
             })
             .collect()
     }

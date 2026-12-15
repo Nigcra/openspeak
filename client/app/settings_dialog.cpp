@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -210,12 +211,24 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     for (auto* box : {echo_, noise_, gain_})
         processingLayout->addWidget(box);
 
+    awayMinutes_ = new QSpinBox;
+    awayMinutes_->setRange(0, 240);
+    awayMinutes_->setSuffix(tr(" min"));
+    awayMinutes_->setSpecialValueText(tr("Never"));
+    awayMinutes_->setValue(settings.awayMinutes);
+    awayMinutes_->setToolTip(tr("When you have not used keyboard or mouse for this long, others see "
+                                "you as away, and the server may move you to its AFK channel."));
+    connect(awayMinutes_, &QSpinBox::valueChanged, this, &SettingsDialog::collect);
+    auto* away = new QGroupBox{tr("Away")};
+    auto* awayForm = new QFormLayout{away};
+    awayForm->addRow(tr("Show me as away after"), awayMinutes_);
+
     auto* buttons = new QDialogButtonBox{QDialogButtonBox::Close};
     buttons->button(QDialogButtonBox::Close)->setText(tr("Close"));
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto* layout = new QVBoxLayout{this};
-    for (auto* group : {devices, transmit, processing})
+    for (auto* group : {devices, transmit, processing, away})
         layout->addWidget(group);
     layout->addWidget(buttons);
 
@@ -237,6 +250,7 @@ void SettingsDialog::collect() {
     settings_.whisperCode = whisperKey_->code();
     settings_.whisperName = whisperKey_->name();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
+    settings_.awayMinutes = awayMinutes_->value();
     updateMode();
     Q_EMIT changed(settings_);
 }

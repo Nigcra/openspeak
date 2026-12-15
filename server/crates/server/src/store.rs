@@ -86,6 +86,11 @@ pub enum Change {
         channel_id: ChannelId,
         inherit: bool,
     },
+    /// Makes it the channel for users who are away, instead of the previous one.
+    SetAfk {
+        channel_id: ChannelId,
+        afk: bool,
+    },
     /// Makes it a subchannel of another one, or puts it on the top level.
     SetParent {
         channel_id: ChannelId,
@@ -135,7 +140,11 @@ pub struct AuditEntry {
 impl Store {
     /// Connects and brings the tables up to date. `first_channels` are created if there
     /// are no channels at all.
-    pub async fn open(url: &str, first_channels: &[String]) -> anyhow::Result<Self> {
+    pub async fn open(
+        url: &str,
+        first_channels: &[String],
+        afk_channel: Option<&str>,
+    ) -> anyhow::Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(5)
             .acquire_timeout(std::time::Duration::from_secs(5))
@@ -147,9 +156,16 @@ impl Store {
         let mut tx = pool.begin().await?;
         lock(&mut tx).await?;
         if load(&mut tx).await?.channels.is_empty() {
+            let mut afk = afk_channel;
             for name in first_channels {
-                sqlx::query("INSERT INTO channel (name) VALUES ($1)")
+                // Only one of them, even if the name comes twice.
+                let is_afk = afk == Some(name.as_str());
+                if is_afk {
+                    afk = None;
+                }
+                sqlx::query("INSERT INTO channel (name, afk) VALUES ($1, $2)")
                     .bind(name)
+                    .bind(is_afk)
                     .execute(&mut *tx)
                     .await?;
             }
@@ -232,8 +248,8 @@ async fn lock(db: &mut PgConnection) -> Result<(), sqlx::Error> {
 }
 
 async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
-    let channels: Vec<(i32, String, bool, Option<i32>)> =
-        sqlx::query_as("SELECT id, name, inherit, parent_id FROM channel")
+    let channels: Vec<(i32, String, bool, Option<i32>, bool)> =
+        sqlx::query_as("SELECT id, name, inherit, parent_id, afk FROM channel")
             .fetch_all(&mut *db)
             .await?;
     let groups: Vec<(i32, String)> =
@@ -263,9 +279,9 @@ async fn load(db: &mut PgConnection) -> Result<Access, sqlx::Error> {
     Ok(Access {
         channels: channels
             .into_iter()
-            .map(|(id, name, inherit, parent)| {
+            .map(|(id, name, inherit, parent, afk)| {
                 let parent = parent.map(i32::cast_unsigned);
-                (id.cast_unsigned(), StoredChannel { name, inherit, parent })
+                (id.cast_unsigned(), StoredChannel { name, inherit, parent, afk })
             })
             .collect(),
         groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
@@ -326,6 +342,14 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
             invalid("users arrive in the first channel, so it cannot be deleted")
         }
         Change::CreateChannel { parent_id: Some(parent), .. } => nest(access, *parent, 1),
+        Change::SetAfk { channel_id, afk: true }
+            if access.channels.keys().next() == Some(channel_id) =>
+        {
+            invalid("users arrive in the first channel, so it cannot be the AFK channel")
+        }
+        Change::SetAfk { channel_id, .. } if !access.channels.contains_key(channel_id) => {
+            Err(NOT_FOUND)
+        }
         Change::SetParent { channel_id, .. }
             if access.channels.keys().next() == Some(channel_id) =>
         {
@@ -385,6 +409,14 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
         Change::RenameChannel { channel_id, .. } => {
             access.can(account, ManageChannels, Some(*channel_id))
+        }
+        // The previous one changes as well.
+        Change::SetAfk { channel_id, afk } => {
+            let previous = access.afk_channel().filter(|_| *afk);
+            [Some(*channel_id), previous]
+                .into_iter()
+                .flatten()
+                .all(|id| access.can(account, ManageChannels, Some(id)))
         }
         Change::DeleteChannel { channel_id } => {
             // Something private inside may be none of their business.
@@ -508,6 +540,18 @@ async fn apply(db: &mut PgConnection, change: &Change) -> Result<Option<u32>, Re
                 .bind(channel_id.cast_signed())
                 .bind(inherit)
         }
+        Change::SetAfk { channel_id, afk } => {
+            // Apart, as the unique index is checked row by row.
+            if *afk {
+                sqlx::query("UPDATE channel SET afk = false WHERE afk AND id <> $1")
+                    .bind(channel_id.cast_signed())
+                    .execute(&mut *db)
+                    .await?;
+            }
+            sqlx::query("UPDATE channel SET afk = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(*afk)
+        }
         Change::SetParent { channel_id, parent_id } => {
             sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")
                 .bind(channel_id.cast_signed())
@@ -599,6 +643,7 @@ fn target(change: &Change, access: &Access) -> String {
         Change::RenameGroup { group_id, .. } | Change::DeleteGroup { group_id } => group(group_id),
         Change::RenameChannel { channel_id, .. }
         | Change::SetInherit { channel_id, .. }
+        | Change::SetAfk { channel_id, .. }
         | Change::SetParent { channel_id, .. } => channel(channel_id),
         Change::DeleteChannel { channel_id } => {
             let names: Vec<_> = access.subtree(*channel_id).iter().map(channel).collect();

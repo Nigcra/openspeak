@@ -32,6 +32,8 @@
 #include <QTreeWidget>
 #include <QUuid>
 
+#include <chrono>
+
 #include <algorithm>
 #include <cstdio>
 #include <mutex>
@@ -187,7 +189,7 @@ private:
         server_.start(serverProgram(),
                       {"--listen", QStringLiteral("127.0.0.1:%1").arg(port_), "--media-port", "0",
                        "--password", "pw", "--name", "Testserver <b>", "--channel", "Lobby",
-                       "--channel", "Talk"});
+                       "--channel", "Talk", "--afk-channel", "Talk"});
         QVERIFY(server_.waitForReadyRead(10000));
         QTRY_VERIFY_WITH_TIMEOUT(server_.readAll().contains("listening") || server_.state() == QProcess::Running, 5000);
         QTest::qWait(300);
@@ -624,6 +626,79 @@ private Q_SLOTS:
         QVERIFY(other.waitForFinished());
         QTRY_COMPARE(failed.size(), 1);
         qInfo("%s", qPrintable(failed.first().first().toString()));
+    }
+
+    void awayAfterSomeMinutes() {
+        using namespace std::chrono_literals;
+        auto now = AwayDetector::Clock::now();
+        auto input = now;
+        bool speaking = false;
+        AwayDetector detector{[&] { return input; }, [&] { return now; }};
+        detector.setSpeaking([&] { return speaking; });
+        QSignalSpy changed{&detector, &AwayDetector::changed};
+        detector.setMinutes(10);
+        now += 9min;
+        detector.check();
+        QVERIFY(!detector.away());
+        now += 1min;
+        detector.check();
+        QVERIFY(detector.away());
+        input = now;
+        detector.check();
+        QVERIFY(!detector.away());
+        QCOMPARE(changed.size(), 2);
+
+        // Speaking counts, and so does what happens in the program.
+        speaking = true;
+        now += 20min;
+        detector.check();
+        QVERIFY(!detector.away());
+        speaking = false;
+        now += 9min;
+        detector.noteActivity();
+        now += 9min;
+        detector.check();
+        QVERIFY(!detector.away());
+        now += 1min;
+        detector.check();
+        QVERIFY(detector.away());
+        detector.setMinutes(0);
+        QVERIFY(!detector.away());
+
+        // Saying so lasts until saying otherwise.
+        detector.setManual(true);
+        QVERIFY(detector.away());
+        input = now += 1min;
+        detector.check();
+        QVERIFY(detector.away());
+        detector.setManual(false);
+        QVERIFY(!detector.away());
+    }
+
+    void awayPeopleGoToTheAfkChannel() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady() && b.connection().voiceReady(), 10000);
+        const auto anna = a.connection().self()->sessionId;
+        QVERIFY(b.connection().server().channels.at(2).afk);
+
+        // From the menu of one's own name.
+        QMenu menu;
+        a.findChild<ServerPage*>()->fillMenu(menu, a.item(QStringLiteral("Anna (you)")));
+        auto* away = menu.actions().value(0);
+        QVERIFY(away && away->isCheckable() && !away->isChecked());
+        away->trigger();
+        QVERIFY(a.awayDetector().manual());
+        QTRY_VERIFY(b.connection().server().users.at(anna).away);
+        QTRY_COMPARE(a.connection().self()->channelId, 2u);
+        QTRY_COMPARE(b.item(QStringLiteral("Anna"))->data(0, Qt::AccessibleDescriptionRole).toString(),
+                     QStringLiteral("away"));
+        picture(b, QStringLiteral("5-away"));
+
+        a.awayDetector().setManual(false);
+        QTRY_COMPARE(a.connection().self()->channelId, 1u);
+        QVERIFY(!b.connection().server().users.at(anna).away);
     }
 
     void comesBackAfterAnInterruption() {

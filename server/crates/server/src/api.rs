@@ -371,6 +371,7 @@ async fn channels(State(server): Shared, user: User) -> Json<Value> {
                 "id": id,
                 "name": c.name,
                 "inherit": c.inherit,
+                "afk": c.afk,
                 "parent_id": c.parent,
                 "manageable": access.can(Some(user.0), Permission::ManageChannels, Some(*id)),
             })
@@ -400,6 +401,7 @@ async fn create_channel(
 enum EditChannel {
     Name(String),
     Inherit(bool),
+    Afk(bool),
     /// Null for the top level.
     ParentId(Option<ChannelId>),
 }
@@ -413,6 +415,7 @@ async fn edit_channel(
     let change = match body {
         EditChannel::Name(name) => Change::RenameChannel { channel_id, name },
         EditChannel::Inherit(inherit) => Change::SetInherit { channel_id, inherit },
+        EditChannel::Afk(afk) => Change::SetAfk { channel_id, afk },
         EditChannel::ParentId(parent_id) => Change::SetParent { channel_id, parent_id },
     };
     user.change(&server, change).await

@@ -35,6 +35,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `POST /channels` | `name`, `parent_id` (optional) | `manage_channels`, for a subchannel in the one around it |
 | `PATCH /channels/{id}` | `name` | `manage_channels` in the channel |
 | `PATCH /channels/{id}` | `inherit` | `manage_permissions` |
+| `PATCH /channels/{id}` | `afk`: where people who are away go, instead of the previous channel | `manage_channels` in the channel and in the previous one |
 | `PATCH /channels/{id}` | `parent_id`, null for the top level | `manage_permissions` |
 | `DELETE /channels/{id}` | | `manage_channels` in the channel and all of its subchannels |
 | `GET /rules` | | `manage_permissions` |

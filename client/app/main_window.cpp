@@ -14,6 +14,7 @@ namespace openspeak::app {
 
 MainWindow::MainWindow(bool useDevices, QWidget* parent)
     : QMainWindow{parent},
+      useDevices_{useDevices},
       settings_{Settings::load()},
       audio_{useDevices},
       connection_{audio_},
@@ -48,6 +49,13 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
     connect(&audio_, &Audio::problem, serverPage_, &ServerPage::log);
+    away_.setSpeaking([this] { return audio_.engine().transmitting(); });
+    connect(&away_, &AwayDetector::changed, this, [this](bool away) {
+        connection_.setAway(away);
+        if (connection_.state() == Connection::State::Online)
+            serverPage_->log(away ? tr("Others see you as away now") : tr("You are back"));
+    });
+    connect(serverPage_, &ServerPage::awayRequested, &away_, &AwayDetector::setManual);
     applySettings(settings_);
     showState();
 }
@@ -98,6 +106,8 @@ void MainWindow::openSettings() {
 void MainWindow::applySettings(const Settings& settings) {
     settings_ = settings;
     audio_.apply(settings_);
+    // Tests choose for themselves, whatever the computer is doing.
+    away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
     switch (settings_.gate.mode) {
     case TransmitMode::VoiceActivation:

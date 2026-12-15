@@ -73,6 +73,11 @@ export function Channels({ me }: { me: Me }) {
     );
   };
 
+  const setAfk = async (channel: Channel, afk: boolean) => {
+    await call("PATCH", `/channels/${channel.id}`, { afk });
+    reload();
+  };
+
   const setInherit = async (channel: Channel, inherit: boolean) => {
     await call("PATCH", `/channels/${channel.id}`, { inherit });
     reload();
@@ -142,6 +147,7 @@ export function Channels({ me }: { me: Me }) {
                     <th scope="row" className="nested" style={indent(depth)}>
                       {channel.name}
                       {channel === channels[0] && <span className="tag">{t("Users arrive here")}</span>}
+                      {channel.afk && <span className="tag">{t("People who are away go here")}</span>}
                     </th>
                     <td>
                       {!channel.inherit
@@ -176,6 +182,11 @@ export function Channels({ me }: { me: Me }) {
                         <>
                           <button onClick={() => create(channel)}>{t("New subchannel")}</button>
                           <button onClick={() => rename(channel)}>{t("Rename")}</button>
+                          {channel !== channels[0] && (
+                            <button disabled={busy} onClick={() => void run(() => setAfk(channel, !channel.afk))}>
+                              {channel.afk ? t("Stop using for people who are away") : t("Use for people who are away")}
+                            </button>
+                          )}
                           {channel !== channels[0] && (
                             <button
                               onClick={() => remove(channel, subtree(channels, channel.id).length > 1)}

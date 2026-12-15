@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "app/audio.hpp"
+#include "app/away.hpp"
 #include "app/connection.hpp"
 #include "app/screen_capture.hpp"
 #include "app/settings.hpp"
@@ -26,6 +27,7 @@ public:
     ~MainWindow() override;
 
     Connection& connection() { return connection_; }
+    AwayDetector& awayDetector() { return away_; }
     Audio& audio() { return audio_; }
     ScreenWindow& screenWindow() { return *screenWindow_; }
 
@@ -37,9 +39,11 @@ private:
     void applySettings(const Settings& settings);
     void showState();
 
+    bool useDevices_;
     Settings settings_;
     Audio audio_;
     Connection connection_;
+    AwayDetector away_;
     ScreenCapture capture_;
     std::unique_ptr<ScreenWindow> screenWindow_;
     QStackedWidget* pages_;

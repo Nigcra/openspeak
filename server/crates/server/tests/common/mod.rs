@@ -22,6 +22,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
 pub const WAIT: Duration = Duration::from_secs(10);
 pub const LOBBY: u32 = 1;
 pub const TALK: u32 = 2;
+/// Where users who are away go, without a database.
+pub const AFK: u32 = 3;
 
 pub async fn start_server(password: Option<&str>) -> SocketAddr {
     start_server_with(password, None).await
@@ -32,7 +34,8 @@ pub async fn start_server_with(password: Option<&str>, store: Option<Store>) -> 
     let media_addr = udp.local_addr().unwrap();
     let config = Config {
         name: "test".into(),
-        channels: vec!["Lobby".into(), "Talk".into()],
+        channels: vec!["Lobby".into(), "Talk".into(), "AFK".into()],
+        afk_channel: Some("AFK".into()),
         password: password.map(Into::into),
         max_users: 8,
         max_screen_kbps: 1000,
@@ -198,7 +201,7 @@ impl Client {
     }
 
     pub async fn set_state(&mut self, muted: bool, deafened: bool) {
-        self.ws.send(&ClientMessage::SetState { muted, deafened }).await;
+        self.ws.send(&ClientMessage::SetState { muted, deafened, away: false }).await;
         self.await_own(|m| matches!(m, ServerMessage::UserState { .. })).await;
     }
 

@@ -13,6 +13,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QSlider;
+class QSpinBox;
 
 namespace openspeak::app {
 
@@ -92,6 +93,7 @@ private:
     QCheckBox* echo_;
     QCheckBox* noise_;
     QCheckBox* gain_;
+    QSpinBox* awayMinutes_;
     QTimer meterTimer_;
 };
 

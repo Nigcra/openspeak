@@ -373,10 +373,12 @@ void ServerPage::rebuildTree() {
                           connection_.can(permission::kJoin, id);
         channel->setText(0, QString::fromStdString(info.name));
         channel->setData(0, kIdRole, id);
-        channel->setIcon(0, icon(open ? QStringLiteral("channel") : QStringLiteral("lock"),
-                                 palette().color(open ? QPalette::Text : QPalette::PlaceholderText)));
+        const auto look = !open ? QStringLiteral("lock") : info.afk ? QStringLiteral("away") : QStringLiteral("channel");
+        channel->setIcon(0, icon(look, palette().color(open ? QPalette::Text : QPalette::PlaceholderText)));
         if (!open)
             channel->setData(0, Qt::AccessibleDescriptionRole, tr("no access"));
+        else if (info.afk)
+            channel->setToolTip(0, tr("Whoever is away is moved here"));
         if (info.temporary) {
             auto font = channel->font(0);
             font.setItalic(true);
@@ -444,7 +446,8 @@ void ServerPage::updateSpeaking() {
 }
 
 void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice) {
-    const auto look = user.deafened ? QStringLiteral("headphones-off")
+    const auto look = user.away       ? QStringLiteral("away")
+                      : user.deafened ? QStringLiteral("headphones-off")
                       : user.muted  ? QStringLiteral("microphone-off")
                       : voice == Voice::Whispering ? QStringLiteral("whisper")
                       : voice == Voice::Speaking   ? QStringLiteral("speaking")
@@ -454,7 +457,8 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
     item->setData(0, kLookRole, look);
     const auto color = look == QStringLiteral("speaking") ? speakingColor()
                        : look == QStringLiteral("whisper") ? whisperColor()
-                       : look == QStringLiteral("user")   ? palette().color(QPalette::PlaceholderText)
+                       : look == QStringLiteral("user") || look == QStringLiteral("away")
+                           ? palette().color(QPalette::PlaceholderText)
                                                           : warningColor();
     item->setIcon(0, icon(look, color));
 
@@ -462,7 +466,7 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
     item->setText(0, user.sessionId == connection_.server().ownSessionId ? tr("%1 (you)").arg(name) : name);
     // Icons alone say nothing to a screen reader.
     item->setData(0, Qt::AccessibleDescriptionRole,
-                  user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
+                  user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
                   : voice == Voice::Whispering ? tr("whispering")
                   : voice == Voice::Speaking   ? tr("speaking")
                                                : QString{});
@@ -484,9 +488,14 @@ void ServerPage::fillMenu(QMenu& menu, const QTreeWidgetItem* item) {
     const auto& server = connection_.server();
     const auto id = item ? item->data(0, kIdRole).toUInt() : 0;
     if (item && item->type() == kUser) {
-        if (const auto it = server.users.find(id);
-            it != server.users.end() && id != server.ownSessionId)
+        if (id == server.ownSessionId) {
+            auto* away = menu.addAction(tr("I am away"));
+            away->setCheckable(true);
+            away->setChecked(connection_.away());
+            connect(away, &QAction::toggled, this, &ServerPage::awayRequested);
+        } else if (const auto it = server.users.find(id); it != server.users.end()) {
             fillUserMenu(menu, it->second);
+        }
         return;
     }
     if (item)

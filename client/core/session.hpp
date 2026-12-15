@@ -21,12 +21,14 @@ struct User {
     bool muted = false;
     bool deafened = false;
     bool sharing = false;  ///< Their screen can be watched by those in the same channel.
+    bool away = false;  ///< Nobody has used their computer for a while, or they said so.
 };
 
 struct Channel {
     std::string name;
     bool temporary = false;  ///< Disappears with the last user in it.
     std::optional<std::uint32_t> parentId;  ///< The channel it is in, unless on the top level.
+    bool afk = false;  ///< Where the server moves those who are away.
 };
 
 /// Names of the protocol for what a user may do.
@@ -141,7 +143,8 @@ public:
     Session& operator=(const Session&) = delete;
 
     void join(std::uint32_t channelId);
-    void setState(bool muted, bool deafened);
+    /// Being away moves us to the AFK channel, if the server has one, and back afterwards.
+    void setState(bool muted, bool deafened, bool away = false);
     /// Chooses who hears us while AudioEngine::setWhispering is on: these people and everyone
     /// in these channels. Nobody if both are empty.
     void setWhisper(const std::set<std::uint32_t>& users, const std::set<std::uint32_t>& channels);

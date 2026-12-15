@@ -45,7 +45,7 @@ impl Database {
 
     async fn open(&self) -> Store {
         let channels = ["Lobby".to_owned(), "Talk".to_owned()];
-        Store::open(&self.url(), &channels).await.unwrap()
+        Store::open(&self.url(), &channels, None).await.unwrap()
     }
 
     fn url(&self) -> String {
@@ -629,5 +629,65 @@ async fn changes_by_the_command_line_reach_a_running_server() {
         assert!(std::time::Instant::now() < deadline, "the old login still works");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn one_channel_is_for_those_who_are_away() {
+    let Some(db) = Database::create().await else { return };
+    let store = db.open().await;
+    account(&store, "Mod", Some("Moderator")).await;
+    account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let mut guest = Client::connect(server, "guest").await;
+    let api = Api::login(server, "Mod").await;
+    let afk = |channels: Value| -> Vec<u64> {
+        let channels = channels.as_array().unwrap().iter();
+        channels.filter(|c| c["afk"] == json!(true)).map(|c| c["id"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(afk(api.get("/channels").await), [] as [u64; 0]);
+
+    let mark = json!({ "afk": true });
+    let code = Api::login(server, "Member").await.err("PATCH", "/channels/2", mark.clone()).await;
+    assert_eq!(code, "permission_denied");
+    assert_eq!(
+        api.err("PATCH", &format!("/channels/{LOBBY}"), mark.clone()).await,
+        "invalid_request"
+    );
+    api.ok("PATCH", &format!("/channels/{TALK}"), mark.clone()).await;
+    let changed = |m| match m {
+        ServerMessage::ChannelChanged { channel } => Some((channel.id, channel.afk)),
+        _ => None,
+    };
+    assert_eq!(guest.ws.recv_until(changed).await, (TALK, true));
+    assert_eq!(afk(api.get("/channels").await), [u64::from(TALK)]);
+
+    // Guests who are away go there.
+    guest.ws.send(&ClientMessage::SetState { muted: false, deafened: false, away: true }).await;
+    let me = guest.id;
+    let moved = |m| match m {
+        ServerMessage::UserMoved { session_id, channel_id } if session_id == me => Some(channel_id),
+        _ => None,
+    };
+    assert_eq!(guest.ws.recv_until(moved).await, TALK);
+
+    // Another one takes over.
+    let games: u32 = {
+        let created = api.ok("POST", "/channels", json!({ "name": "Games" })).await;
+        created["id"].as_u64().unwrap().try_into().unwrap()
+    };
+    api.ok("PATCH", &format!("/channels/{games}"), mark).await;
+    assert_eq!(afk(api.get("/channels").await), [u64::from(games)]);
+    api.ok("PATCH", &format!("/channels/{games}"), json!({ "afk": false })).await;
+    assert_eq!(afk(api.get("/channels").await), [] as [u64; 0]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn new_databases_get_the_afk_channel() {
+    let Some(db) = Database::create().await else { return };
+    let channels = ["Lobby".to_owned(), "Talk".to_owned(), "AFK".to_owned()];
+    let store = Store::open(&db.url(), &channels, Some("AFK")).await.unwrap();
+    assert_eq!(store.load().await.unwrap().afk_channel(), Some(3));
     db.drop().await;
 }

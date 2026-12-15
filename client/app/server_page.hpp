@@ -36,6 +36,8 @@ Q_SIGNALS:
     void settingsRequested();
     /// The person wants to choose a screen to share.
     void shareRequested();
+    /// The person says they are away, or back.
+    void awayRequested(bool away);
 
 protected:
     void changeEvent(QEvent* event) override;
