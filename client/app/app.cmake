@@ -24,8 +24,13 @@ else()
     target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp)
     target_link_libraries(openspeak_ui PRIVATE Qt6::Multimedia)
 endif()
-# Qt would otherwise turn ordinary words like "slots" into macros.
-target_compile_definitions(openspeak_ui PUBLIC QT_NO_KEYWORDS)
+# Qt would otherwise turn ordinary words like "slots" into macros. The version is set in
+# CMakeLists.txt only, and also reaches the file properties and the installer.
+target_compile_definitions(openspeak_ui PUBLIC QT_NO_KEYWORDS
+    OPENSPEAK_VERSION="${PROJECT_VERSION}"
+    OPENSPEAK_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    OPENSPEAK_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    OPENSPEAK_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 
 qt_add_executable(openspeak WIN32 app/main.cpp)
 if(WIN32)

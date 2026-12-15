@@ -1,1 +1,33 @@
+#include <winver.h>
+
 IDI_ICON1 ICON "openspeak.ico"
+
+// Shown in the properties of the file. The numbers come from CMakeLists.txt.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION OPENSPEAK_VERSION_MAJOR, OPENSPEAK_VERSION_MINOR, OPENSPEAK_VERSION_PATCH, 0
+PRODUCTVERSION OPENSPEAK_VERSION_MAJOR, OPENSPEAK_VERSION_MINOR, OPENSPEAK_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "OpenSpeak"
+            VALUE "FileDescription", "OpenSpeak"
+            VALUE "FileVersion", OPENSPEAK_VERSION
+            VALUE "InternalName", "openspeak"
+            VALUE "LegalCopyright", "GNU Affero General Public License 3.0"
+            VALUE "OriginalFilename", "openspeak.exe"
+            VALUE "ProductName", "OpenSpeak"
+            VALUE "ProductVersion", OPENSPEAK_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -7,8 +7,8 @@ The order puts technical risk first. Each step should leave something usable.
    time stretching, tests with simulated networks. Still open: listening tests with real
    voices and rooms, and latency measured including sound cards.
 3. **Desktop client** (done for Windows): Qt 6 on top of `openspeak_core`, settings,
-   reconnecting, German translation, automatic builds for Windows and Linux. Still open for
-   Windows: installer.
+   reconnecting, German translation, automatic builds for Windows and Linux, installer for
+   Windows. Still open: signing the installer, checking for updates.
 4. **Identity and permissions** (done): PostgreSQL, accounts, groups, permissions where deny
    wins, audit log, bans, permanent and temporary channels, HTTP API.
 5. **Administration** (mostly done): web interface (React) on top of the HTTP API, Docker

@@ -56,6 +56,19 @@ The first run downloads Qt, builds all other dependencies and takes a while:
 powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
 ```
 
+**Installer for Windows**, after the client. It downloads Inno Setup into `.tools` and writes
+`client\build\installer\OpenSpeak-Setup-<version>.exe`, which installs for all users or, without
+administrator rights, only for the current one. `/VERYSILENT` installs without questions, with
+`/CURRENTUSER` or `/ALLUSERS`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+```
+
+The version is set in `client/CMakeLists.txt` only. A tag `v<version>` makes GitHub Actions publish
+a release with the installer. The installer is not signed yet, so Windows warns about an unknown
+publisher; with a certificate, `OPENSPEAK_SIGN` signs it, see the script.
+
 **Client on Linux** (tested on Ubuntu 24.04; global push-to-talk does not work there yet). The
 first run downloads Qt and builds all other dependencies, too:
 
@@ -147,6 +160,7 @@ scripts\test-server.ps1                 # server tests, including those with a d
 scripts\build-web.ps1 -Test             # web interface in a real browser (Edge)
 scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
 scripts\e2e.ps1                         # C++ clients against the server, with and without TLS (Linux: e2e.sh)
+scripts\test-installer.ps1              # installs, updates and uninstalls the installer silently
 ```
 
 ## Translate

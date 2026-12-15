@@ -10,6 +10,7 @@ on:
       - server/crates/protocol/**
       - scripts/build-client.*
       - scripts/e2e.*
+      - scripts/*-installer.ps1
       - .github/workflows/client.yml
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - server/crates/protocol/**
       - scripts/build-client.*
       - scripts/e2e.*
+      - scripts/*-installer.ps1
       - .github/workflows/client.yml
   workflow_dispatch:
 
@@ -100,15 +102,37 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: scripts\e2e.ps1
-      - name: Keep the Windows client for download
-        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
+      - name: Build the installer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts\build-installer.ps1
+      # The machine runs as administrator, so this also tries the installation for all users.
+      - name: Install, update and uninstall
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts\test-installer.ps1
+      - name: Keep the installer for download
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: openspeak-windows
-          path: |
-            client/build/Release/
-            !client/build/Release/*tests*
-            !client/build/Release/*e2e*
-            !client/build/Release/*.lib
-            !client/build/Release/*.pdb
+          path: client/build/installer/OpenSpeak-Setup-*.exe
+          if-no-files-found: error
           retention-days: 7
+
+  # A tag v1.2.3 becomes a release with the installer. Only this job may write to the repository.
+  release:
+    if: github.ref_type == 'tag'
+    needs: client
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: openspeak-windows
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" OpenSpeak-Setup-*.exe --repo "$GITHUB_REPOSITORY" --title "OpenSpeak ${TAG#v}" --generate-notes

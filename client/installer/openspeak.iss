@@ -1,0 +1,84 @@
+﻿; Installer of the Windows client. Built by scripts\build-installer.ps1, which passes Version,
+; Source (the folder with everything to install) and Root (the repository), and Sign when a
+; certificate is set up.
+#ifndef Version
+  #error Build this with scripts\build-installer.ps1
+#endif
+#ifdef Sign
+  #define SignFlag "sign"
+#else
+  #define SignFlag ""
+#endif
+
+[Setup]
+; Never change: Windows knows the installation by it, and updates need it.
+AppId={{7B6E9658-7821-4A0A-BEC3-DF2B611B2FB3}
+AppName=OpenSpeak
+AppVersion={#Version}
+AppVerName=OpenSpeak {#Version}
+AppPublisher=OpenSpeak
+VersionInfoVersion={#Version}.0
+VersionInfoProductName=OpenSpeak
+; For all users by default, which needs administrator rights and allows the firewall rule.
+; "Only for me" needs neither.
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog commandline
+DefaultDirName={autopf}\OpenSpeak
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+WizardStyle=modern
+SetupIconFile={#Root}\client\app\openspeak.ico
+UninstallDisplayIcon={app}\openspeak.exe
+UninstallDisplayName=OpenSpeak
+OutputBaseFilename=OpenSpeak-Setup-{#Version}
+Compression=lzma2/max
+SolidCompression=yes
+; Asks to close a running OpenSpeak before replacing it.
+CloseApplications=yes
+RestartApplications=no
+#ifdef Sign
+SignTool=openspeak
+SignedUninstaller=yes
+#endif
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+
+[CustomMessages]
+en.Firewall=Allowing OpenSpeak through the Windows Firewall...
+de.Firewall=OpenSpeak in der Windows-Firewall freigeben...
+en.DeleteSettings=Also delete your OpenSpeak settings and saved servers?
+de.DeleteSettings=Auch deine OpenSpeak-Einstellungen und gespeicherten Server löschen?
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "{#Source}\openspeak.exe"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
+Source: "{#Source}\*"; Excludes: "\openspeak.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\OpenSpeak"; Filename: "{app}\openspeak.exe"
+Name: "{autodesktop}\OpenSpeak"; Filename: "{app}\openspeak.exe"; Tasks: desktopicon
+
+[Run]
+; Without the rule, other computers in the network cannot reach OpenSpeak directly, for
+; example to send files. Removed first, so that updates do not add it twice.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenSpeak"" program=""{app}\openspeak.exe"""; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""OpenSpeak"" dir=in action=allow program=""{app}\openspeak.exe"" enable=yes"; StatusMsg: "{cm:Firewall}"; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{app}\openspeak.exe"; Description: "{cm:LaunchProgram,OpenSpeak}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""OpenSpeak"" program=""{app}\openspeak.exe"""; Flags: runhidden; RunOnceId: "Firewall"; Check: IsAdminInstallMode
+
+[Code]
+// Settings stay for a later installation, unless the person wants them gone.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
+    if MsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\OpenSpeak');
+end;

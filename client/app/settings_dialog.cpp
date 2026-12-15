@@ -6,6 +6,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QKeyEvent>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -226,11 +227,17 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* buttons = new QDialogButtonBox{QDialogButtonBox::Close};
     buttons->button(QDialogButtonBox::Close)->setText(tr("Close"));
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* version = new QLabel{QStringLiteral("OpenSpeak %1").arg(QStringLiteral(OPENSPEAK_VERSION))};
+    version->setObjectName("version");
+    version->setEnabled(false);
+    auto* bottom = new QHBoxLayout;
+    bottom->addWidget(version);
+    bottom->addWidget(buttons, 1);
 
     auto* layout = new QVBoxLayout{this};
     for (auto* group : {devices, transmit, processing, away})
         layout->addWidget(group);
-    layout->addWidget(buttons);
+    layout->addLayout(bottom);
 
     connect(&meterTimer_, &QTimer::timeout, this,
             [this] { meter_->setLevel(audio_.engine().microphoneDb()); });

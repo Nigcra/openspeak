@@ -927,6 +927,8 @@ private Q_SLOTS:
         dialog.show();
         QSignalSpy changed{&dialog, &SettingsDialog::changed};
         picture(dialog, QStringLiteral("6-settings"));
+        QCOMPARE(dialog.findChild<QLabel*>(QStringLiteral("version"))->text(),
+                 QStringLiteral("OpenSpeak " OPENSPEAK_VERSION));
         dialog.findChildren<QCheckBox*>().first()->click();
         QCOMPARE(changed.size(), 1);
         QVERIFY(!changed.first().first().value<Settings>().processing.echoCancellation);
