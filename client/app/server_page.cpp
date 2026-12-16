@@ -36,6 +36,38 @@
 namespace openspeak::app {
 namespace {
 
+/// Orders names the way people do: "Gast2" before "Gast10", "anna" next to "Anna". Numbers are
+/// compared here, because Qt's collator ignores its numeric mode on Linux.
+int compareNames(const QCollator& collator, const QString& a, const QString& b) {
+    qsizetype i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        const bool digitA = a[i].isDigit(), digitB = b[j].isDigit();
+        auto end = [](const QString& text, qsizetype from, bool digits) {
+            while (from < text.size() && text[from].isDigit() == digits)
+                ++from;
+            return from;
+        };
+        const auto endA = end(a, i, digitA), endB = end(b, j, digitB);
+        int order = 0;
+        if (digitA && digitB) {
+            auto number = [](const QString& text, qsizetype from, qsizetype to) {
+                while (from + 1 < to && text[from] == u'0')
+                    ++from;
+                return QStringView{text}.sliced(from, to - from);
+            };
+            const auto x = number(a, i, endA), y = number(b, j, endB);
+            order = x.size() != y.size() ? (x.size() < y.size() ? -1 : 1) : x.compare(y);
+        } else {
+            order = collator.compare(QStringView{a}.sliced(i, endA - i), QStringView{b}.sliced(j, endB - j));
+        }
+        if (order != 0)
+            return order;
+        i = endA;
+        j = endB;
+    }
+    return (i < a.size()) - (j < b.size());
+}
+
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
 constexpr int kScreenColumn = 1;
@@ -515,7 +547,6 @@ void ServerPage::rebuildTree() {
     userItems_.clear();
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
-    collator.setNumericMode(true);
     const auto add = [&](const auto& self_, QTreeWidgetItem* parent, std::uint32_t id) -> void {
         const auto& info = server.channels.at(id);
         auto* channel = new QTreeWidgetItem{parent, kChannel};
@@ -550,7 +581,7 @@ void ServerPage::rebuildTree() {
             if (user.channelId == id)
                 here.emplace_back(QString::fromStdString(user.nickname), userId);
         std::ranges::sort(here, [&](const auto& a, const auto& b) {
-            const int order = collator.compare(a.first, b.first);
+            const int order = compareNames(collator, a.first, b.first);
             return order != 0 ? order < 0 : a.second < b.second;
         });
         for (const auto& [name, userId] : here) {
