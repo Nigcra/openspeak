@@ -175,6 +175,13 @@ void ConnectPage::setServers(const QList<SavedServer>& servers) {
     updateServerButtons();
 }
 
+void ConnectPage::setServer(const ServerAddress& address) {
+    host_->setText(address.host);
+    encrypted_->setChecked(address.encrypted);
+    caFile_ = address.caFile;
+    updateHints();
+}
+
 void ConnectPage::choose(int row) {
     if (row < 0 || row >= servers_.size())
         return;

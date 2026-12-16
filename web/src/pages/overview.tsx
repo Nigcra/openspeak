@@ -4,6 +4,12 @@ import { durationText, locale, t } from "../i18n";
 import { Loaded, Page } from "../ui";
 import { Load } from "./load";
 
+/// Opens the desktop client, which joins this server: the address the browser used, and
+/// whether it is encrypted.
+export function joinLink(): string {
+  return `openspeak://${location.host}${location.protocol === "https:" ? "" : "?tls=0"}`;
+}
+
 export function Overview() {
   const status = useData<Status>("/status", 3);
   return (
@@ -32,6 +38,10 @@ export function Overview() {
             <div>
               <dt>{t("Version")}</dt>
               <dd>{status.version}</dd>
+            </div>
+            <div title={t("Opens OpenSpeak on this computer, which joins the server. Send it to others to invite them.")}>
+              <dt>{t("Link to join")}</dt>
+              <dd><a href={joinLink()}>{joinLink()}</a></dd>
             </div>
           </dl>
           <Load />

@@ -2,7 +2,10 @@
 #include <QIcon>
 #include <QImageReader>
 #include <QLibraryInfo>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QSettings>
+#include <QTimer>
 #include <QTranslator>
 
 #include <cstdio>
@@ -63,6 +66,48 @@ void applyScale() {
         qputenv("QT_SCALE_FACTOR", QByteArray::number(percent / 100.0));
 }
 
+/// Where a running OpenSpeak takes links that Windows opens in a new one, for this user.
+QString linkServerName() {
+    return QStringLiteral("OpenSpeak-links-") + qEnvironmentVariable("USERNAME", qEnvironmentVariable("USER"));
+}
+
+/// Hands the link to an OpenSpeak that runs already. True if one took it.
+bool passToRunning(const QString& link) {
+    QLocalSocket socket;
+    socket.connectToServer(linkServerName());
+    if (!socket.waitForConnected(1000))
+        return false;
+#ifdef Q_OS_WIN
+    // Lets the one that runs come to the front; Windows only allows that to the program in front.
+    AllowSetForegroundWindow(ASFW_ANY);
+#endif
+    socket.write(link.toUtf8() + '\n');
+    const bool sent = socket.waitForBytesWritten(2000);
+    socket.disconnectFromServer();
+    return sent;
+}
+
+/// Takes links from programs started later, see passToRunning.
+void receiveLinks(QLocalServer& server, openspeak::app::MainWindow& window) {
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    if (!server.listen(linkServerName())) {
+        // Another OpenSpeak of this user takes them already.
+        openspeak::log::info("not taking links: " + server.errorString().toStdString());
+        return;
+    }
+    QObject::connect(&server, &QLocalServer::newConnection, &server, [&server, &window] {
+        while (auto* socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QLocalSocket::readyRead, &window, [socket, &window] {
+                if (!socket->canReadLine())
+                    return;
+                const auto link = QString::fromUtf8(socket->readLine(4096)).trimmed();
+                window.openLink(link);
+            });
+        }
+    });
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -74,6 +119,14 @@ int main(int argc, char** argv) {
     QApplication::setWindowIcon(QIcon{QStringLiteral(":/icons/openspeak.svg")});
     if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
         return printVersion();
+    // Windows starts "openspeak.exe <link>" for a link like openspeak://voice.example.org. If
+    // OpenSpeak runs already, that one joins; before logging, whose file a new start replaces.
+    QString link;
+    for (const auto& argument : QApplication::arguments().mid(1))
+        if (argument.startsWith(QStringLiteral("openspeak:"), Qt::CaseInsensitive))
+            link = argument;
+    if (!link.isEmpty() && passToRunning(link))
+        return 0;
     openspeak::app::startLogging();
     if (argc == 3 && std::strcmp(argv[1], "--test-crash") == 0)
         return crashOnPurpose(argv[2]);
@@ -88,6 +141,10 @@ int main(int argc, char** argv) {
 
     openspeak::app::MainWindow window;
     window.show();
+    QLocalServer links;
+    receiveLinks(links, window);
+    if (!link.isEmpty())
+        QTimer::singleShot(0, &window, [&window, link] { window.openLink(link); });
     openspeak::app::watchForHangs();
     window.askAboutCrashes(openspeak::app::newCrashReports(openspeak::app::logFolder()));
     const int result = QApplication::exec();

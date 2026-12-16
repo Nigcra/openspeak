@@ -23,6 +23,8 @@ public:
     QString nickname() const;
     QString password() const;
 
+    /// Puts this address into the fields, as if it had been chosen in the list.
+    void setServer(const ServerAddress& address);
     void setConnecting(bool connecting);
     void showError(const QString& message);
     /// Favorites first, then those used last.

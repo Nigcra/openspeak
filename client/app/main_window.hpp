@@ -59,6 +59,9 @@ public:
     void askAboutCrashes(const QStringList& reports);
     /// Who we are on servers. Tests give every window one of its own.
     void setProfile(Profile profile) { profile_ = std::move(profile); }
+    /// Joins the server of an "openspeak://" link, asking first unless it is one we know and
+    /// nothing else is connected. Returns whether it connects.
+    bool openLink(const QString& link);
 
 private:
     void offerUpdate(const Release& release, bool asked);

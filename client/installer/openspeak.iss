@@ -67,6 +67,11 @@ Name: "{autodesktop}\OpenSpeak"; Filename: "{app}\openspeak.exe"; Tasks: desktop
 [Registry]
 ; /NOUPDATECHECK: the IT of a company brings updates, not OpenSpeak itself.
 Root: HKA; Subkey: "Software\OpenSpeak\Policy"; ValueType: dword; ValueName: "NoUpdateCheck"; ValueData: 1; Flags: uninsdeletekey; Check: HasSwitch('/NOUPDATECHECK')
+; Links like openspeak://voice.example.org open OpenSpeak, which joins that server.
+Root: HKA; Subkey: "Software\Classes\openspeak"; ValueType: string; ValueName: ""; ValueData: "URL:OpenSpeak"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\openspeak"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\openspeak\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\openspeak.exe"",0"
+Root: HKA; Subkey: "Software\Classes\openspeak\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\openspeak.exe"" ""%1"""
 
 [Run]
 ; Without the rule, other computers in the network cannot reach OpenSpeak directly, for

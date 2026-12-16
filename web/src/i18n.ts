@@ -300,6 +300,9 @@ const de = {
   "for people who are away": "für Abwesende",
   "Most people at once": "Höchstens gleichzeitig",
   "Name of the server": "Name des Servers",
+  "Link to join": "Link zum Beitreten",
+  "Opens OpenSpeak on this computer, which joins the server. Send it to others to invite them.":
+    "Öffnet OpenSpeak auf diesem Computer und tritt dem Server bei. Schick ihn anderen, um sie einzuladen.",
   "Shown to everybody in the client.": "Wird allen im Client angezeigt.",
   "Server renamed": "Server umbenannt",
   "{count} of at most {max}": "{count} von höchstens {max} verbunden",

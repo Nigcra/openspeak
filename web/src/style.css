@@ -327,6 +327,9 @@ tbody th {
   font-size: 1.15rem;
   font-variant-numeric: tabular-nums;
 }
+.facts dd a {
+  overflow-wrap: anywhere;
+}
 .channels,
 .channels ul {
   margin: 0;

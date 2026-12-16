@@ -27,6 +27,9 @@ its own voice server and native clients.
   there is no direct way, and never stored there
 - Away detection: whoever leaves the computer alone for a while is shown as away and moved to
   the AFK channel, and back when they return
+- Links like `openspeak://voice.example.org` join a server with one click (Windows, with the
+  installer); `?tls=0` for servers without TLS. The overview of the web interface shows the
+  link of the server, to send to others
 - Channel isolation, mute and deafen enforced by the server
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call

@@ -235,6 +235,42 @@ void MainWindow::askAboutCrashes(const QStringList& reports) {
     });
 }
 
+bool MainWindow::openLink(const QString& link) {
+    log::info("link opened: " + link.toStdString());
+    if (isMinimized())
+        showNormal();
+    raise();
+    activateWindow();
+    const auto address = serverOfLink(link, settings_.servers);
+    if (!address) {
+        QMessageBox::warning(this, tr("Link"), tr("This link does not lead to a server:\n%1").arg(link));
+        return false;
+    }
+    const bool connected = connection_.state() != Connection::State::Offline;
+    if (connected && settings_.server.sameServer(*address))
+        return true;
+    const bool known = std::ranges::any_of(settings_.servers, [&](const SavedServer& s) {
+        return s.address.sameServer(*address);
+    });
+    if (connected || !known) {
+        const auto question =
+            connected ? tr("Leave %1 and join %2?")
+                            .arg(QString::fromStdString(connection_.server().serverName), address->host)
+                      : tr("Join the server %1? You have not been there before.").arg(address->host);
+        if (QMessageBox::question(this, tr("Join server"), question) != QMessageBox::Yes)
+            return false;
+    }
+    if (connected)
+        connection_.close();
+    connectPage_->setServer(*address);
+    if (connectPage_->nickname().isEmpty()) {
+        connectPage_->showError(tr("Enter the name that others will see."));
+        return false;
+    }
+    connectToServer();
+    return true;
+}
+
 void MainWindow::connectToServer() {
     settings_.server = connectPage_->server();
     settings_.nickname = connectPage_->nickname();

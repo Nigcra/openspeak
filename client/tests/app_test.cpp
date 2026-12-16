@@ -332,6 +332,30 @@ private Q_SLOTS:
         QVERIFY((!ServerAddress{QStringLiteral("example.org"), true, {}}.isLocal()));
     }
 
+    void linksLeadToServers() {
+        const QList<SavedServer> known{{QString{}, {QStringLiteral("10.0.0.5:4000"), false, QStringLiteral("ca.pem")}, false}};
+        const auto host = [&](const char* link) {
+            const auto address = serverOfLink(QString::fromLatin1(link), known);
+            return address ? address->host + (address->encrypted ? QStringLiteral(" tls") : QString{}) : QStringLiteral("-");
+        };
+        QCOMPARE(host("openspeak://voice.example.org"), "voice.example.org tls");
+        QCOMPARE(host("OpenSpeak://voice.example.org:1234/"), "voice.example.org:1234 tls");
+        QCOMPARE(host("openspeak://192.168.1.10?tls=0"), "192.168.1.10");
+        QCOMPARE(host("openspeak://[::1]:9870"), "[::1]:9870 tls");
+        // A server we know is reached as before, unless the link says otherwise.
+        QCOMPARE(host("openspeak://10.0.0.5:4000"), "10.0.0.5:4000");
+        QCOMPARE(serverOfLink(QStringLiteral("openspeak://10.0.0.5:4000"), known)->caFile, "ca.pem");
+        QCOMPARE(host("openspeak://10.0.0.5:4000?tls=1"), "10.0.0.5:4000 tls");
+        // Later versions may put more after "#".
+        QCOMPARE(host("openspeak://voice.example.org#key"), "voice.example.org tls");
+        for (const char* bad : {"", "openspeak:", "openspeak://", "http://voice.example.org", "openspeak://a b",
+                                "openspeak://user@host", "openspeak://host/channel", "openspeak://host:99999",
+                                "openspeak://host?password=x", "openspeak://host?tls=maybe"})
+            QVERIFY2(!serverOfLink(QString::fromLatin1(bad), known), bad);
+        QVERIFY((ServerAddress{QStringLiteral("Voice.Example.org"), true, {}}.sameServer(
+            {QStringLiteral("voice.example.org:9870"), false, {}})));
+    }
+
     void settingsSurviveARestart() {
         Settings s = Settings::load();
         QVERIFY(s.server.encrypted);
@@ -395,6 +419,25 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(w.connection().state(), Connection::State::Offline, 10000);
         QVERIFY(!w.error().isEmpty());
         picture(w, QStringLiteral("2-wrong-password"));
+    }
+
+    void linksJoinServers() {
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        const auto link = QStringLiteral("openspeak://127.0.0.1:%1/").arg(port_);
+        // The one we are on already: nothing happens.
+        const auto session = a.connection().self()->sessionId;
+        QVERIFY(a.openLink(link));
+        QCOMPARE(a.connection().self()->sessionId, session);
+
+        // From somewhere else: a server we have been on is joined right away, as before.
+        a.connection().close();
+        QTRY_COMPARE(a.connection().state(), Connection::State::Offline);
+        a.get<QLineEdit>("host")->setText(QStringLiteral("elsewhere.example.org"));
+        QVERIFY(a.openLink(link));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(a.get<QLineEdit>("host")->text(), QStringLiteral("127.0.0.1:%1").arg(port_));
     }
 
     void peopleMeetInChannels() {

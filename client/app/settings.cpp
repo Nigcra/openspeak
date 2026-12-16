@@ -3,6 +3,7 @@
 #include <QHostAddress>
 #include <QSettings>
 #include <QUrl>
+#include <QUrlQuery>
 
 #include <algorithm>
 
@@ -31,6 +32,39 @@ QUrl parse(const ServerAddress& address) {
 
 QString ServerAddress::url() const {
     return parse(*this).toString(QUrl::FullyEncoded);
+}
+
+bool ServerAddress::sameServer(const ServerAddress& other) const {
+    auto a = parse(*this), b = parse(other);
+    a.setScheme(QStringLiteral("ws"));
+    b.setScheme(QStringLiteral("ws"));
+    return !a.isEmpty() && a.toString().compare(b.toString(), Qt::CaseInsensitive) == 0;
+}
+
+std::optional<ServerAddress> serverOfLink(const QString& link, const QList<SavedServer>& known) {
+    const QUrl url{link.trimmed(), QUrl::StrictMode};
+    // Browsers may add a slash at the end. What follows "#" is left for later versions.
+    if (!url.isValid() || url.scheme().compare(QStringLiteral("openspeak"), Qt::CaseInsensitive) != 0 ||
+        url.host().isEmpty() || !url.userInfo().isEmpty() || (!url.path().isEmpty() && url.path() != u'/'))
+        return std::nullopt;
+    const QUrlQuery query{url};
+    for (const auto& [key, value] : query.queryItems())
+        if (key != QStringLiteral("tls") || (value != u'0' && value != u'1'))
+            return std::nullopt;
+    auto host = url.host(QUrl::FullyEncoded);
+    if (host.contains(u':'))
+        host = u'[' + host + u']';
+    if (url.port() != -1)
+        host += u':' + QString::number(url.port());
+    ServerAddress address{host, query.queryItemValue(QStringLiteral("tls")) != u'0', {}};
+    if (address.url().isEmpty())
+        return std::nullopt;
+    const auto same = std::ranges::find_if(known, [&](const SavedServer& s) { return s.address.sameServer(address); });
+    if (same != known.end() && !query.hasQueryItem(QStringLiteral("tls")))
+        return same->address;
+    if (same != known.end())
+        address.caFile = same->address.caFile;
+    return address;
 }
 
 bool ServerAddress::isLocal() const {

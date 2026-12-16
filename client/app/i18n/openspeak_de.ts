@@ -515,6 +515,32 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>OpenSpeak ist beim letzten Mal abgestürzt oder hat nicht mehr reagiert und hat dazu einen Bericht geschrieben. Wenn du den Entwicklern davon erzählst, hänge bitte die neueste Absturzdatei und openspeak.log aus dem Log-Ordner an. Ordner jetzt öffnen?</translation>
     </message>
     <message>
+        <source>Link</source>
+        <translation>Link</translation>
+    </message>
+    <message>
+        <source>This link does not lead to a server:
+%1</source>
+        <translation>Dieser Link führt zu keinem Server:
+%1</translation>
+    </message>
+    <message>
+        <source>Leave %1 and join %2?</source>
+        <translation>%1 verlassen und %2 beitreten?</translation>
+    </message>
+    <message>
+        <source>Join the server %1? You have not been there before.</source>
+        <translation>Dem Server %1 beitreten? Du warst noch nie dort.</translation>
+    </message>
+    <message>
+        <source>Join server</source>
+        <translation>Server beitreten</translation>
+    </message>
+    <message>
+        <source>Enter the name that others will see.</source>
+        <translation>Gib den Namen ein, den andere sehen sollen.</translation>
+    </message>
+    <message>
         <source>Import profile</source>
         <translation>Profil importieren</translation>
     </message>

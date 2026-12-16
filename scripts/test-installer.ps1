@@ -65,6 +65,9 @@ function Test-Mode([string]$Mode) {
 
         $policy = "$hive\Software\OpenSpeak\Policy"
         Test-That ((Get-ItemProperty $policy -ErrorAction SilentlyContinue).NoUpdateCheck -eq 1) 'without update check when asked'
+        $links = "$hive\Software\Classes\openspeak"
+        $command = (Get-ItemProperty "$links\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+        Test-That ($command -eq """$program"" ""%1""" -and (Get-ItemProperty $links).'URL Protocol' -eq '') 'opens openspeak:// links'
 
         # Like an update from the program itself, which starts it again afterwards.
         Test-That ((Install $Mode $folder $log @('/CLOSEAPPLICATIONS', '/RESTARTAPP')) -eq 0) 'installs again over it'
@@ -92,6 +95,7 @@ function Test-Mode([string]$Mode) {
         Test-That (-not (Test-Path "$hive\$uninstallKey")) 'is no longer listed'
         Test-That (-not (Test-Path $shortcut)) 'leaves no start menu entry'
         Test-That (-not (Test-Path $policy)) 'leaves no policy'
+        Test-That (-not (Test-Path $links)) 'leaves no link handler'
         $rule = (netsh advfirewall firewall show rule name=OpenSpeak verbose | Out-String) -like "*$program*"
         Test-That (-not $rule) 'leaves no firewall rule'
     } finally {

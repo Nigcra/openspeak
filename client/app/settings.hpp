@@ -3,6 +3,8 @@
 #include <QList>
 #include <QString>
 
+#include <optional>
+
 #include "core/voice_gate.hpp"
 #include "core/voice_processor.hpp"
 
@@ -17,6 +19,8 @@ struct ServerAddress {
     QString url() const;
     /// Whether the connection never leaves this computer.
     bool isLocal() const;
+    /// Whether both lead to the same server, whatever the spelling.
+    bool sameServer(const ServerAddress& other) const;
 };
 
 /// A server in the list on the connect page.
@@ -27,6 +31,11 @@ struct SavedServer {
 
     QString title() const { return name.isEmpty() ? address.host : name; }
 };
+
+/// The server a link such as "openspeak://voice.example.org:9870" leads to, or nothing if it
+/// leads nowhere sensible. A server already in `known` keeps how it is reached; others are
+/// encrypted unless the link says "?tls=0".
+std::optional<ServerAddress> serverOfLink(const QString& link, const QList<SavedServer>& known);
 
 /// What the user chose, remembered between runs. The server password is not.
 struct Settings {
