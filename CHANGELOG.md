@@ -3,6 +3,13 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.7
+
+- **Servernamen in der Liste:** Die zuletzt benutzten Server stehen jetzt als „Name (Adresse)“
+  in der Liste, auch wenn du dich über die IP verbunden hast. Den Namen übernimmt OpenSpeak vom
+  Server und hält ihn aktuell, wenn der Server umbenannt wird. Ein Name, den du einem Favoriten
+  selbst gibst, geht weiterhin vor.
+
 ## 0.1.6
 
 - **Immer verschlüsselt:** Alles zwischen OpenSpeak und dem Server ist jetzt verschlüsselt,

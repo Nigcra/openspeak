@@ -83,6 +83,8 @@ private:
     void applySettings(const Settings& settings);
     void showState();
     void showTitle();
+    /// Notes the name of the server we are on in the list of servers.
+    void nameServer();
 
     bool useDevices_;
     Settings settings_;

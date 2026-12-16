@@ -115,7 +115,10 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     });
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
     // An administrator may rename the server while we are connected.
-    connect(&connection_, &Connection::serverChanged, this, &MainWindow::showTitle);
+    connect(&connection_, &Connection::serverChanged, this, [this] {
+        showTitle();
+        nameServer();
+    });
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
     connect(&audio_, &Audio::problem, serverPage_, &ServerPage::log);
     // What people are told goes into the log file too, in their language.
@@ -605,6 +608,7 @@ void MainWindow::showState() {
     // A server that worked goes to the top of the list.
     if (state == Connection::State::Online && !std::exchange(wasOnline_, true)) {
         settings_.remember(settings_.server);
+        settings_.nameServer(settings_.server, QString::fromStdString(connection_.server().serverName));
         settings_.save();
         connectPage_->setServers(settings_.servers);
     } else if (state != Connection::State::Online && state != Connection::State::Reconnecting) {
@@ -614,6 +618,15 @@ void MainWindow::showState() {
     const bool onServer = state == Connection::State::Online || state == Connection::State::Reconnecting;
     pages_->setCurrentWidget(onServer ? static_cast<QWidget*>(serverPage_) : connectPage_);
     showTitle();
+}
+
+void MainWindow::nameServer() {
+    if (connection_.state() != Connection::State::Online)
+        return;
+    if (settings_.nameServer(settings_.server, QString::fromStdString(connection_.server().serverName))) {
+        settings_.save();
+        connectPage_->setServers(settings_.servers);
+    }
 }
 
 void MainWindow::showTitle() {

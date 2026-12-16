@@ -174,10 +174,13 @@ void ConnectPage::toggleFavorite() {
     if (!server.favorite) {
         bool ok = false;
         const auto name = QInputDialog::getText(this, tr("Add to favorites"), tr("Name in the list:"),
-                                                QLineEdit::Normal, server.title(), &ok);
+                                                QLineEdit::Normal,
+                                                server.label().isEmpty() ? server.address.host : server.label(), &ok);
         if (!ok)
             return;
-        server.name = name.trimmed() == server.address.host ? QString{} : name.trimmed();
+        // The address or the server's own name is no name of one's own: that one follows renames.
+        const auto chosen = name.trimmed();
+        server.name = chosen == server.address.host || chosen == server.serverName ? QString{} : chosen;
         server.favorite = true;
     } else {
         server.favorite = false;

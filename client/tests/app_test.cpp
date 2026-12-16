@@ -418,6 +418,19 @@ private Q_SLOTS:
         QCOMPARE(loaded.servers.size(), s.servers.size());
         QVERIFY(loaded.servers[0].favorite);
         QCOMPARE(loaded.servers[0].name, QStringLiteral("Ours"));
+
+        // What a server calls itself shows next to its address, unless the user chose a name.
+        QCOMPARE(loaded.servers[1].title(), QStringLiteral("host19"));
+        QVERIFY(s.nameServer(at(QStringLiteral("HOST19")), QStringLiteral("Keller")));
+        QVERIFY(!s.nameServer(at(QStringLiteral("host19")), QStringLiteral("Keller")));
+        QVERIFY(!s.nameServer(at(QStringLiteral("host19")), QString{}));
+        QCOMPARE(s.servers[1].title(), QStringLiteral("Keller (host19)"));
+        QVERIFY(s.nameServer(at(QStringLiteral("TWO")), QStringLiteral("Their name")));
+        QCOMPARE(s.servers[0].title(), QStringLiteral("Ours (TWO)"));
+        s.remember(at(QStringLiteral("host19")));
+        QCOMPARE(s.servers[1].serverName, QStringLiteral("Keller"));
+        s.save();
+        QCOMPARE(Settings::load().servers[1].title(), QStringLiteral("Keller (host19)"));
     }
 
     void mistakesAreExplained() {
@@ -515,6 +528,9 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
         const auto self = a.connection().self();
         QVERIFY(self);
+        // Reached by its address, the server is listed with its own name too.
+        QTRY_COMPARE(a.get<QListWidget>("servers")->item(0)->text(),
+                     QStringLiteral("Testserver <b> (127.0.0.1:%1)").arg(port_));
         b.login(port_, QStringLiteral("<i>Ben</i>"));
         QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
         QTRY_VERIFY(a.tree().contains(QStringLiteral("<i>Ben</i>")));
@@ -1835,6 +1851,10 @@ private Q_SLOTS:
         api("PATCH", QStringLiteral("/server"), json("{'name': 'Kellerbande'}"));
         QTRY_COMPARE(anna.windowTitle(), QStringLiteral("Kellerbande – OpenSpeak"));
         QCOMPARE(QString::fromStdString(anna.connection().server().serverName), QStringLiteral("Kellerbande"));
+        // The list of servers shows the new name next to the address, and keeps it.
+        const auto listed = QStringLiteral("Kellerbande (127.0.0.1:%1)").arg(port_);
+        QTRY_COMPARE(anna.get<QListWidget>("servers")->item(0)->text(), listed);
+        QCOMPARE(Settings::load().servers[0].title(), listed);
 
         // A bot that is not connected writes through the HTTP API, like a script would.
         QNetworkRequest request{QUrl{QStringLiteral("http://127.0.0.1:%1/api/v1/messages").arg(port_)}};

@@ -165,6 +165,7 @@ Settings Settings::load() {
         server.address.host = reader.value(QStringLiteral("host")).toString().trimmed();
         server.address.encrypted = reader.value(QStringLiteral("encrypted"), true).toBool();
         server.favorite = reader.value(QStringLiteral("favorite"), false).toBool();
+        server.serverName = reader.value(QStringLiteral("serverName")).toString();
         if (!server.address.host.isEmpty())
             s.servers.append(server);
     }
@@ -225,8 +226,21 @@ void Settings::save() const {
         store.setValue(QStringLiteral("host"), servers[i].address.host);
         store.setValue(QStringLiteral("encrypted"), servers[i].address.encrypted);
         store.setValue(QStringLiteral("favorite"), servers[i].favorite);
+        store.setValue(QStringLiteral("serverName"), servers[i].serverName);
     }
     store.endArray();
+}
+
+bool Settings::nameServer(const ServerAddress& address, const QString& serverName) {
+    const auto host = address.host.trimmed();
+    if (serverName.isEmpty())
+        return false;
+    for (auto& server : servers)
+        if (server.address.host.compare(host, Qt::CaseInsensitive) == 0 && server.serverName != serverName) {
+            server.serverName = serverName;
+            return true;
+        }
+    return false;
 }
 
 void Settings::remember(const ServerAddress& address) {

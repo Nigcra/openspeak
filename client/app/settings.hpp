@@ -30,8 +30,15 @@ struct SavedServer {
     QString name;  ///< Chosen by the user; empty to show the address.
     ServerAddress address;
     bool favorite = false;  ///< Kept; the others are the last ones used.
+    QString serverName;     ///< What the server calls itself, as of the last connection.
 
-    QString title() const { return name.isEmpty() ? address.host : name; }
+    /// The name the user chose, else the server's own; empty if there is neither.
+    QString label() const { return name.isEmpty() ? serverName : name; }
+    /// "Name (address)", or only the address while there is no name.
+    QString title() const {
+        const auto shown = label();
+        return shown.isEmpty() ? address.host : shown + QStringLiteral(" (") + address.host + u')';
+    }
 };
 
 /// The server a link such as "openspeak://voice.example.org:9870#key" leads to, or nothing if it
@@ -95,6 +102,8 @@ struct Settings {
     static constexpr int kRecentServers = 10;
     /// Puts the server at the top of those used last, or updates its favorite.
     void remember(const ServerAddress& address);
+    /// Notes what a server in the list calls itself; true if that is new.
+    bool nameServer(const ServerAddress& address, const QString& serverName);
 
     static Settings load();
     void save() const;
