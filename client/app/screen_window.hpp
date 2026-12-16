@@ -40,6 +40,9 @@ public:
     QString codec(std::uint32_t sharer) const;
     int volume(std::uint32_t sharer) const;
     bool muted(std::uint32_t sharer) const;
+    /// The screen shown large with the others small below it, or nothing while all are the same size.
+    std::optional<std::uint32_t> large() const { return large_; }
+    void showLarge(std::optional<std::uint32_t> sharer);
 
 Q_SIGNALS:
     /// The window was closed: none of its screens is wanted any more.
@@ -54,6 +57,8 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
@@ -79,8 +84,10 @@ private:
     QHBoxLayout* barLayout_;
     std::vector<QImage> pictures_;
     bool together_ = true;
-    /// One screen of several shown large, after a double click on it.
-    std::optional<std::uint32_t> focused_;
+    /// One screen of several shown large, after a click on it; the others small below it.
+    std::optional<std::uint32_t> large_;
+    /// The click that began a double click already changed which screen is large.
+    bool clickChose_ = false;
     bool sized_ = false;
 };
 

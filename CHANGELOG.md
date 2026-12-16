@@ -9,6 +9,9 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
   in der Liste, auch wenn du dich über die IP verbunden hast. Den Namen übernimmt OpenSpeak vom
   Server und hält ihn aktuell, wenn der Server umbenannt wird. Ein Name, den du einem Favoriten
   selbst gibst, geht weiterhin vor.
+- **Mehrere Bildschirme:** Ein Klick auf einen Stream zeigt ihn groß, die anderen stehen klein
+  unten in der Mitte. Ein Klick auf eine Vorschau wechselt, Esc oder das Rechtsklick-Menü zeigt
+  wieder alle gleich groß. Ein Doppelklick auf den großen Stream schaltet auf Vollbild.
 
 ## 0.1.6
 

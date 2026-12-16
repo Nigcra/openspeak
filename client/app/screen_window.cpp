@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace openspeak::app {
 
@@ -23,6 +24,7 @@ ScreenWindow::ScreenWindow() {
     setAttribute(Qt::WA_QuitOnClose, false);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(240, 160);
+    setMouseTracking(true);
     resize(960, 540);
     bar_ = new QWidget{this};
     bar_->setObjectName("volumeBar");
@@ -149,8 +151,8 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
     screens_ = screens;
     pictures_ = std::move(pictures);
     together_ = together;
-    if (focused_ && !shows(*focused_))
-        focused_.reset();
+    if (large_ && (!shows(*large_) || screens_.size() < 2))
+        large_.reset();
     buildBar();
     if (screens_.empty()) {
         hide();
@@ -208,10 +210,26 @@ std::vector<QRect> ScreenWindow::tiles() const {
     std::vector<QRect> result(screens_.size());
     if (screens_.empty())
         return result;
-    if (focused_) {
-        for (std::size_t i = 0; i < screens_.size(); ++i)
-            if (screens_[i].sharer == *focused_)
-                result[i] = area();
+    if (large_) {
+        // The large one on top, the others in a row below it, in the middle.
+        const auto room = area();
+        const int others = static_cast<int>(screens_.size()) - 1, margin = 8, gap = 8;
+        int high = std::clamp(room.height() * 18 / 100, 60, 160);
+        int wide = high * 16 / 9;
+        if (others * wide + (others - 1) * gap + 2 * margin > room.width()) {
+            wide = std::max(16, (room.width() - 2 * margin - (others - 1) * gap) / others);
+            high = wide * 9 / 16;
+        }
+        const int top = room.bottom() + 1 - margin - high;
+        int x = room.left() + (room.width() - (others * wide + (others - 1) * gap)) / 2;
+        for (std::size_t i = 0; i < screens_.size(); ++i) {
+            if (screens_[i].sharer == *large_) {
+                result[i] = QRect{room.left(), room.top(), room.width(), std::max(1, top - margin - room.top())};
+            } else {
+                result[i] = QRect{x, top, wide, high};
+                x += wide + gap;
+            }
+        }
         return result;
     }
     // The grid that leaves the pictures largest, as most screens are wider than high.
@@ -257,13 +275,13 @@ void ScreenWindow::contextMenuEvent(QContextMenuEvent* event) {
         const auto sharer = screens_[*tile].sharer;
         connect(menu.addAction(tr("Stop watching %1").arg(screens_[*tile].nickname)), &QAction::triggered, this,
                 [this, sharer] { Q_EMIT stopRequested(sharer); });
-        if (screens_.size() > 1)
-            connect(menu.addAction(focused_ ? tr("Show all again") : tr("Show only this one")), &QAction::triggered,
-                    this, [this, sharer] {
-                        focused_ = focused_ ? std::nullopt : std::optional{sharer};
-                        update();
-                    });
+        if (screens_.size() > 1 && large_ != sharer)
+            connect(menu.addAction(tr("Show %1 large").arg(screens_[*tile].nickname)), &QAction::triggered, this,
+                    [this, sharer] { showLarge(sharer); });
     }
+    if (large_)
+        connect(menu.addAction(tr("Show all the same size")), &QAction::triggered, this,
+                [this] { showLarge(std::nullopt); });
     auto* together = menu.addAction(tr("Several screens side by side in one window"));
     together->setCheckable(true);
     together->setChecked(together_);
@@ -281,22 +299,46 @@ void ScreenWindow::toggleFullScreen() {
 void ScreenWindow::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_F11 || (event->key() == Qt::Key_Escape && isFullScreen()))
         toggleFullScreen();
-    else if (event->key() == Qt::Key_Escape && focused_) {
-        focused_.reset();
-        update();
-    } else
+    else if (event->key() == Qt::Key_Escape && large_)
+        showLarge(std::nullopt);
+    else
         QWidget::keyPressEvent(event);
 }
 
-void ScreenWindow::mouseDoubleClickEvent(QMouseEvent* event) {
-    // With several, the first double click shows one large, the next all of them again.
-    if (screens_.size() > 1) {
-        const auto tile = tileAt(event->position().toPoint());
-        focused_ = focused_ || !tile ? std::nullopt : std::optional{screens_[*tile].sharer};
-        update();
-        return;
+void ScreenWindow::showLarge(std::optional<std::uint32_t> sharer) {
+    large_ = sharer && shows(*sharer) && screens_.size() > 1 ? sharer : std::nullopt;
+    setCursor(Qt::ArrowCursor);
+    update();
+}
+
+void ScreenWindow::mousePressEvent(QMouseEvent* event) {
+    // With several, a click shows that one large, and a click on one of the small ones swaps.
+    clickChose_ = false;
+    if (event->button() == Qt::LeftButton && screens_.size() > 1) {
+        if (const auto tile = tileAt(event->position().toPoint()); tile && screens_[*tile].sharer != large_) {
+            showLarge(screens_[*tile].sharer);
+            clickChose_ = true;
+            return;
+        }
     }
-    toggleFullScreen();
+    QWidget::mousePressEvent(event);
+}
+
+void ScreenWindow::mouseDoubleClickEvent(QMouseEvent* event) {
+    // A double click on what is shown large is for the full screen; one that began by choosing
+    // which screen is large has done enough.
+    if (std::exchange(clickChose_, false))
+        return;
+    const auto tile = tileAt(event->position().toPoint());
+    if (screens_.size() == 1 || (tile && screens_[*tile].sharer == large_))
+        toggleFullScreen();
+}
+
+void ScreenWindow::mouseMoveEvent(QMouseEvent* event) {
+    const auto tile = tileAt(event->position().toPoint());
+    const bool choosable = screens_.size() > 1 && tile && screens_[*tile].sharer != large_;
+    setCursor(choosable ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    QWidget::mouseMoveEvent(event);
 }
 
 void ScreenWindow::paintEvent(QPaintEvent*) {
@@ -328,8 +370,13 @@ void ScreenWindow::paintEvent(QPaintEvent*) {
             painter.drawImage(target, picture);
         }
         painter.restore();
+        // The small ones get a frame, so that they stand apart from the large one.
+        if (large_ && screens_[i].sharer != *large_) {
+            painter.setPen(QPen{QColor{255, 255, 255, 110}, 1});
+            painter.drawRect(tile.adjusted(0, 0, -1, -1));
+        }
         // Whose it is, when there are several.
-        if (screens_.size() > 1 && !focused_) {
+        if (screens_.size() > 1) {
             const auto name = screens_[i].nickname;
             const QRect label = painter.fontMetrics().boundingRect(name).adjusted(-6, -3, 6, 3);
             const QRect placed = label.translated(tile.topLeft() - label.topLeft() + QPoint{8, 8});

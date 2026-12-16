@@ -691,12 +691,12 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>%1 nicht mehr ansehen</translation>
     </message>
     <message>
-        <source>Show all again</source>
-        <translation>Wieder alle zeigen</translation>
+        <source>Show %1 large</source>
+        <translation>%1 groß anzeigen</translation>
     </message>
     <message>
-        <source>Show only this one</source>
-        <translation>Nur diesen zeigen</translation>
+        <source>Show all the same size</source>
+        <translation>Alle gleich groß anzeigen</translation>
     </message>
     <message>
         <source>Several screens side by side in one window</source>

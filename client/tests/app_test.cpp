@@ -1307,6 +1307,28 @@ private Q_SLOTS:
                     b.connection().watchers().contains(c.connection().self()->sessionId));
         picture(c.screenWindow(), QStringLiteral("27-two-screens"));
 
+        // A click shows one large, the other small below it; a click on the small one swaps.
+        auto& window = c.screenWindow();
+        const auto index = [&](std::uint32_t sharer) {
+            return std::ranges::find(window.screens(), sharer, &ScreenWindow::Screen::sharer) - window.screens().begin();
+        };
+        QTest::mouseClick(&window, Qt::LeftButton, {}, tiles[static_cast<std::size_t>(index(ben))].center());
+        QCOMPARE(window.large(), std::optional{ben});
+        auto spotlight = window.tiles();
+        const auto& big = spotlight[static_cast<std::size_t>(index(ben))];
+        const auto& small = spotlight[static_cast<std::size_t>(index(anna))];
+        QVERIFY(big.width() * big.height() > 8 * small.width() * small.height());
+        QVERIFY(small.top() > big.bottom());
+        QVERIFY(qAbs(small.center().x() - window.width() / 2) <= 2);
+        picture(window, QStringLiteral("28-one-large"));
+        QTest::mouseClick(&window, Qt::LeftButton, {}, small.center());
+        QCOMPARE(window.large(), std::optional{anna});
+        // Clicking the large one changes nothing; Escape shows all the same size again.
+        QTest::mouseClick(&window, Qt::LeftButton, {}, window.tiles()[static_cast<std::size_t>(index(anna))].center());
+        QCOMPARE(window.large(), std::optional{anna});
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QVERIFY(!window.large());
+
         // Each in a window of its own, and closing one ends only that.
         c.screenWindow().togetherRequested(false);
         QTRY_COMPARE(c.screenWindows().size(), 2u);
