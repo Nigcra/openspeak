@@ -200,7 +200,7 @@ void MeetingWindow::paintEvent(QPaintEvent*) {
             painter.setRenderHint(QPainter::SmoothPixmapTransform, size != picture.size());
             painter.drawImage(target, picture);
             const QRect label = painter.fontMetrics().boundingRect(name).adjusted(-6, -3, 6, 3);
-            const QRect placed = label.translated(tile.bottomLeft() + QPoint{6, -6 - label.height()} - label.topLeft());
+            const QRect placed = label.translated(target.bottomLeft() + QPoint{6, -6 - label.height()} - label.topLeft());
             painter.fillRect(placed, QColor{0, 0, 0, 160});
             painter.setPen(Qt::white);
             painter.drawText(placed, Qt::AlignCenter, name);
