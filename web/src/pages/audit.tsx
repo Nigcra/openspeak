@@ -35,6 +35,7 @@ function title({ action, details }: AuditEntry): string {
     unban: "Ban lifted",
     kick: "Removed from the server",
     mute: details.muted ? "Muted" : "Allowed to speak again",
+    set_server_name: "Server renamed",
     set_max_users: "Most people at once changed",
     set_max_screen_kbps: "Most a shared screen may use changed",
     set_screen_limit: "Limit for shared screens changed",
@@ -60,6 +61,8 @@ function more({ action, details }: AuditEntry): string {
     }
     case "kick":
       return String(details.reason);
+    case "set_server_name":
+      return t("new name: {name}", { name: String(details.name) });
     case "set_max_users":
       return String(details.max_users);
     case "set_max_screen_kbps":

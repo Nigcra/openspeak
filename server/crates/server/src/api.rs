@@ -218,6 +218,7 @@ async fn server_settings(State(server): Shared, _: User) -> Json<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditServer {
+    name: Option<String>,
     max_users: Option<u32>,
     max_screen_kbps: Option<u32>,
 }
@@ -232,13 +233,16 @@ async fn edit_server(
         message: message.into(),
     };
     match edit {
-        EditServer { max_users: Some(max_users), max_screen_kbps: None } => {
+        EditServer { name: Some(name), max_users: None, max_screen_kbps: None } => {
+            user.change(&server, Change::SetServerName { name: name.trim().into() }).await
+        }
+        EditServer { name: None, max_users: Some(max_users), max_screen_kbps: None } => {
             if !(1..=10_000).contains(&max_users) {
                 return Err(invalid("between 1 and 10000 may connect at once"));
             }
             user.change(&server, Change::SetMaxUsers { max_users }).await
         }
-        EditServer { max_users: None, max_screen_kbps: Some(max_screen_kbps) } => {
+        EditServer { name: None, max_users: None, max_screen_kbps: Some(max_screen_kbps) } => {
             if server.hub.max_screen_kbps() == 0 {
                 return Err(invalid("screens were turned off when the server started"));
             }
@@ -247,7 +251,7 @@ async fn edit_server(
             }
             user.change(&server, Change::SetMaxScreenKbps { max_screen_kbps }).await
         }
-        _ => Err(invalid("one of max_users and max_screen_kbps, and only one")),
+        _ => Err(invalid("one of name, max_users and max_screen_kbps, and only one")),
     }
 }
 

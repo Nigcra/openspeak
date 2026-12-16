@@ -63,6 +63,7 @@ both!(
     how_many_may_connect_is_kept,
     the_limit_for_screens_is_kept_and_reaches_everyone,
     groups_and_profiles_have_screen_limits_of_their_own,
+    the_server_gets_a_name_of_its_own,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
 );
@@ -1315,6 +1316,51 @@ async fn the_limit_for_screens_is_kept_and_reaches_everyone(kind: Kind) {
     drop(api);
     let store = db.open().await;
     assert_eq!(store.load().await.unwrap().max_screen_kbps, Some(20000));
+}
+
+async fn the_server_gets_a_name_of_its_own(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    // At first the one it was started with.
+    assert_eq!(api.get("/server").await["name"], "test");
+    let mut pia = Client::connect(server, "Pia").await;
+
+    // Only administrators, and only names as for channels.
+    let moderator = Api::login(server, "Mod").await;
+    assert_eq!(
+        moderator.err("PATCH", "/server", json!({ "name": "Mine" })).await,
+        "permission_denied"
+    );
+    for bad in ["", "a\u{202e}b", &"x".repeat(33)] {
+        assert_eq!(api.err("PATCH", "/server", json!({ "name": bad })).await, "invalid_request");
+    }
+    let both = json!({ "name": "Both", "max_users": 5 });
+    assert_eq!(api.err("PATCH", "/server", both).await, "invalid_request");
+
+    // Whoever is connected learns it at once, and whoever comes later in the welcome.
+    api.ok("PATCH", "/server", json!({ "name": " Kellerbande " })).await;
+    let renamed = pia
+        .ws
+        .recv_until(|m| match m {
+            ServerMessage::ServerRenamed { name } => Some(name),
+            _ => None,
+        })
+        .await;
+    assert_eq!(renamed, "Kellerbande");
+    assert_eq!(api.get("/status").await["name"], "Kellerbande");
+    let log = api.get("/audit").await;
+    assert_eq!(log[0]["action"], "set_server_name");
+
+    // It is kept, and the name the server starts with does not replace it.
+    let restarted = start_server_with(None, Some(db.open().await)).await;
+    let mut ws = Signaling::open(restarted).await;
+    let welcome = ws.login("Ben", None).await;
+    let ServerMessage::Welcome { server_name, .. } = welcome else { panic!("{welcome:?}") };
+    assert_eq!(server_name, "Kellerbande");
 }
 
 async fn groups_and_profiles_have_screen_limits_of_their_own(kind: Kind) {

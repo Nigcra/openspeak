@@ -112,6 +112,8 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         }
     });
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
+    // An administrator may rename the server while we are connected.
+    connect(&connection_, &Connection::serverChanged, this, &MainWindow::showTitle);
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
     connect(&audio_, &Audio::problem, serverPage_, &ServerPage::log);
     // What people are told goes into the log file too, in their language.
@@ -492,6 +494,12 @@ void MainWindow::showState() {
     connectPage_->setConnecting(state == Connection::State::Connecting);
     const bool onServer = state == Connection::State::Online || state == Connection::State::Reconnecting;
     pages_->setCurrentWidget(onServer ? static_cast<QWidget*>(serverPage_) : connectPage_);
+    showTitle();
+}
+
+void MainWindow::showTitle() {
+    const auto state = connection_.state();
+    const bool onServer = state == Connection::State::Online || state == Connection::State::Reconnecting;
     const auto server = QString::fromStdString(connection_.server().serverName);
     setWindowTitle(onServer && !server.isEmpty() ? server + QStringLiteral(" – OpenSpeak")
                                                  : QStringLiteral("OpenSpeak"));

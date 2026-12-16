@@ -272,6 +272,14 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (screen && !sharing && data.at("session_id") == ownSessionId())
                 screen->stopSharing();
             changeUser(data, [&](User& u) { u.sharing = sharing; });
+        } else if (type == "server_renamed") {
+            ServerState snapshot;
+            {
+                const std::lock_guard lock{stateMutex};
+                state.serverName = data.at("name");
+                snapshot = state;
+            }
+            notify([&](auto& l) { l.onServerChanged(snapshot); });
         } else if (type == "screen_limit") {
             // Only a new limit: whether screens can be shared was settled on connecting.
             const int kbps = data.at("max_screen_kbps");

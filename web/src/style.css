@@ -459,6 +459,9 @@ code.tag {
 .max-users input {
   width: 8rem;
 }
+.max-users input#server-name {
+  width: 16rem;
+}
 .backups {
   margin-top: 2rem;
 }

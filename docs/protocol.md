@@ -78,6 +78,7 @@ unique regardless of case.
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
 | `user_sharing` | `session_id`, `sharing` |
+| `server_renamed` | `name`: what the server is called from now on, after an administrator renamed it |
 | `screen_limit` | `max_screen_kbps`: the new limit for the receiver's own shared screen, never 0; it may differ between people. Whether screens can be shared at all stays as `welcome` said |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change; `h264`: whether all of them can show H.264 (true while nobody watches) |
 | `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`, `folder`; `token` only for the sender |

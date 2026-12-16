@@ -241,8 +241,8 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   const log = page.getByRole("row");
   await expect(log.nth(1)).toContainText(/Chef.*Ban lifted.*Anna/);
   await expect(log.filter({ hasText: "Permission denied" })).toContainText("Join channels");
-  // Two accounts, and how many may connect, from the first start.
-  await expect(log.filter({ hasText: "server console" })).toHaveCount(4);
+  // Two accounts, the name, how many may connect and the screen limit, from the first start.
+  await expect(log.filter({ hasText: "server console" })).toHaveCount(5);
   await picture(page, "7-audit");
 
   await open(page, "Accounts");
@@ -375,6 +375,18 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await expect(afk.locator("ul").locator(".node.channel")).toContainText("Games");
   await node("Games").dragTo(page.getByText("Drop a channel here", { exact: false }));
   await expect(afk.locator(".node.channel").filter({ hasText: "Games" })).toHaveCount(0);
+
+  // What the server is called, also on the overview.
+  const serverName = page.getByLabel("Name of the server");
+  await serverName.fill("Kellerbande");
+  await page.locator("form").filter({ has: serverName }).getByRole("button", { name: "Save" }).click();
+  await expect(serverName).toHaveValue("Kellerbande");
+  await open(page, "Overview");
+  await heading(page, "Kellerbande");
+  await open(page, "Server");
+  await serverName.fill("Test <b>server</b>");
+  await page.locator("form").filter({ has: serverName }).getByRole("button", { name: "Save" }).click();
+  await expect(serverName).toHaveValue("Test <b>server</b>");
 
   // How many may connect at once.
   const most = page.getByLabel("Most people at once");

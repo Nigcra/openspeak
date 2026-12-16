@@ -162,8 +162,8 @@ groups. Right-clicking channels and people in the client manages them. [docs/per
 permissions work.
 
 - `--admin-name` chooses another name for the first account.
-- `--max-users` counts only at the first start; afterwards the "Server" page of the web
-  interface changes it. That page also shows the channels with everybody in them, to move,
+- `--name` and `--max-users` count only at the first start; afterwards the "Server" page of the web
+  interface changes them. That page also shows the channels with everybody in them, to move,
   mute, kick and ban people and to arrange channels by dragging them.
 - `openspeak-server account password admin` sets a new password, also while the server runs.
   `openspeak-server account add Alice --group Admin` creates another account.

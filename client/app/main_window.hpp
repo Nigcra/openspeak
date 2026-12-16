@@ -74,6 +74,7 @@ private:
     ScreenWindow* newScreenWindow();
     void applySettings(const Settings& settings);
     void showState();
+    void showTitle();
 
     bool useDevices_;
     Settings settings_;

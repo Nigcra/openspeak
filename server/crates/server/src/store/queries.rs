@@ -31,6 +31,10 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
     .await?;
     type BanRow = (i32, String, Option<i32>, Option<String>, String, Option<i64>);
     let bans: Vec<BanRow> = sqlx::query_as(BANS).fetch_all(&mut *db).await?;
+    let server_name: Option<String> =
+        sqlx::query_scalar("SELECT value FROM setting WHERE name = 'server_name'")
+            .fetch_optional(&mut *db)
+            .await?;
     let max_users: Option<String> =
         sqlx::query_scalar("SELECT value FROM setting WHERE name = 'max_users'")
             .fetch_optional(&mut *db)
@@ -109,6 +113,7 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
                 expires_at,
             })
             .collect(),
+        server_name,
         max_users: max_users.and_then(|v| v.parse().ok()),
         max_screen_kbps: max_screen_kbps.and_then(|v| v.parse().ok()),
         group_screen_kbps,
@@ -214,6 +219,11 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             return created(id);
         }
         Change::Kick { .. } | Change::Mute { .. } | Change::Restore { .. } => return Ok(None),
+        Change::SetServerName { name } => sqlx::query(
+            "INSERT INTO setting (name, value) VALUES ('server_name', $1)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        )
+        .bind(name),
         Change::SetMaxUsers { max_users } => sqlx::query(
             "INSERT INTO setting (name, value) VALUES ('max_users', $1)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",

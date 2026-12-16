@@ -23,6 +23,8 @@ pub struct Access {
     pub accounts: BTreeMap<AccountId, Account>,
     pub rules: Vec<Rule>,
     pub bans: Vec<Ban>,
+    /// What the server is called, if set in the database. `--name` otherwise.
+    pub server_name: Option<String>,
     /// How many may be connected at once, if set in the database. `--max-users` otherwise.
     pub max_users: Option<usize>,
     /// The most a shared screen may use in kbit/s, if set in the database. `--max-screen-kbps`

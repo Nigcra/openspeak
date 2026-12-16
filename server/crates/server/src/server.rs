@@ -130,6 +130,15 @@ impl Server {
                 let changes = store.listen().await?;
                 let mut access = store.load().await?;
                 // From then on, it is changed in the web interface.
+                // A name that would not do there stays the default for this run only.
+                if access.server_name.is_none() && valid_name(&config.name) {
+                    let change = Change::SetServerName { name: config.name.clone() };
+                    access = store
+                        .change(Actor::Console, &change)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("cannot store the name of the server: {e:?}"))?
+                        .1;
+                }
                 if access.max_users.is_none() {
                     let max_users = u32::try_from(config.max_users).unwrap_or(u32::MAX);
                     let change = Change::SetMaxUsers { max_users };

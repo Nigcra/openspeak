@@ -271,6 +271,7 @@ export function Server({ me }: { me: Me }) {
           };
           return (
             <>
+              {may("manage_server") && <ServerName status={status} onChanged={reload} />}
               <MaxUsers status={status} mayChange={may("manage_server")} onChanged={reload} />
               {may("manage_server") && <ScreenLimit />}
               <ul className="tree" aria-label={t("Channels and people")}>{tree(null).map(branch)}</ul>
@@ -311,6 +312,31 @@ function Menu(props: { label: string; children: ReactNode }) {
       <summary aria-label={props.label} title={props.label}>⋯</summary>
       <div className="menu-items">{props.children}</div>
     </details>
+  );
+}
+
+/// What the server is called in the clients. Whoever is connected sees the new name at once.
+function ServerName(props: { status: Status; onChanged: () => void }) {
+  const { busy, error, run } = useAction();
+  const { status } = props;
+  return (
+    <form className="max-users" onSubmit={(e) => {
+      e.preventDefault();
+      const name = textOf(new FormData(e.currentTarget), "name").trim();
+      void run(async () => {
+        await call("PATCH", "/server", { name });
+        props.onChanged();
+      });
+    }}>
+      <label htmlFor="server-name">{t("Name of the server")}</label>
+      <div className="inline">
+        <input id="server-name" name="name" required maxLength={32} key={status.name} defaultValue={status.name}
+          autoComplete="off" />
+        <button disabled={busy}>{t("Save")}</button>
+        <span className="quiet">{t("Shown to everybody in the client.")}</span>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </form>
   );
 }
 

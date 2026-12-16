@@ -1674,6 +1674,11 @@ private Q_SLOTS:
         api("PATCH", QStringLiteral("/server"), json("{'max_screen_kbps': 20000}"));
         QTRY_COMPARE(anna.connection().server().maxScreenKbps, 20000);
 
+        // So does a new name, in the window and its title.
+        api("PATCH", QStringLiteral("/server"), json("{'name': 'Kellerbande'}"));
+        QTRY_COMPARE(anna.windowTitle(), QStringLiteral("Kellerbande – OpenSpeak"));
+        QCOMPARE(QString::fromStdString(anna.connection().server().serverName), QStringLiteral("Kellerbande"));
+
         // A bot that is not connected writes through the HTTP API, like a script would.
         QNetworkRequest request{QUrl{QStringLiteral("http://127.0.0.1:%1/api/v1/messages").arg(port_)}};
         request.setRawHeader("Authorization", "Bot " + botKey);

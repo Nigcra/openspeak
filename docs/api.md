@@ -33,7 +33,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
 | `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
-| `PATCH /server` | `max_users` (1 to 10000) or `max_screen_kbps` (500 to 50000) | `manage_server` |
+| `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000) or `max_screen_kbps` (500 to 50000), one at a time | `manage_server` |
 | `GET /backup` | | `manage_server` |
 | `POST /restore` | a backup, as `GET /backup` gives it | `manage_server` |
 | `POST /sessions/{id}/move` | `channel_id` | `move_users` where they are and where they go |

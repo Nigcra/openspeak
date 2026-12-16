@@ -171,11 +171,16 @@ impl Hub {
     }
 
     /// Name of the server, how many users fit, the channels and who is in them.
-    pub fn overview(&self) -> (&str, usize, Vec<Channel>, Vec<User>) {
+    pub fn overview(&self) -> (String, usize, Vec<Channel>, Vec<User>) {
         let state = self.lock();
         let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
         users.sort_by_key(|u| u.session_id);
-        (&self.server_name, state.max_users(self.max_users), state.channels(), users)
+        (
+            state.server_name(&self.server_name),
+            state.max_users(self.max_users),
+            state.channels(),
+            users,
+        )
     }
 
     pub fn person(&self, id: SessionId) -> Result<Person, Refusal> {
@@ -260,7 +265,7 @@ impl Hub {
         users.sort_by_key(|u| u.session_id);
         let _ = outbox.try_send(ServerMessage::Welcome {
             session_id: id,
-            server_name: self.server_name.clone(),
+            server_name: state.server_name(&self.server_name),
             channels: state.channels(),
             users,
             max_screen_kbps,
@@ -806,6 +811,11 @@ impl Hub {
         let old = std::mem::replace(&mut state.access, new);
         let access = state.access.clone();
 
+        let name = state.server_name(&self.server_name);
+        if old.server_name.as_deref().unwrap_or(&self.server_name) != name {
+            self.broadcast(&mut state, &ServerMessage::ServerRenamed { name });
+        }
+
         // Each is told their own limit if it changed. The media engine learns it with the routes
         // below.
         let configured = self.max_screen_kbps;
@@ -1095,6 +1105,10 @@ impl State {
         }
         session.messages_until = until;
         Ok(())
+    }
+
+    fn server_name(&self, configured: &str) -> String {
+        self.access.server_name.clone().unwrap_or_else(|| configured.into())
     }
 
     fn max_users(&self, configured: usize) -> usize {

@@ -272,6 +272,9 @@ pub enum Change {
         account_id: Option<AccountId>,
         muted: bool,
     },
+    SetServerName {
+        name: String,
+    },
     SetMaxUsers {
         max_users: u32,
     },
@@ -694,6 +697,7 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         | Change::RenameGroup { name, .. }
         | Change::CreateChannel { name, .. }
         | Change::RenameChannel { name, .. }
+        | Change::SetServerName { name }
             if !valid_name(name) =>
         {
             invalid("names have 1 to 32 printable characters")
@@ -843,7 +847,8 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Unban { .. } => can(Ban),
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
         Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
-        Change::SetMaxUsers { .. }
+        Change::SetServerName { .. }
+        | Change::SetMaxUsers { .. }
         | Change::SetMaxScreenKbps { .. }
         | Change::SetScreenLimit { .. }
         | Change::Restore { .. } => can(ManageServer),
@@ -863,6 +868,7 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::Ban { name, .. }
         | Change::Kick { name, .. }
         | Change::Mute { name, .. } => name.clone(),
+        Change::SetServerName { .. } => access.server_name.clone().unwrap_or_default(),
         Change::SetMaxUsers { .. } | Change::SetMaxScreenKbps { .. } | Change::Restore { .. } => {
             String::new()
         }

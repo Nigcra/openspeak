@@ -299,6 +299,9 @@ const de = {
   "muted by a moderator": "von Moderation stummgeschaltet",
   "for people who are away": "für Abwesende",
   "Most people at once": "Höchstens gleichzeitig",
+  "Name of the server": "Name des Servers",
+  "Shown to everybody in the client.": "Wird allen im Client angezeigt.",
+  "Server renamed": "Server umbenannt",
   "{count} of at most {max}": "{count} von höchstens {max} verbunden",
   "Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.":
     "Ziehe Leute auf einen Channel, um sie zu verschieben, und Channels auf Channels, um sie hineinzulegen. Lege einen Channel hier ab, um ihn auf die oberste Ebene zu holen.",
