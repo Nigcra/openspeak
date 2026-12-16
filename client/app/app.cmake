@@ -21,6 +21,7 @@ add_library(openspeak_ui STATIC
     app/settings_dialog.cpp app/settings_dialog.hpp
     app/share_dialog.cpp app/share_dialog.hpp
     app/sounds.cpp app/sounds.hpp
+    app/theme.cpp app/theme.hpp
     app/updates.cpp app/updates.hpp)
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets
     PRIVATE LibDataChannel::LibDataChannel Qt6::Multimedia)

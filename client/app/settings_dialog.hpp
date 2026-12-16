@@ -108,6 +108,7 @@ private:
     QCheckBox* soundChannel_;
     QCheckBox* soundMessages_;
     QCheckBox* soundMute_;
+    QComboBox* theme_;
     QComboBox* scale_;
     QComboBox* textSize_;
     QCheckBox* echo_;

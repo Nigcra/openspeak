@@ -587,6 +587,8 @@ void MainWindow::applySettings(const Settings& settings) {
     settings_ = settings;
     audio_.apply(settings_);
     sounds_.apply(settings_);
+    if (applyTheme(settings_.theme))
+        connectPage_->setServers(settings_.servers);  // Its icons have the old colors.
     auto font = font_;
     if (font.pointSizeF() > 0)
         font.setPointSizeF(font_.pointSizeF() * settings_.textPercent / 100);

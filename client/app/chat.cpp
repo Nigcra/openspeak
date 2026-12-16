@@ -19,7 +19,9 @@
 #include <QRegularExpression>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QTime>
 #include <QUrl>
@@ -139,6 +141,28 @@ Chat::Chat(Connection& connection, QWidget* parent)
     connect(&connection_, &Connection::serverChanged, this, &Chat::updatePages);
     updatePages();
     updateTransfers();
+}
+
+void Chat::changeEvent(QEvent* event) {
+    // Links keep the color they were written with, which may be unreadable on the new background.
+    if (event->type() == QEvent::PaletteChange) {
+        QTextCharFormat color;
+        color.setForeground(palette().link());
+        for (const auto& page : pages_) {
+            std::vector<std::pair<int, int>> links;
+            for (auto block = page.view->document()->begin(); block.isValid(); block = block.next())
+                for (auto it = block.begin(); !it.atEnd(); ++it)
+                    if (const auto text = it.fragment(); text.charFormat().isAnchor())
+                        links.emplace_back(text.position(), text.position() + text.length());
+            QTextCursor cursor{page.view->document()};
+            for (const auto& [start, end] : links) {
+                cursor.setPosition(start);
+                cursor.setPosition(end, QTextCursor::KeepAnchor);
+                cursor.mergeCharFormat(color);
+            }
+        }
+    }
+    QWidget::changeEvent(event);
 }
 
 void Chat::addEvent(const QString& text) {

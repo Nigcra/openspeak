@@ -3,6 +3,11 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.10
+
+- **Farben:** In den Einstellungen unter „Fenster“ gibt es jetzt Schwarz, Nachtblau und Petrol
+  (dunkel oder hell). Voreingestellt bleibt „Nativ“, das bisherige Aussehen.
+
 ## 0.1.9
 
 - **Webcams:** Der Knopf mit der Kamera neben „Bildschirm teilen“ zeigt deine Webcam den anderen im

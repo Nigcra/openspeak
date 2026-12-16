@@ -36,6 +36,7 @@
 #include <QSignalSpy>
 #include <QSlider>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QStyleHints>
 #include <QCryptographicHash>
 #include <QTcpServer>
@@ -2162,6 +2163,22 @@ private Q_SLOTS:
         dialog.findChild<QCheckBox*>(QStringLiteral("checkUpdates"))->click();
         QVERIFY(!changed.last().first().value<Settings>().checkUpdates);
         QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("openLogs")));
+
+        auto* theme = dialog.findChild<QComboBox*>(QStringLiteral("theme"));
+        theme->setCurrentIndex(theme->findData(static_cast<int>(Theme::Black)));
+        Q_EMIT theme->activated(theme->currentIndex());
+        QCOMPARE(changed.last().first().value<Settings>().theme, Theme::Black);
+    }
+
+    void themes() {
+        const auto style = QApplication::style()->name();
+        QVERIFY(!applyTheme(Theme::Native));
+        QVERIFY(applyTheme(Theme::Black));
+        QVERIFY(QApplication::palette().color(QPalette::Window).lightness() < 40);
+        QVERIFY(applyTheme(Theme::TealLight));
+        QVERIFY(QApplication::palette().color(QPalette::Window).lightness() > 200);
+        QVERIFY(applyTheme(Theme::Native));
+        QCOMPARE(QApplication::style()->name(), style);
     }
 
     void encoderFollowsTheSettings() {
