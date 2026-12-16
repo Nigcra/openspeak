@@ -96,6 +96,13 @@ begin
       Result := True;
 end;
 
+// An update keeps what was chosen at the first installation, such as the desktop icon,
+// without asking again.
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpSelectTasks) and (WizardForm.PrevAppDir <> '');
+end;
+
 // Settings stay for a later installation, unless the person wants them gone.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
