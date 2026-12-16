@@ -43,8 +43,14 @@ The order puts technical risk first. Each step should leave something usable.
    card without copying them through memory.
 8. **Web client**: talking, listening and writing in the browser, without installing
    anything. Planned before it is built.
-9. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
-   detection on the whole desktop, trying screens and sound cards for real.
+9. **Webcams** (later): showing one's webcam in a channel, in two ways. Planned before it is
+   built.
+   - Meeting: the webcams of all who turn theirs on, side by side or one large, as in Teams,
+     also in full screen.
+   - Picture in picture: while somebody shares a screen, their webcam on top of it. Whoever
+     watches decides how large it is and where it sits, by dragging it.
+10. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
+    detection on the whole desktop, trying screens and sound cards for real.
 
 ## Known limits of the current state
 
