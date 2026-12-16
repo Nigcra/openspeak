@@ -27,6 +27,10 @@ using nlohmann::json;
 constexpr int kProtocolVersion = 2;
 /// Screens watched at once, as many as the server knows at most.
 constexpr int kMaxWatched = 4;
+/// Screens and webcams together.
+constexpr int kMaxViews = 10;
+/// Enough for a sharp face; the server allows at most 2500.
+constexpr int kCameraKbps = 1500;
 
 User parseUser(const json& j) {
     User user;
@@ -41,6 +45,7 @@ User parseUser(const json& j) {
     user.away = j.value("away", false);
     user.bot = j.value("bot", false);
     user.silenced = j.value("silenced", false);
+    user.camera = j.value("camera", false);
     if (const auto it = j.find("fingerprint"); it != j.end() && it->is_string())
         user.fingerprint = *it;
     return user;
@@ -122,8 +127,8 @@ bool plainToElsewhere(const std::string& url) {
 }  // namespace
 
 struct Session::Impl : std::enable_shared_from_this<Impl> {
-    Impl(Config c, AudioEngine& e, SessionListener& l, ScreenEngine* s, ScreenSound* sound)
-        : config{std::move(c)}, engine{e}, screen{s}, sound{sound}, listener{&l} {}
+    Impl(Config c, AudioEngine& e, SessionListener& l, ScreenEngine* s, ScreenSound* sound, ScreenEngine* camera)
+        : config{std::move(c)}, engine{e}, screen{s}, sound{sound}, camera{s ? camera : nullptr}, listener{&l} {}
 
     void start() {
         if (plainToElsewhere(config.url))
@@ -180,7 +185,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             track->resetCallbacks();
         for (const auto& track : current.viewTracks)
             track->resetCallbacks();
-        for (const auto& track : {current.microphone, current.screenTrack})
+        for (const auto& track : {current.microphone, current.screenTrack, current.cameraTrack})
             if (track)
                 track->resetCallbacks();
         if (current.pc) {
@@ -198,6 +203,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             sound->setSharing(false);
             sound->setWatched(false);
             sound->setSink({});
+        }
+        if (camera) {
+            camera->stopSharing();
+            camera->setWatched(false);
+            camera->setSinks({}, {});
         }
         if (!screen)
             return;
@@ -315,6 +325,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.files = data.value("files", false);
                 state.maxWatched = std::clamp(data.value("max_watched", 1), 1, kMaxWatched);
                 state.screenSound = data.value("screen_sound", false);
+                state.maxViews = std::clamp(data.value("max_views", 0), 0, kMaxViews);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
@@ -359,6 +370,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (screen && !sharing && data.at("session_id") == ownSessionId())
                 screen->stopSharing();
             changeUser(data, [&](User& u) { u.sharing = sharing; });
+        } else if (type == "user_camera") {
+            const bool on = data.at("camera");
+            if (camera && !on && data.at("session_id") == ownSessionId())
+                camera->stopSharing();
+            changeUser(data, [&](User& u) { u.camera = on; });
         } else if (type == "server_renamed") {
             ServerState snapshot;
             {
@@ -380,6 +396,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             }
             if (screen)
                 screen->setMaxKbps(kbps);
+            if (camera)
+                camera->setMaxKbps(std::min(kbps, kCameraKbps));
             notify([&](auto& l) { l.onServerChanged(snapshot); });
         } else if (type == "watchers") {
             const auto watchers = data.at("session_ids").get<std::set<std::uint32_t>>();
@@ -389,7 +407,15 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             }
             if (sound)
                 sound->setWatched(!watchers.empty());
+            std::set<std::uint32_t> cameraWatchers;
+            if (const auto it = data.find("camera_ids"); it != data.end() && it->is_array())
+                cameraWatchers = it->get<std::set<std::uint32_t>>();
+            if (camera) {
+                camera->setH264Watchers(data.value("h264", false));
+                camera->setWatched(!cameraWatchers.empty());
+            }
             notify([&](auto& l) { l.onWatchersChanged(watchers); });
+            notify([&](auto& l) { l.onCameraWatchersChanged(cameraWatchers); });
         } else if (type == "channel_message" || type == "private_message") {
             TextMessage message{data.at("from"), std::nullopt, data.at("text")};
             if (type == "private_message")
@@ -492,6 +518,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         std::shared_ptr<rtc::Track> screenTrack;
         std::vector<std::shared_ptr<rtc::Track>> viewTracks;
         std::shared_ptr<rtc::Track> soundTrack;
+        std::shared_ptr<rtc::Track> cameraTrack;
     };
 
     Media currentMedia() const {
@@ -565,15 +592,19 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
     }
 
-    /// One stream for our screen and one for each that we can watch at once.
+    /// One stream for our screen, one for our webcam, and one for each that we can watch at once.
     void addScreens(Media& built) {
         int maxKbps = 0, views = 1;
-        bool withSound = false;
+        bool withSound = false, cameras = false;
         {
             const std::lock_guard lock{stateMutex};
             maxKbps = state.maxScreenKbps;
             views = state.maxWatched;
             withSound = state.screenSound;
+            // The server takes the second video we send for the webcam.
+            cameras = state.maxViews > 0;
+            if (cameras)
+                views = state.maxViews;
         }
         if (!screen || maxKbps <= 0)
             return;
@@ -585,7 +616,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             built.soundTrack = built.pc->addTrack(audio);
         }
         screen->setMaxKbps(maxKbps);
-        const auto add = [this, &built](const char* name, rtc::Description::Direction direction, auto&& receive) {
+        const auto add = [this, &built](const char* name, rtc::Description::Direction direction, auto&& receive,
+                                        std::uint32_t ssrc = 0) {
             rtc::Description::Video video{name, direction};
             video.addVP9Codec(kVp9PayloadType, "profile-id=0");
             video.addRtxCodec(kVp9RepairPayloadType, kVp9PayloadType, 90000);
@@ -593,7 +625,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             video.addH264Codec(kH264PayloadType, kH264Format);
             video.addRtxCodec(kH264RepairPayloadType, kH264PayloadType, 90000);
             if (direction == rtc::Description::Direction::SendOnly)
-                video.addSSRC(screen->ssrc(), "openspeak");
+                video.addSSRC(ssrc ? ssrc : screen->ssrc(), "openspeak");
             auto track = built.pc->addTrack(video);
             track->onMessage(std::forward<decltype(receive)>(receive), [](const std::string&) {});
             return track;
@@ -603,6 +635,16 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (const auto self = weak.lock())
                 self->screen->receiveFeedback(packet);
         });
+        if (cameras) {
+            // Also without a camera of our own: the server counts on it being there.
+            const auto ssrc = camera ? camera->ssrc() : screen->ssrc() ^ 0x5a5a5a5a;
+            if (camera)
+                camera->setMaxKbps(std::min(maxKbps, kCameraKbps));
+            built.cameraTrack = add("camera", rtc::Description::Direction::SendOnly, [weak](const rtc::binary& packet) {
+                if (const auto self = weak.lock(); self && self->camera)
+                    self->camera->receiveFeedback(packet);
+            }, ssrc);
+        }
         for (int i = 0; i < views; ++i) {
             const auto name = i == 0 ? std::string{"view"} : "view" + std::to_string(i);
             built.viewTracks.push_back(add(name.c_str(), rtc::Description::Direction::RecvOnly,
@@ -639,6 +681,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 views.push_back(sinkOf(track));
             screen->setSinks(sinkOf(current.screenTrack), std::move(views));
         }
+        if (camera)
+            camera->setSinks(current.cameraTrack ? sinkOf(current.cameraTrack) : ScreenEngine::PacketSink{}, {});
         if (sound)
             sound->setSink(current.soundTrack ? sinkOf(current.soundTrack) : ScreenSound::PacketSink{});
         notify([](auto& l) { l.onVoiceConnected(); });
@@ -648,6 +692,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     AudioEngine& engine;
     ScreenEngine* const screen;
     ScreenSound* const sound;
+    ScreenEngine* const camera;
 
     std::recursive_mutex listenerMutex;  // Listeners may call back into the session.
     SessionListener* listener;
@@ -668,8 +713,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 };
 
 Session::Session(Config config, AudioEngine& engine, SessionListener& listener, ScreenEngine* screen,
-                 ScreenSound* sound)
-    : impl_{std::make_shared<Impl>(std::move(config), engine, listener, screen, sound)} {
+                 ScreenSound* sound, ScreenEngine* camera)
+    : impl_{std::make_shared<Impl>(std::move(config), engine, listener, screen, sound, camera)} {
     impl_->start();
 }
 
@@ -702,6 +747,12 @@ void Session::setSharing(bool sharing) {
     if (impl_->sound && !sharing)
         impl_->sound->setSharing(false);
     impl_->send("set_sharing", {{"sharing", sharing}});
+}
+
+void Session::setCamera(bool on) {
+    if (impl_->camera && !on)
+        impl_->camera->stopSharing();
+    impl_->send("set_camera", {{"camera", on}});
 }
 
 void Session::watch(const std::vector<std::uint32_t>& sessionIds) {

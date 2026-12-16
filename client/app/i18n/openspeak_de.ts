@@ -96,6 +96,21 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     </message>
 </context>
 <context>
+    <name>openspeak::app::CameraCapture</name>
+    <message>
+        <source>Test picture</source>
+        <translation>Testbild</translation>
+    </message>
+    <message>
+        <source>No camera was found.</source>
+        <translation>Es wurde keine Kamera gefunden.</translation>
+    </message>
+    <message>
+        <source>The camera does not work.</source>
+        <translation>Die Kamera funktioniert nicht.</translation>
+    </message>
+</context>
+<context>
     <name>openspeak::app::Chat</name>
     <message>
         <source>Remove finished</source>
@@ -487,6 +502,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Dein Bildschirm wird nicht mehr geteilt: %1</translation>
     </message>
     <message>
+        <source>Your camera is off: %1</source>
+        <translation>Deine Kamera ist aus: %1</translation>
+    </message>
+    <message>
         <source>H.264 (graphics card)</source>
         <translation>H.264 (Grafikkarte)</translation>
     </message>
@@ -642,6 +661,28 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     </message>
 </context>
 <context>
+    <name>openspeak::app::MeetingWindow</name>
+    <message>
+        <source>Cameras</source>
+        <translation>Kameras</translation>
+    </message>
+    <message>
+        <source>Nobody in your channel has a camera on.</source>
+        <translation>In deinem Channel hat niemand die Kamera an.</translation>
+    </message>
+    <message>
+        <source>You</source>
+        <translation>Du</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more</source>
+        <translation>
+            <numerusform>%n weitere</numerusform>
+            <numerusform>%n weitere</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>openspeak::app::ScreenCapture</name>
     <message>
         <source>Whole screen</source>
@@ -715,6 +756,34 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Alle gleich groß anzeigen</translation>
     </message>
     <message>
+        <source>Webcams</source>
+        <translation>Webcams</translation>
+    </message>
+    <message>
+        <source>Top left</source>
+        <translation>Oben links</translation>
+    </message>
+    <message>
+        <source>Top right</source>
+        <translation>Oben rechts</translation>
+    </message>
+    <message>
+        <source>Bottom left</source>
+        <translation>Unten links</translation>
+    </message>
+    <message>
+        <source>Bottom right</source>
+        <translation>Unten rechts</translation>
+    </message>
+    <message>
+        <source>Large</source>
+        <translation>Groß</translation>
+    </message>
+    <message>
+        <source>Hide webcams</source>
+        <translation>Webcams ausblenden</translation>
+    </message>
+    <message>
         <source>Several screens side by side in one window</source>
         <translation>Mehrere Bildschirme nebeneinander in einem Fenster</translation>
     </message>
@@ -763,12 +832,20 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Bildschirm teilen</translation>
     </message>
     <message>
+        <source>Camera</source>
+        <translation>Kamera</translation>
+    </message>
+    <message>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
     <message>
         <source>Disconnect</source>
         <translation>Trennen</translation>
+    </message>
+    <message>
+        <source>%1 has turned the camera on. Click the camera next to the name to see the cameras.</source>
+        <translation>%1 hat die Kamera an. Klick auf die Kamera neben dem Namen, um die Kameras zu sehen.</translation>
     </message>
     <message>
         <source>%1 is sharing a screen. Click the symbol next to the name to watch.</source>
@@ -839,6 +916,17 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Show your screen to the others in this channel</source>
         <translation>Den anderen in diesem Channel deinen Bildschirm zeigen</translation>
+    </message>
+    <message numerus="yes">
+        <source>Turn your camera off. %n watching.</source>
+        <translation>
+            <numerusform>Kamera ausschalten. %n schaut zu.</numerusform>
+            <numerusform>Kamera ausschalten. %n schauen zu.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Show your camera to the others in this channel</source>
+        <translation>Den anderen in diesem Channel deine Kamera zeigen</translation>
     </message>
     <message>
         <source>H.264 (graphics card)</source>
@@ -923,6 +1011,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Shares a screen in another channel</source>
         <translation>Teilt einen Bildschirm in einem anderen Channel</translation>
+    </message>
+    <message>
+        <source>Others can see your camera</source>
+        <translation>Andere können deine Kamera sehen</translation>
+    </message>
+    <message>
+        <source>See the cameras</source>
+        <translation>Kameras ansehen</translation>
+    </message>
+    <message>
+        <source>Has the camera on in another channel</source>
+        <translation>Hat in einem anderen Channel die Kamera an</translation>
     </message>
     <message>
         <source>%1 (you)</source>
@@ -1316,12 +1416,16 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Die Grafikkarte entlastet den Prozessor deutlich, das hilft beim Spielen. Kann sie es nicht oder kann jemand beim Zuschauen ihre Bilder nicht anzeigen, kodiert der Prozessor.</translation>
     </message>
     <message>
-        <source>Sharing your screen</source>
-        <translation>Bildschirm teilen</translation>
+        <source>Sharing your screen and camera</source>
+        <translation>Bildschirm und Kamera teilen</translation>
     </message>
     <message>
         <source>Encode on</source>
         <translation>Kodieren auf</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <translation>Kamera</translation>
     </message>
     <message>
         <source>Updates</source>

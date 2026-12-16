@@ -71,6 +71,7 @@ int compareNames(const QCollator& collator, const QString& a, const QString& b) 
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
 constexpr int kScreenColumn = 1;
+constexpr int kCameraColumn = 2;
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
 constexpr int kMaxReason = 200;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
@@ -209,13 +210,15 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     };
     tree_ = tree;
     tree_->setObjectName("tree");
-    tree_->setColumnCount(2);
+    tree_->setColumnCount(3);
     tree_->setHeaderHidden(true);
     tree_->header()->setStretchLastSection(false);
     tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree_->header()->setSectionResizeMode(kScreenColumn, QHeaderView::Fixed);
     tree_->header()->setMinimumSectionSize(30);
     tree_->header()->resizeSection(kScreenColumn, 30);
+    tree_->header()->setSectionResizeMode(kCameraColumn, QHeaderView::Fixed);
+    tree_->header()->resizeSection(kCameraColumn, 30);
     tree_->setAccessibleName(tr("Channels and people"));
     tree_->setExpandsOnDoubleClick(false);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -273,6 +276,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     share_ = new QPushButton;
     share_->setObjectName("share");
     share_->setAccessibleName(tr("Share screen"));
+    camera_ = new QPushButton;
+    camera_->setObjectName("camera");
+    camera_->setAccessibleName(tr("Camera"));
     settings_ = new QPushButton{tr("Settings")};
     disconnect_ = new QPushButton{tr("Disconnect")};
 
@@ -283,6 +289,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     controls->addWidget(microphone_);
     controls->addWidget(sound_);
     controls->addWidget(share_);
+    controls->addWidget(camera_);
     controls->addStretch(1);
     controls->addWidget(settings_);
     controls->addWidget(disconnect_);
@@ -300,6 +307,14 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
     connect(&connection_, &Connection::sharingChanged, this, &ServerPage::updateSharing);
+    connect(&connection_, &Connection::cameraChanged, this, &ServerPage::updateCamera);
+    connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateCamera);
+    connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateCamera);
+    connect(&connection_, &Connection::cameraShown, this, [this](const User& user) {
+        log(tr("%1 has turned the camera on. Click the camera next to the name to see the cameras.")
+                .arg(QString::fromStdString(user.nickname)));
+    });
+    connect(camera_, &QPushButton::clicked, this, &ServerPage::cameraRequested);
     connect(&connection_, &Connection::screenShared, this, [this](const User& user) {
         log(tr("%1 is sharing a screen. Click the symbol next to the name to watch.")
                 .arg(QString::fromStdString(user.nickname)));
@@ -333,6 +348,10 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     });
     connect(shareStop_, &QPushButton::clicked, &connection_, &Connection::stopSharing);
     connect(tree_, &QTreeWidget::itemClicked, this, [this](const QTreeWidgetItem* item, int column) {
+        if (item->type() == kUser && column == kCameraColumn && !item->icon(kCameraColumn).isNull()) {
+            Q_EMIT camerasRequested();
+            return;
+        }
         if (item->type() != kUser || column != kScreenColumn)
             return;
         const auto& users = connection_.server().users;
@@ -467,6 +486,16 @@ void ServerPage::updateSharing() {
     else if (!sharing)
         shareTimer_.stop();
     updateShareCodec();
+}
+
+void ServerPage::updateCamera() {
+    const bool on = connection_.cameraOn();
+    camera_->setVisible(connection_.camerasSupported());
+    camera_->setEnabled(on || connection_.mayShowCamera());
+    camera_->setIcon(icon(QStringLiteral("camera"), on ? warningColor() : palette().color(QPalette::ButtonText)));
+    const auto watchers = static_cast<int>(connection_.cameraWatchers().size());
+    camera_->setToolTip(on ? tr("Turn your camera off. %n watching.", nullptr, watchers)
+                           : tr("Show your camera to the others in this channel"));
 }
 
 void ServerPage::updateShareCodec() {
@@ -615,6 +644,14 @@ void ServerPage::rebuildTree() {
                                                                     : tr("Shares a screen in another channel");
                 item->setToolTip(kScreenColumn, text);
                 item->setData(kScreenColumn, Qt::AccessibleTextRole, text);
+            }
+            if (user.camera) {
+                item->setIcon(kCameraColumn, icon(QStringLiteral("camera"), speakingColor()));
+                const auto text = self && self->sessionId == userId ? tr("Others can see your camera")
+                                  : connection_.mayWatchCamera(user) ? tr("See the cameras")
+                                                                     : tr("Has the camera on in another channel");
+                item->setToolTip(kCameraColumn, text);
+                item->setData(kCameraColumn, Qt::AccessibleTextRole, text);
             }
             if (currentType == kUser && currentId == userId)
                 tree_->setCurrentItem(item);

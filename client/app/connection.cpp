@@ -20,6 +20,9 @@ namespace openspeak::app {
 
 namespace {
 
+/// Enough for a face; screens get the sharper pictures.
+const ScreenEngine::Quality kCameraQuality{30, 1280, 720};
+
 const char* nameOf(CloseReason reason) {
     switch (reason) {
     case CloseReason::Refused:
@@ -97,10 +100,18 @@ struct Connection::Listener : SessionListener {
             // While another start is on its way, this is only the end of the previous one.
             if (self && !user.sharing && before.sharing && !c.shareRequested_)
                 c.endSharing();
+            if (self && user.camera && !before.camera && c.wantsCamera_) {
+                c.cameraRequested_ = false;
+                c.camera_.share(kCameraQuality);
+            }
+            if (self && !user.camera && before.camera && !c.cameraRequested_)
+                c.endCamera();
             c.checkWatching();
             Q_EMIT c.serverChanged();
             if (user.sharing && !before.sharing && c.mayWatch(user))
                 Q_EMIT c.screenShared(user);
+            if (user.camera && !before.camera && c.mayWatchCamera(user))
+                Q_EMIT c.cameraShown(user);
             if (before.channelId == user.channelId)
                 return;
             if (self)
@@ -153,11 +164,19 @@ struct Connection::Listener : SessionListener {
             Q_EMIT c.sharingChanged();
         });
     }
+    void onCameraWatchersChanged(const std::set<std::uint32_t>& watchers) override {
+        post([watchers](Connection& c) {
+            if (std::exchange(c.cameraWatchers_, watchers) != watchers)
+                Q_EMIT c.cameraChanged();
+        });
+    }
     void onError(const std::string& code, const std::string& message) override {
         post([code, message](Connection& c) {
             log::warning("the server answered " + code + ": " + message);
             if (c.shareRequested_ && (code == "permission_denied" || code == "unavailable"))
                 c.endSharing();
+            if (c.cameraRequested_ && (code == "permission_denied" || code == "unavailable"))
+                c.endCamera();
             Q_EMIT c.problem(c.describe(code, message));
         });
     }
@@ -312,6 +331,74 @@ bool Connection::mayWatch(const User& user) const {
            own->channelId == user.channelId;
 }
 
+bool Connection::mayShowCamera() const {
+    const auto* user = self();
+    return voiceReady_ && camerasSupported() && user && !user->bot && can(permission::kWebcam, user->channelId);
+}
+
+void Connection::startCamera() {
+    if (!session_ || !mayShowCamera() || wantsCamera_)
+        return;
+    wantsCamera_ = cameraRequested_ = true;
+    session_->setCamera(true);
+    Q_EMIT cameraChanged();
+}
+
+void Connection::stopCamera() {
+    if (session_ && wantsCamera_)
+        session_->setCamera(false);
+    endCamera();
+}
+
+void Connection::endCamera() {
+    camera_.stopSharing();
+    cameraRequested_ = false;
+    cameraWatchers_.clear();
+    if (std::exchange(wantsCamera_, false))
+        Q_EMIT cameraChanged();
+}
+
+bool Connection::mayWatchCamera(const User& user) const {
+    const auto* own = self();
+    return user.camera && voiceReady_ && camerasSupported() && own && own->sessionId != user.sessionId &&
+           own->channelId == user.channelId;
+}
+
+int Connection::cameraRoom() const {
+    return camerasSupported() ? std::max(0, server_.maxViews - static_cast<int>(watching_.size())) : 0;
+}
+
+std::vector<std::uint32_t> Connection::wantedCameras() const {
+    std::vector<std::uint32_t> wanted;
+    const auto room = static_cast<std::size_t>(cameraRoom());
+    // Round by round, so that every purpose gets its most important ones.
+    for (std::size_t round = 0; wanted.size() < room; ++round) {
+        bool more = false;
+        for (const auto& [purpose, ids] : cameraWishes_) {
+            if (round >= ids.size())
+                continue;
+            more = true;
+            const auto id = ids[round];
+            const auto user = server_.users.find(id);
+            if (wanted.size() < room && user != server_.users.end() && mayWatchCamera(user->second) &&
+                std::ranges::find(wanted, id) == wanted.end())
+                wanted.push_back(id);
+        }
+        if (!more)
+            break;
+    }
+    return wanted;
+}
+
+void Connection::watchCameras(const QString& purpose, std::vector<std::uint32_t> sessionIds) {
+    if (sessionIds.empty())
+        cameraWishes_.erase(purpose);
+    else
+        cameraWishes_[purpose] = std::move(sessionIds);
+    if (wantedCameras() != cameras_)
+        sendWatching();
+}
+
 void Connection::watch(std::uint32_t sessionId) {
     if (isWatching(sessionId))
         return;
@@ -334,9 +421,17 @@ void Connection::stopWatching() {
 }
 
 void Connection::sendWatching() {
+    auto cameras = wantedCameras();
+    auto all = watching_;
+    for (const auto id : cameras)
+        all.push_back(id | kCamera);
     if (session_)
-        session_->watch(watching_);
+        session_->watch(all);
+    const bool camerasChanged = cameras != cameras_;
+    cameras_ = std::move(cameras);
     Q_EMIT watchingChanged();
+    if (camerasChanged)
+        Q_EMIT this->camerasChanged();
 }
 
 /// Notices what the server has already ended.
@@ -345,15 +440,20 @@ void Connection::checkWatching() {
         const auto user = server_.users.find(id);
         return user == server_.users.end() || !mayWatch(user->second);
     });
-    if (ended > 0)
-        Q_EMIT watchingChanged();
+    if (ended > 0 || wantedCameras() != cameras_)
+        sendWatching();
 }
 
 void Connection::endScreens() {
     endSharing();
+    endCamera();
     if (!watching_.empty()) {
         watching_.clear();
         Q_EMIT watchingChanged();
+    }
+    if (!cameras_.empty()) {
+        cameras_.clear();
+        Q_EMIT camerasChanged();
     }
 }
 
@@ -377,7 +477,9 @@ void Connection::onPicture(std::uint32_t sharer, const VideoFrame& frame) {
                 pictures = std::exchange(pictures_, {});
             }
             for (const auto& [sharer, image] : pictures)
-                if (isWatching(sharer))
+                if ((sharer & kCamera) != 0 && isWatchingCamera(sharer & ~kCamera))
+                    Q_EMIT cameraPictureArrived(sharer & ~kCamera, image);
+                else if ((sharer & kCamera) == 0 && isWatching(sharer))
                     Q_EMIT pictureArrived(sharer, image);
         },
         Qt::QueuedConnection);
@@ -854,7 +956,7 @@ void Connection::start() {
     accepted_.clear();
     listener_ = std::make_unique<Listener>(*this);
     try {
-        session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_, &sound_);
+        session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_, &sound_, &camera_);
     } catch (const std::exception& e) {
         onClosed({CloseReason::Unreachable, {}, e.what()});
     }

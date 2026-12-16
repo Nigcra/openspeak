@@ -19,6 +19,7 @@
 
 #include <algorithm>
 
+#include "app/camera_capture.hpp"
 #include "app/icons.hpp"
 #include "app/log_file.hpp"
 #include "app/updates.hpp"
@@ -321,9 +322,18 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     encoding_->setToolTip(tr("The graphics card takes much less of the processor, which helps while playing. "
                              "When it cannot, or somebody watching cannot show its pictures, the processor encodes."));
     connect(encoding_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
-    auto* screens = new QGroupBox{tr("Sharing your screen")};
+    auto* screens = new QGroupBox{tr("Sharing your screen and camera")};
     auto* screensForm = new QFormLayout{screens};
     screensForm->addRow(tr("Encode on"), encoding_);
+    cameraDevice_ = new QComboBox;
+    cameraDevice_->setObjectName("cameraDevice");
+    cameraDevice_->addItem(tr("System default"), QString{});
+    for (const auto& device : CameraCapture::devices())
+        cameraDevice_->addItem(device.name, device.id);
+    if (const int index = cameraDevice_->findData(settings.cameraDevice); index >= 0)
+        cameraDevice_->setCurrentIndex(index);
+    connect(cameraDevice_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
+    screensForm->addRow(tr("Camera"), cameraDevice_);
 
     auto* updates = new QGroupBox{tr("Updates")};
     auto* updatesLayout = new QVBoxLayout{updates};
@@ -450,6 +460,7 @@ void SettingsDialog::collect() {
     settings_.uploads = uploads_->value();
     settings_.downloads = downloads_->value();
     settings_.screenHardware = encoding_->currentData().toBool();
+    settings_.cameraDevice = cameraDevice_->currentData().toString();
     if (checkUpdates_->isEnabled())
         settings_.checkUpdates = checkUpdates_->isChecked();
     if (installUpdates_->isEnabled())

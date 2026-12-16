@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
+
+#include "app/settings.hpp"
 
 class QHBoxLayout;
 class QLabel;
@@ -49,6 +52,16 @@ public:
     std::optional<std::uint32_t> large() const { return large_; }
     void showLarge(std::optional<std::uint32_t> sharer);
 
+    /// The webcam of somebody sharing, drawn in a corner of their screen.
+    void setCameraPicture(std::uint32_t sharer, const QImage& picture);
+    /// Forgets the webcams of all others.
+    void keepCameras(const std::set<std::uint32_t>& sharers);
+    bool showsCamera(std::uint32_t sharer) const { return cameras_.contains(sharer); }
+    /// Where and how large webcams are drawn, and whether at all.
+    void setPip(Settings::Corner corner, bool large, bool hidden);
+    /// Where the webcam of a screen is drawn; empty if it is not.
+    QRect cameraRect(std::uint32_t sharer) const;
+
 Q_SIGNALS:
     /// The window was closed: none of its screens is wanted any more.
     void closedByUser();
@@ -56,6 +69,8 @@ Q_SIGNALS:
     /// All screens in one window, or each in its own.
     void togetherRequested(bool together);
     void volumeChanged(std::uint32_t sharer, int percent, bool muted);
+    /// Webcams are wanted in another corner, size, or not at all.
+    void pipRequested(Settings::Corner corner, bool large, bool hidden);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -83,6 +98,8 @@ private:
     void placeBack();
     /// The screen under a point, if any.
     std::optional<std::size_t> tileAt(const QPoint& point) const;
+    /// Where the picture of a screen is drawn, in its tile.
+    QRect pictureRect(std::size_t index) const;
 
     std::vector<Screen> screens_;
     std::map<std::uint32_t, Volume> volumes_;
@@ -109,6 +126,10 @@ private:
     QTimer* rateTimer_;
     void showRates();
     bool sized_ = false;
+    std::map<std::uint32_t, QImage> cameras_;
+    Settings::Corner pipCorner_ = Settings::Corner::BottomRight;
+    bool pipLarge_ = false;
+    bool pipHidden_ = false;
 };
 
 }  // namespace openspeak::app

@@ -20,6 +20,7 @@
 
 #include "app/connect_page.hpp"
 #include "app/log_file.hpp"
+#include "app/meeting_window.hpp"
 #include "app/profile_store.hpp"
 #include "app/screen_window.hpp"
 #include "app/server_page.hpp"
@@ -39,6 +40,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       font_{QApplication::font()},
       capture_{connection_.screen()},
       soundCapture_{connection_.screenSound()},
+      cameraCapture_{connection_.camera()},
       pages_{new QStackedWidget},
       connectPage_{new ConnectPage{settings_}},
       serverPage_{new ServerPage{connection_, audio_}},
@@ -103,6 +105,46 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         serverPage_->log(tr("Your screen is not shared any more: %1").arg(reason));
     });
     connect(&connection_, &Connection::watchingChanged, this, &MainWindow::showWatching);
+    connect(serverPage_, &ServerPage::cameraRequested, this, &MainWindow::toggleCamera);
+    connect(serverPage_, &ServerPage::camerasRequested, this, &MainWindow::showCameras);
+    connect(&connection_, &Connection::cameraChanged, this, [this] {
+        if (!connection_.cameraOn() && cameraCapture_.running()) {
+            cameraCapture_.stop();
+            if (meeting_)
+                meeting_->setOwnPicture({});
+        }
+    });
+    connect(&cameraCapture_, &CameraCapture::failed, this, [this](const QString& reason) {
+        connection_.stopCamera();
+        log::warning("camera ended: " + reason.toStdString());
+        serverPage_->log(tr("Your camera is off: %1").arg(reason));
+    });
+    connect(&cameraCapture_, &CameraCapture::preview, this, [this](const QImage& picture) {
+        if (meeting_ && connection_.cameraOn())
+            meeting_->setOwnPicture(picture);
+    });
+    connect(&connection_, &Connection::cameraPictureArrived, this, [this](std::uint32_t id, const QImage& picture) {
+        if (meeting_)
+            meeting_->setPicture(id, picture);
+        for (const auto& window : screenWindows_)
+            window->setCameraPicture(id, picture);
+    });
+    connect(&connection_, &Connection::serverChanged, this, &MainWindow::updateCameras);
+    connect(&connection_, &Connection::stateChanged, this, &MainWindow::updateCameras);
+    connect(&connection_, &Connection::camerasChanged, this, [this] {
+        const std::set<std::uint32_t> received{connection_.cameras().begin(), connection_.cameras().end()};
+        for (const auto& window : screenWindows_)
+            window->keepCameras(received);
+    });
+    meetingTimer_.setInterval(150);
+    connect(&meetingTimer_, &QTimer::timeout, this, [this] {
+        if (!meeting_ || !meeting_->isVisible())
+            return meetingTimer_.stop();
+        std::set<std::uint32_t> speaking;
+        for (const auto& speaker : audio_.engine().speakers())
+            speaking.insert(speaker.sessionId);
+        meeting_->setSpeaking(speaking);
+    });
     newScreenWindow();
     connect(&connection_, &Connection::pictureArrived, this, [this](std::uint32_t sharer, const QImage& picture) {
         pictures_[sharer] = picture;
@@ -356,6 +398,60 @@ void MainWindow::askWhatToShare() {
     }
 }
 
+void MainWindow::toggleCamera() {
+    if (connection_.cameraOn()) {
+        connection_.stopCamera();
+        return;
+    }
+    connection_.startCamera();
+    // The connection may not allow it.
+    if (connection_.cameraOn())
+        cameraCapture_.start(settings_.cameraDevice);
+}
+
+void MainWindow::showCameras() {
+    if (!meeting_) {
+        meeting_ = std::make_unique<MeetingWindow>();
+        // Like the screens, which tests keep off the screen.
+        meeting_->setAttribute(Qt::WA_DontShowOnScreen, screenWindows_.front()->testAttribute(Qt::WA_DontShowOnScreen));
+        connect(meeting_.get(), &MeetingWindow::shownChanged, this,
+                [this] {
+                    // A closed window still follows who is there, but needs no pictures.
+                    if (meeting_->isVisible())
+                        connection_.watchCameras(QStringLiteral("meeting"), meeting_->shown());
+                });
+        connect(meeting_.get(), &MeetingWindow::closedByUser, this,
+                [this] { connection_.watchCameras(QStringLiteral("meeting"), {}); });
+    }
+    updateCameras();
+    meeting_->show();
+    meeting_->raise();
+    meeting_->activateWindow();
+    connection_.watchCameras(QStringLiteral("meeting"), meeting_->shown());
+    meetingTimer_.start();
+}
+
+void MainWindow::updateCameras() {
+    const auto& server = connection_.server();
+    if (meeting_) {
+        std::vector<MeetingWindow::Person> people;
+        for (const auto& [id, user] : server.users)
+            if (connection_.mayWatchCamera(user))
+                people.push_back({id, QString::fromStdString(user.nickname)});
+        meeting_->setRoom(connection_.cameraRoom());
+        meeting_->setPeople(std::move(people));
+        if (!connection_.cameraOn())
+            meeting_->setOwnPicture({});
+    }
+    // Webcams over the screens of those sharing them.
+    std::vector<std::uint32_t> pip;
+    if (!settings_.pipHidden)
+        for (const auto id : connection_.watching())
+            if (const auto user = server.users.find(id); user != server.users.end() && connection_.mayWatchCamera(user->second))
+                pip.push_back(id);
+    connection_.watchCameras(QStringLiteral("pip"), std::move(pip));
+}
+
 ScreenWindow* MainWindow::newScreenWindow() {
     auto* window = screenWindows_.emplace_back(std::make_unique<ScreenWindow>()).get();
     // Like the first, which tests keep off the screen.
@@ -371,6 +467,16 @@ ScreenWindow* MainWindow::newScreenWindow() {
         const auto& users = connection_.server().users;
         if (const auto user = users.find(sharer); user != users.end())
             connection_.setScreenVolumeOf(user->second, percent, muted);
+    });
+    window->setPip(settings_.pipCorner, settings_.pipLarge, settings_.pipHidden);
+    connect(window, &ScreenWindow::pipRequested, this, [this](Settings::Corner corner, bool large, bool hidden) {
+        settings_.pipCorner = corner;
+        settings_.pipLarge = large;
+        settings_.pipHidden = hidden;
+        settings_.save();
+        for (const auto& w : screenWindows_)
+            w->setPip(corner, large, hidden);
+        updateCameras();
     });
     connect(window, &ScreenWindow::togetherRequested, this, [this](bool together) {
         settings_.screensTogether = together;
@@ -390,6 +496,7 @@ std::vector<ScreenWindow*> MainWindow::screenWindows() const {
 }
 
 void MainWindow::showWatching() {
+    updateCameras();
     const auto& users = connection_.server().users;
     const auto& watching = connection_.watching();
     std::erase_if(pictures_, [&](const auto& p) { return std::ranges::find(watching, p.first) == watching.end(); });

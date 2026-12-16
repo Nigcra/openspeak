@@ -1,9 +1,10 @@
-find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools Network Svg Test Widgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools Multimedia Network Svg Test Widgets)
 set(CMAKE_AUTOMOC ON)
 
 add_library(openspeak_ui STATIC
     app/audio.cpp app/audio.hpp
     app/away.cpp app/away.hpp
+    app/camera_capture.cpp app/camera_capture.hpp
     app/chat.cpp app/chat.hpp
     app/connect_page.cpp app/connect_page.hpp
     app/connection.cpp app/connection.hpp
@@ -11,6 +12,7 @@ add_library(openspeak_ui STATIC
     app/log_file.cpp app/log_file.hpp
     app/profile_store.cpp app/profile_store.hpp
     app/main_window.cpp app/main_window.hpp
+    app/meeting_window.cpp app/meeting_window.hpp
     app/screen_capture.cpp app/screen_capture.hpp
     app/sound_capture.hpp
     app/screen_window.cpp app/screen_window.hpp
@@ -21,14 +23,12 @@ add_library(openspeak_ui STATIC
     app/sounds.cpp app/sounds.hpp
     app/updates.cpp app/updates.hpp)
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets
-    PRIVATE LibDataChannel::LibDataChannel)
+    PRIVATE LibDataChannel::LibDataChannel Qt6::Multimedia)
 if(WIN32)
     target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp app/sound_capture_windows.cpp)
     target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi mmdevapi windowsapp wintrust)
 else()
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
     target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp app/sound_capture_other.cpp)
-    target_link_libraries(openspeak_ui PRIVATE Qt6::Multimedia)
 endif()
 # Qt would otherwise turn ordinary words like "slots" into macros. The version is set in
 # CMakeLists.txt only, and also reaches the file properties and the installer.

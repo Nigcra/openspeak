@@ -5,6 +5,16 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
 ## 0.1.9
 
+- **Webcams:** Der Knopf mit der Kamera neben „Bildschirm teilen“ zeigt deine Webcam den anderen im
+  Channel. Welche Kamera, stellst du in den Einstellungen ein. Wer die Kamera an hat, hat ein
+  Kamera-Symbol neben dem Namen; ein Klick darauf öffnet das Fenster mit den Kameras.
+- **Wie in einem Meeting:** Wer zuletzt gesprochen hat, ist groß zu sehen, die anderen klein
+  darunter, so viele wie hinpassen. Ein Klick auf eine kleine Kamera hält sie groß, bis du sie
+  wieder anklickst oder Esc drückst. Kameras, die nicht hinpassen, werden gar nicht empfangen.
+- **Bild im Bild:** Teilt jemand mit Kamera den Bildschirm, liegt die Kamera in einer Ecke seines
+  Bildschirms. Per Rechtsklick wählst du die Ecke, „Groß“ oder „Webcams ausblenden“.
+- **Für Admins:** Das neue Recht „Webcam zeigen“ hat anfangs dieselben Regeln wie „Bildschirm
+  teilen“. Server und Clients brauchen beide 0.1.9 für Webcams.
 - **Auflösung und FPS:** Wer zuschaut, sieht in der Leiste unter dem Bild, wie groß die Bilder
   ankommen und wie viele pro Sekunde, zum Beispiel „2560 × 1440 · 60 FPS“.
 - **Behoben:** Mit einem zweiten Stream verschwand die Leiste mit Lautstärke und Ton-aus-Knopf.

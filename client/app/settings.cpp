@@ -155,6 +155,10 @@ Settings Settings::load() {
     s.textPercent = number("view/textPercent", 100, 50, 300);
     s.screensTogether = flag("view/screensTogether", true);
     s.screenHardware = flag("screen/hardware", true);
+    s.cameraDevice = text("camera/device");
+    s.pipCorner = static_cast<Corner>(number("camera/corner", static_cast<int>(Corner::BottomRight), 0, 3));
+    s.pipLarge = flag("camera/large", false);
+    s.pipHidden = flag("camera/hidden", false);
 
     auto& reader = store;
     const int count = reader.beginReadArray(QStringLiteral("servers"));
@@ -217,6 +221,10 @@ void Settings::save() const {
     set("view/textPercent", textPercent);
     set("view/screensTogether", screensTogether);
     set("screen/hardware", screenHardware);
+    set("camera/device", cameraDevice);
+    set("camera/corner", static_cast<int>(pipCorner));
+    set("camera/large", pipLarge);
+    set("camera/hidden", pipHidden);
 
     store.remove(QStringLiteral("servers"));
     store.beginWriteArray(QStringLiteral("servers"), static_cast<int>(servers.size()));

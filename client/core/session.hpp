@@ -30,7 +30,12 @@ struct User {
     bool away = false;  ///< Nobody has used their computer for a while, or they said so.
     bool bot = false;  ///< A program, logged in with a key.
     bool silenced = false;  ///< Muted by a moderator: not heard until they leave.
+    bool camera = false;  ///< Their webcam can be watched by those in the same channel.
 };
+
+/// The id of somebody's webcam in Session::watch and ScreenEngine::Viewer: their session id
+/// with the highest bit set.
+constexpr std::uint32_t kCamera = 0x8000'0000;
 
 struct Channel {
     std::string name;
@@ -47,6 +52,7 @@ inline constexpr const char* kSpeak = "speak";
 inline constexpr const char* kWhisper = "whisper";
 inline constexpr const char* kWrite = "write";  ///< Server-wide it covers private messages.
 inline constexpr const char* kShareScreen = "share_screen";
+inline constexpr const char* kWebcam = "webcam";
 /// Server-wide it covers single people.
 inline constexpr const char* kSendFiles = "send_files";
 inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
@@ -82,6 +88,8 @@ struct ServerState {
     /// Screens that can be watched at once; older servers allow one.
     int maxWatched = 1;
     bool screenSound = false;  ///< Whether the sound of screens can be shared and heard.
+    /// Screens and webcams that can be watched at once; 0 if the server has no webcams.
+    int maxViews = 0;
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
     /// place, even if its parent is not known.
@@ -158,6 +166,8 @@ public:
     virtual void onUserChanged(const User&) {}
     /// Who is watching our screen.
     virtual void onWatchersChanged(const std::set<std::uint32_t>&) {}
+    /// Who is watching our webcam.
+    virtual void onCameraWatchersChanged(const std::set<std::uint32_t>&) {}
     /// Includes what we have written ourselves.
     virtual void onMessage(const TextMessage&) {}
     /// Includes what we offer ourselves.
@@ -201,10 +211,11 @@ public:
     };
 
     /// Connects in the background. Engines and listener must outlive the session. Without
-    /// `screen`, screens are neither sent nor received.
+    /// `screen`, screens and webcams are neither sent nor received; without `camera`, our own
+    /// webcam is not sent.
     /// Throws std::invalid_argument if the URL makes no sense, or is unencrypted to elsewhere.
     Session(Config config, AudioEngine& engine, SessionListener& listener,
-            ScreenEngine* screen = nullptr, ScreenSound* sound = nullptr);
+            ScreenEngine* screen = nullptr, ScreenSound* sound = nullptr, ScreenEngine* camera = nullptr);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
@@ -222,7 +233,11 @@ public:
     /// Lets others in our channel watch what ScreenEngine is given. Ends by itself when we
     /// change the channel, which User::sharing tells.
     void setSharing(bool sharing);
-    /// Whose screens to receive, at most ServerState::maxWatched of them. Each ends when they
+    /// Lets others in our channel watch what the camera engine is given. Ends by itself when
+    /// we change the channel, which User::camera tells.
+    void setCamera(bool on);
+    /// Whose screens to receive, at most ServerState::maxWatched of them, and webcams as
+    /// their session id | kCamera, at most ServerState::maxViews in all. Each ends when they
     /// stop, or one of us goes elsewhere.
     void watch(const std::vector<std::uint32_t>& sessionIds);
     /// Fails if we are not in that channel any more.

@@ -14,6 +14,7 @@
 #include "app/audio.hpp"
 #include "app/away.hpp"
 #include "app/connection.hpp"
+#include "app/camera_capture.hpp"
 #include "app/screen_capture.hpp"
 #include "app/sound_capture.hpp"
 #include "app/settings.hpp"
@@ -29,6 +30,7 @@ class QStackedWidget;
 namespace openspeak::app {
 
 class ConnectPage;
+class MeetingWindow;
 class ScreenWindow;
 class ServerPage;
 
@@ -48,6 +50,12 @@ public:
     /// Those that show screens right now.
     std::vector<ScreenWindow*> screenWindows() const;
     Sounds& sounds() { return sounds_; }
+    /// The webcams of the channel; created when first asked for.
+    MeetingWindow* meetingWindow() const { return meeting_.get(); }
+    CameraCapture& cameraCapture() { return cameraCapture_; }
+    /// What the camera button does.
+    void toggleCamera();
+    void showCameras();
     const Settings& settings() const { return settings_; }
 
     /// Asks whether there is a newer version. Only a check that was `asked` for reports failures
@@ -79,6 +87,8 @@ private:
     void openSettings();
     void askWhatToShare();
     void showWatching();
+    /// Who the meeting window shows, and which webcams are drawn over screens.
+    void updateCameras();
     ScreenWindow* newScreenWindow();
     void applySettings(const Settings& settings);
     void showState();
@@ -98,6 +108,10 @@ private:
     bool wasOnline_ = false;
     ScreenCapture capture_;
     SoundCapture soundCapture_;
+    CameraCapture cameraCapture_;
+    std::unique_ptr<MeetingWindow> meeting_;
+    /// Who speaks, for the meeting window while it is open.
+    QTimer meetingTimer_;
     /// Never fewer than one. Those not needed are hidden, not destroyed, as they may be
     /// what asked for the change.
     std::vector<std::unique_ptr<ScreenWindow>> screenWindows_;

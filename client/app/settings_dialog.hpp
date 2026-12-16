@@ -117,6 +117,7 @@ private:
     QSpinBox* uploads_;
     QSpinBox* downloads_;
     QComboBox* encoding_;
+    QComboBox* cameraDevice_;
     QCheckBox* checkUpdates_;
     QCheckBox* installUpdates_;
     QLabel* updateStatus_;

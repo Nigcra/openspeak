@@ -41,6 +41,10 @@ Q_SIGNALS:
     void settingsRequested();
     /// The person wants to choose a screen to share.
     void shareRequested();
+    /// The person wants to turn their webcam on or off.
+    void cameraRequested();
+    /// The person wants to see the webcams of the channel.
+    void camerasRequested();
     /// The person says they are away, or back.
     void awayRequested(bool away);
 
@@ -57,6 +61,7 @@ private:
     void updateHint();
     void updateSharing();
     void updateShareCodec();
+    void updateCamera();
     QString whisperTargets() const;
     void fillChannelMenu(QMenu& menu, std::uint32_t id);
     void fillUserMenu(QMenu& menu, const User& user);
@@ -97,6 +102,7 @@ private:
     QPushButton* microphone_;
     QPushButton* sound_;
     QPushButton* share_;
+    QPushButton* camera_;
     QPushButton* settings_;
     QPushButton* disconnect_;
     QTimer speakingTimer_;

@@ -119,6 +119,26 @@ public:
     bool sharing() const { return wantsToShare_; }
     const std::set<std::uint32_t>& watchers() const { return watchers_; }
     bool mayWatch(const User& user) const;
+
+    /// Where to submit pictures of the webcam while cameraOn().
+    ScreenEngine& camera() { return camera_; }
+    bool camerasSupported() const { return server_.maxViews > 0; }
+    bool mayShowCamera() const;
+    /// Lets the others in our channel watch our webcam. Ends when we change the channel or are
+    /// not allowed any more.
+    void startCamera();
+    void stopCamera();
+    bool cameraOn() const { return wantsCamera_; }
+    const std::set<std::uint32_t>& cameraWatchers() const { return cameraWatchers_; }
+    bool mayWatchCamera(const User& user) const;
+    /// Which webcams `purpose` wants to receive, the most important first. All purposes together
+    /// get as many as the server allows next to the screens watched.
+    void watchCameras(const QString& purpose, std::vector<std::uint32_t> sessionIds);
+    /// The webcams we receive.
+    const std::vector<std::uint32_t>& cameras() const { return cameras_; }
+    bool isWatchingCamera(std::uint32_t sessionId) const { return std::ranges::find(cameras_, sessionId) != cameras_.end(); }
+    /// How many webcams can be received next to the screens watched now.
+    int cameraRoom() const;
     /// Whose screen to show. Ends by itself when it is not there any more.
     /// Adds a screen to those we watch. Over the limit of the server, the one watched longest
     /// makes way for it.
@@ -177,6 +197,13 @@ Q_SIGNALS:
     void sharingChanged();
     void watchingChanged();
     void pictureArrived(std::uint32_t sharer, const QImage& picture);
+    /// Our webcam was turned on or off, or somebody else watches it.
+    void cameraChanged();
+    /// Which webcams we receive.
+    void camerasChanged();
+    void cameraPictureArrived(std::uint32_t sessionId, const QImage& picture);
+    /// Somebody else in our channel has turned their webcam on.
+    void cameraShown(const openspeak::User& user);
     /// Somebody else in our channel has begun to.
     void screenShared(const openspeak::User& user);
     void userJoined(const openspeak::User& user);
@@ -207,6 +234,7 @@ private:
     void checkWhisper();
     void checkWatching();
     void endSharing();
+    void endCamera();
     void applyScreenVolume(const User& user);
     void endScreens();
     void onPicture(std::uint32_t sharer, const VideoFrame& frame);
@@ -275,6 +303,13 @@ private:
     std::set<std::uint32_t> watchers_;
     std::vector<std::uint32_t> watching_;
     void sendWatching();
+    bool wantsCamera_ = false;
+    bool cameraRequested_ = false;  ///< But not confirmed by the server yet.
+    std::set<std::uint32_t> cameraWatchers_;
+    std::map<QString, std::vector<std::uint32_t>> cameraWishes_;
+    std::vector<std::uint32_t> cameras_;
+    /// What all purposes together may receive now.
+    std::vector<std::uint32_t> wantedCameras() const;
     std::mutex pictureMutex_;
     /// On their way to the user interface, the newest of each screen.
     std::map<std::uint32_t, QImage> pictures_;
@@ -284,6 +319,7 @@ private:
 
     ScreenEngine screen_;
     ScreenSound sound_;
+    ScreenEngine camera_;
     bool soundWanted_ = false;
     std::unique_ptr<Listener> listener_;
     std::unique_ptr<Session> session_;  // After the listener: it must go first.

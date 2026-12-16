@@ -227,6 +227,7 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
     const bool wasEmpty = screens_.empty();
     screens_ = screens;
     std::erase_if(rates_, [this](const auto& rate) { return !shows(rate.first); });
+    std::erase_if(cameras_, [this](const auto& camera) { return !shows(camera.first); });
     pictures_ = std::move(pictures);
     together_ = together;
     if (large_ && (!shows(*large_) || screens_.size() < 2)) {
@@ -246,6 +247,58 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
         activateWindow();
     }
     update();
+}
+
+void ScreenWindow::setCameraPicture(std::uint32_t sharer, const QImage& picture) {
+    if (pipHidden_ || !shows(sharer))
+        return;
+    cameras_[sharer] = picture;
+    update();
+}
+
+void ScreenWindow::keepCameras(const std::set<std::uint32_t>& sharers) {
+    if (std::erase_if(cameras_, [&](const auto& c) { return !sharers.contains(c.first); }) > 0)
+        update();
+}
+
+void ScreenWindow::setPip(Settings::Corner corner, bool large, bool hidden) {
+    pipCorner_ = corner;
+    pipLarge_ = large;
+    pipHidden_ = hidden;
+    if (hidden)
+        cameras_.clear();
+    update();
+}
+
+QRect ScreenWindow::pictureRect(std::size_t index) const {
+    const auto rects = tiles();
+    if (index >= rects.size() || index >= pictures_.size())
+        return {};
+    const auto& tile = rects[index];
+    const auto& picture = pictures_[index];
+    if (picture.isNull())
+        return tile;
+    const auto size = picture.size().scaled(tile.size(), Qt::KeepAspectRatio);
+    return {tile.topLeft() + QPoint{(tile.width() - size.width()) / 2, (tile.height() - size.height()) / 2}, size};
+}
+
+QRect ScreenWindow::cameraRect(std::uint32_t sharer) const {
+    const auto camera = cameras_.find(sharer);
+    const auto it = std::ranges::find(screens_, sharer, &Screen::sharer);
+    if (camera == cameras_.end() || camera->second.isNull() || it == screens_.end())
+        return {};
+    const auto picture = pictureRect(static_cast<std::size_t>(it - screens_.begin()));
+    // Small next to a large screen, and never so small that the face is gone.
+    const int width = std::max(64, picture.width() * (pipLarge_ ? 30 : 18) / 100);
+    const auto size = camera->second.size().scaled(QSize{width, width}, Qt::KeepAspectRatio);
+    if (size.width() > picture.width() / 2 || size.height() > picture.height() / 2)
+        return {};
+    const int margin = 12;
+    const bool left = pipCorner_ == Settings::Corner::TopLeft || pipCorner_ == Settings::Corner::BottomLeft;
+    const bool top = pipCorner_ == Settings::Corner::TopLeft || pipCorner_ == Settings::Corner::TopRight;
+    const int x = left ? picture.left() + margin : picture.right() + 1 - margin - size.width();
+    const int y = top ? picture.top() + margin : picture.bottom() + 1 - margin - size.height();
+    return {QPoint{x, y}, size};
 }
 
 bool ScreenWindow::shows(std::uint32_t sharer) const {
@@ -368,6 +421,26 @@ void ScreenWindow::contextMenuEvent(QContextMenuEvent* event) {
     if (large_)
         connect(menu.addAction(tr("Show all the same size")), &QAction::triggered, this,
                 [this] { showLarge(std::nullopt); });
+    auto* cameras = menu.addMenu(tr("Webcams"));
+    const auto addCorner = [&](const QString& text, Settings::Corner corner) {
+        auto* action = cameras->addAction(text);
+        action->setCheckable(true);
+        action->setChecked(!pipHidden_ && pipCorner_ == corner);
+        connect(action, &QAction::triggered, this, [this, corner] { Q_EMIT pipRequested(corner, pipLarge_, false); });
+    };
+    addCorner(tr("Top left"), Settings::Corner::TopLeft);
+    addCorner(tr("Top right"), Settings::Corner::TopRight);
+    addCorner(tr("Bottom left"), Settings::Corner::BottomLeft);
+    addCorner(tr("Bottom right"), Settings::Corner::BottomRight);
+    cameras->addSeparator();
+    auto* large = cameras->addAction(tr("Large"));
+    large->setCheckable(true);
+    large->setChecked(pipLarge_);
+    connect(large, &QAction::toggled, this, [this](bool on) { Q_EMIT pipRequested(pipCorner_, on, false); });
+    auto* hidden = cameras->addAction(tr("Hide webcams"));
+    hidden->setCheckable(true);
+    hidden->setChecked(pipHidden_);
+    connect(hidden, &QAction::toggled, this, [this](bool on) { Q_EMIT pipRequested(pipCorner_, pipLarge_, on); });
     auto* together = menu.addAction(tr("Several screens side by side in one window"));
     together->setCheckable(true);
     together->setChecked(together_);
@@ -463,6 +536,13 @@ void ScreenWindow::paintEvent(QPaintEvent*) {
         if (large_ && screens_[i].sharer != *large_) {
             painter.setPen(QPen{QColor{255, 255, 255, 110}, 1});
             painter.drawRect(tile.adjusted(0, 0, -1, -1));
+        }
+        // Their webcam, if they have it on.
+        if (const auto camera = cameraRect(screens_[i].sharer); !camera.isEmpty()) {
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(camera, cameras_.at(screens_[i].sharer));
+            painter.setPen(QPen{QColor{255, 255, 255, 160}, 1});
+            painter.drawRect(camera.adjusted(0, 0, -1, -1));
         }
         // Whose it is, when there are several.
         if (screens_.size() > 1) {

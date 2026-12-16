@@ -96,6 +96,13 @@ struct Settings {
     /// Shared screens are encoded in H.264 on the graphics card when it can, and all who
     /// watch can show it; otherwise in VP9 on the processor.
     bool screenHardware = true;
+    /// The webcam to use; empty for the system's default.
+    QString cameraDevice;
+    /// Where the webcam of somebody sharing a screen is drawn over it.
+    enum class Corner { TopLeft, TopRight, BottomLeft, BottomRight };
+    Corner pipCorner = Corner::BottomRight;
+    bool pipLarge = false;
+    bool pipHidden = false;
 
     /// Favorites first, then those used last.
     QList<SavedServer> servers;

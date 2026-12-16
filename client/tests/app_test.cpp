@@ -15,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -68,6 +69,7 @@
 #include "app/log_file.hpp"
 #include "app/connect_page.hpp"
 #include "app/main_window.hpp"
+#include "app/meeting_window.hpp"
 #include "app/chat.hpp"
 #include "app/screen_window.hpp"
 #include "app/server_page.hpp"
@@ -1199,7 +1201,7 @@ private Q_SLOTS:
         picture(b, QStringLiteral("21-screen-offered"));
         auto* tree = b.get<QTreeWidget>("tree");
         QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
-                          {tree->viewport()->width() - 10,
+                          {tree->header()->sectionViewportPosition(1) + tree->header()->sectionSize(1) / 2,
                            tree->visualItemRect(b.item(QStringLiteral("Anna"))).center().y()});
         QVERIFY(!b.connection().watching().empty() && b.screenWindow().isVisible());
         picture(b.screenWindow(), QStringLiteral("22-screen-waiting"));
@@ -1385,9 +1387,133 @@ private Q_SLOTS:
         // The symbol in the list turns a screen off again.
         auto* tree = c.get<QTreeWidget>("tree");
         QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
-                          {tree->viewport()->width() - 10, tree->visualItemRect(c.item(QStringLiteral("Ben"))).center().y()});
+                          {tree->header()->sectionViewportPosition(1) + tree->header()->sectionSize(1) / 2,
+                           tree->visualItemRect(c.item(QStringLiteral("Ben"))).center().y()});
         QVERIFY(c.connection().watching().empty());
         QTRY_VERIFY(!c.screenWindow().isVisible());
+    }
+
+    void webcamsAreSeen() {
+        qputenv("OPENSPEAK_TEST_CAMERA", "1");
+        struct Reset {
+            ~Reset() { qunsetenv("OPENSPEAK_TEST_CAMERA"); }
+        } reset;
+        Window a, b, c;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        c.login(port_, QStringLiteral("Carla"));
+        for (auto* w : {&a, &b, &c})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        QTRY_VERIFY(c.item(QStringLiteral("Anna")) && c.item(QStringLiteral("Ben")));
+        QVERIFY(c.connection().camerasSupported());
+        if (!c.settings().screensTogether)
+            c.screenWindow().togetherRequested(true);
+        const auto anna = a.connection().self()->sessionId, ben = b.connection().self()->sessionId;
+        const auto carla = c.connection().self()->sessionId;
+
+        // The button turns the camera on; others see it in the list, but nothing opens by itself.
+        auto* button = a.get<QPushButton>("camera");
+        QVERIFY(button->isVisible() && button->isEnabled());
+        button->click();
+        QVERIFY(a.connection().cameraOn());
+        QVERIFY(a.cameraCapture().running());
+        QTRY_VERIFY(!c.item(QStringLiteral("Anna"))->icon(2).isNull());
+        QVERIFY(c.item(QStringLiteral("Ben"))->icon(2).isNull());
+        QVERIFY(!c.meetingWindow());
+
+        // A click on the camera in the list shows the cameras of the channel.
+        auto* tree = c.get<QTreeWidget>("tree");
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                          {tree->header()->sectionViewportPosition(2) + tree->header()->sectionSize(2) / 2,
+                           tree->visualItemRect(c.item(QStringLiteral("Anna"))).center().y()});
+        auto* meeting = c.meetingWindow();
+        QVERIFY(meeting && meeting->isVisible());
+        QTRY_VERIFY(meeting->shown() == std::vector<std::uint32_t>{anna});
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().cameraWatchers().contains(carla), 10000);
+        // The test picture has a red corner, so it arrives the right way round.
+        const auto red = [](const QImage& p) {
+            if (p.isNull())
+                return false;
+            const auto seen = p.pixelColor(p.width() / 30, p.height() / 20);
+            return seen.red() > 200 && seen.green() < 60 && seen.blue() < 60;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(red(meeting->picture(anna)), 15000);
+
+        // Whoever spoke last is large, unless somebody was clicked.
+        b.get<QPushButton>("camera")->click();
+        QTRY_COMPARE(meeting->shown().size(), 2u);
+        meeting->setSpeaking({ben});
+        QCOMPARE(meeting->large(), std::optional{ben});
+        meeting->setSpeaking({anna});
+        QCOMPARE(meeting->large(), std::optional{anna});
+        auto tiles = meeting->tiles();
+        QCOMPARE(tiles.size(), 2u);
+        QVERIFY(tiles[1].top() > tiles[0].bottom());
+        QVERIFY(qAbs(tiles[1].center().x() - meeting->width() / 2) <= 2);
+        QTest::mouseClick(meeting, Qt::LeftButton, {}, tiles[1].center());
+        QCOMPARE(meeting->large(), std::optional{ben});
+        meeting->setSpeaking({anna});
+        QCOMPARE(meeting->large(), std::optional{ben});
+        QTRY_VERIFY_WITH_TIMEOUT(red(meeting->picture(ben)) && red(meeting->picture(anna)), 15000);
+        picture(*meeting, QStringLiteral("30-meeting"));
+        // Who does not fit is not received at all.
+        const auto size = meeting->size();
+        meeting->setMinimumSize(0, 0);
+        meeting->resize(100, 300);
+        QCOMPARE(meeting->smallRoom(), 0);
+        QVERIFY(meeting->shown() == std::vector<std::uint32_t>{ben});
+        QTRY_VERIFY(c.connection().cameras() == std::vector<std::uint32_t>{ben});
+        QTRY_VERIFY(!a.connection().cameraWatchers().contains(carla));
+        meeting->resize(size);
+        QTRY_VERIFY(c.connection().cameras().size() == 2);
+        QTest::keyClick(meeting, Qt::Key_Escape);
+        QVERIFY(!meeting->pinned());
+
+        // Over a shared screen in a corner, as chosen, also without the window of the cameras.
+        meeting->close();
+        QTRY_VERIFY(c.connection().cameras().empty());
+        // Also not when somebody else turns theirs on meanwhile.
+        b.get<QPushButton>("camera")->click();
+        b.get<QPushButton>("camera")->click();
+        QTRY_VERIFY(b.connection().cameraOn());
+        QTest::qWait(300);
+        QVERIFY(c.connection().cameras().empty());
+        a.connection().startSharing({});
+        QTRY_VERIFY(c.connection().mayWatch(*a.connection().self()));
+        c.connection().watch(anna);
+        QImage desk{640, 360, QImage::Format_RGB32};
+        desk.fill(QColor{60, 90, 220});
+        const auto submit = [&] {
+            a.connection().screen().submit(desk.constBits(), static_cast<std::size_t>(desk.bytesPerLine()),
+                                           desk.width(), desk.height());
+            return true;
+        };
+        auto& window = c.screenWindow();
+        QTRY_VERIFY_WITH_TIMEOUT(submit() && !window.picture(anna).isNull() && window.showsCamera(anna), 15000);
+        QVERIFY(c.connection().cameras() == std::vector<std::uint32_t>{anna});
+        auto corner = window.cameraRect(anna);
+        QVERIFY(!corner.isEmpty());
+        QVERIFY(corner.left() > window.width() / 2 && corner.top() > window.tiles()[0].center().y());
+        Q_EMIT window.pipRequested(Settings::Corner::TopLeft, true, false);
+        const auto moved = window.cameraRect(anna);
+        QVERIFY(moved.right() < window.width() / 2 && moved.bottom() < window.tiles()[0].center().y());
+        QVERIFY(moved.width() > corner.width());
+        QCOMPARE(c.settings().pipCorner, Settings::Corner::TopLeft);
+        picture(window, QStringLiteral("31-camera-over-screen"));
+        Q_EMIT window.pipRequested(Settings::Corner::TopLeft, true, true);
+        QVERIFY(window.cameraRect(anna).isEmpty());
+        QTRY_VERIFY(c.connection().cameras().empty());
+        Q_EMIT window.pipRequested(Settings::Corner::BottomRight, false, false);
+        QTRY_VERIFY(c.connection().cameras() == std::vector<std::uint32_t>{anna});
+
+        // Turned off, it is gone for everybody.
+        a.get<QPushButton>("camera")->click();
+        QVERIFY(!a.connection().cameraOn());
+        QVERIFY(!a.cameraCapture().running());
+        QTRY_VERIFY(c.item(QStringLiteral("Anna"))->icon(2).isNull());
+        QTRY_VERIFY(c.connection().cameras().empty());
+        QTRY_VERIFY(!window.showsCamera(anna));
+        a.connection().stopSharing();
     }
 
     void shareWindow() {
