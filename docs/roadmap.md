@@ -48,7 +48,7 @@ The order puts technical risk first. Each step should leave something usable.
    - Meeting: the webcams of all who turn theirs on, side by side or one large, as in Teams,
      also in full screen.
    - Picture in picture: while somebody shares a screen, their webcam on top of it. Whoever
-     watches decides how large it is and where it sits, by dragging it.
+     watches chooses one of two sizes and one of the four corners for it.
 10. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
     detection on the whole desktop, trying screens and sound cards for real.
 
