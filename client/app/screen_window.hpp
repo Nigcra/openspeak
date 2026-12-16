@@ -9,6 +9,8 @@
 #include <vector>
 
 class QHBoxLayout;
+class QTimer;
+class QToolButton;
 
 namespace openspeak::app {
 
@@ -74,6 +76,8 @@ private:
     /// A volume control for each screen.
     void buildBar();
     void updateTitle();
+    /// Puts the button back to all the same size on the large screen, while the mouse moves.
+    void placeBack();
     /// The screen under a point, if any.
     std::optional<std::size_t> tileAt(const QPoint& point) const;
 
@@ -88,6 +92,9 @@ private:
     std::optional<std::uint32_t> large_;
     /// The click that began a double click already changed which screen is large.
     bool clickChose_ = false;
+    /// Back to all the same size; shown on the large screen for a while after the mouse moved.
+    QToolButton* back_;
+    QTimer* backTimer_;
     bool sized_ = false;
 };
 

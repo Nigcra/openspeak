@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QScreen>
 #include <QSlider>
+#include <QTimer>
 #include <QToolButton>
 
 #include "app/icons.hpp"
@@ -36,6 +37,47 @@ ScreenWindow::ScreenWindow() {
     barLayout_ = new QHBoxLayout{bar_};
     barLayout_->setContentsMargins(8, 2, 8, 2);
     barLayout_->setSpacing(6);
+
+    back_ = new QToolButton{this};
+    back_->setObjectName("showAll");
+    back_->setText(tr("← Show all"));
+    back_->setToolTip(tr("Show all screens the same size again (Esc)"));
+    back_->setCursor(Qt::PointingHandCursor);
+    back_->setStyleSheet(QStringLiteral(
+        "QToolButton { color: white; background: rgba(0, 0, 0, 170); border: 1px solid rgba(255, 255, 255, 90);"
+        " border-radius: 4px; padding: 3px 8px; }"
+        "QToolButton:hover { background: rgba(60, 60, 60, 220); }"));
+    back_->hide();
+    connect(back_, &QToolButton::clicked, this, [this] { showLarge(std::nullopt); });
+    backTimer_ = new QTimer{this};
+    backTimer_->setSingleShot(true);
+    backTimer_->setInterval(2000);
+    // Out of the way while watching, unless the mouse is on it.
+    connect(backTimer_, &QTimer::timeout, this, [this] {
+        if (back_->underMouse())
+            backTimer_->start();
+        else {
+            back_->hide();
+            update();
+        }
+    });
+}
+
+void ScreenWindow::placeBack() {
+    if (!large_) {
+        back_->hide();
+        backTimer_->stop();
+        return;
+    }
+    const auto rects = tiles();
+    const auto it = std::ranges::find(screens_, *large_, &Screen::sharer);
+    const auto& tile = rects[static_cast<std::size_t>(it - screens_.begin())];
+    back_->adjustSize();
+    back_->move(tile.topLeft() + QPoint{8, 8});
+    back_->show();
+    back_->raise();
+    backTimer_->start();
+    update();
 }
 
 QRect ScreenWindow::area() const {
@@ -139,6 +181,8 @@ void ScreenWindow::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     const int barHeight = bar_->sizeHint().height();
     bar_->setGeometry(0, height() - barHeight, width(), barHeight);
+    if (back_->isVisible())
+        placeBack();
 }
 
 void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together) {
@@ -151,8 +195,10 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
     screens_ = screens;
     pictures_ = std::move(pictures);
     together_ = together;
-    if (large_ && (!shows(*large_) || screens_.size() < 2))
+    if (large_ && (!shows(*large_) || screens_.size() < 2)) {
         large_.reset();
+        placeBack();
+    }
     buildBar();
     if (screens_.empty()) {
         hide();
@@ -308,6 +354,7 @@ void ScreenWindow::keyPressEvent(QKeyEvent* event) {
 void ScreenWindow::showLarge(std::optional<std::uint32_t> sharer) {
     large_ = sharer && shows(*sharer) && screens_.size() > 1 ? sharer : std::nullopt;
     setCursor(Qt::ArrowCursor);
+    placeBack();
     update();
 }
 
@@ -338,6 +385,8 @@ void ScreenWindow::mouseMoveEvent(QMouseEvent* event) {
     const auto tile = tileAt(event->position().toPoint());
     const bool choosable = screens_.size() > 1 && tile && screens_[*tile].sharer != large_;
     setCursor(choosable ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    if (large_)
+        placeBack();
     QWidget::mouseMoveEvent(event);
 }
 
@@ -379,7 +428,11 @@ void ScreenWindow::paintEvent(QPaintEvent*) {
         if (screens_.size() > 1) {
             const auto name = screens_[i].nickname;
             const QRect label = painter.fontMetrics().boundingRect(name).adjusted(-6, -3, 6, 3);
-            const QRect placed = label.translated(tile.topLeft() - label.topLeft() + QPoint{8, 8});
+            // Beside the button back, while it is there.
+            const bool beside = back_->isVisible() && large_ && screens_[i].sharer == *large_;
+            const QPoint corner = beside ? back_->geometry().topRight() + QPoint{8, (back_->height() - label.height()) / 2}
+                                         : tile.topLeft() + QPoint{8, 8};
+            const QRect placed = label.translated(corner - label.topLeft());
             painter.fillRect(placed, QColor{0, 0, 0, 160});
             painter.setPen(Qt::white);
             painter.drawText(placed, Qt::AlignCenter, name);

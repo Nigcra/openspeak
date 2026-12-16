@@ -659,6 +659,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 <context>
     <name>openspeak::app::ScreenWindow</name>
     <message>
+        <source>← Show all</source>
+        <translation>← Alle anzeigen</translation>
+    </message>
+    <message>
+        <source>Show all screens the same size again (Esc)</source>
+        <translation>Wieder alle Bildschirme gleich groß anzeigen (Esc)</translation>
+    </message>
+    <message>
         <source>Sound of the screen off</source>
         <translation>Ton des Bildschirms aus</translation>
     </message>

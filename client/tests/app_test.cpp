@@ -6,6 +6,7 @@
 // (light, dark). With OPENSPEAK_CAPTURE set it briefly shows a window and captures that.
 
 #include <QApplication>
+#include <QMouseEvent>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QComboBox>
@@ -1320,7 +1321,6 @@ private Q_SLOTS:
         QVERIFY(big.width() * big.height() > 8 * small.width() * small.height());
         QVERIFY(small.top() > big.bottom());
         QVERIFY(qAbs(small.center().x() - window.width() / 2) <= 2);
-        picture(window, QStringLiteral("28-one-large"));
         QTest::mouseClick(&window, Qt::LeftButton, {}, small.center());
         QCOMPARE(window.large(), std::optional{anna});
         // Clicking the large one changes nothing; Escape shows all the same size again.
@@ -1328,6 +1328,20 @@ private Q_SLOTS:
         QCOMPARE(window.large(), std::optional{anna});
         QTest::keyClick(&window, Qt::Key_Escape);
         QVERIFY(!window.large());
+        // So does the button on the large one, which shows while the mouse moves and goes away after.
+        auto* back = window.findChild<QToolButton*>("showAll");
+        QVERIFY(back && back->isHidden());
+        QTest::mouseClick(&window, Qt::LeftButton, {}, tiles[static_cast<std::size_t>(index(ben))].center());
+        QVERIFY(back->isVisible());
+        picture(window, QStringLiteral("28-one-large"));
+        QTRY_VERIFY_WITH_TIMEOUT(back->isHidden(), 5000);
+        const QPointF middle = window.rect().center();
+        QMouseEvent moved{QEvent::MouseMove, middle, window.mapToGlobal(middle), Qt::NoButton, {}, {}};
+        QApplication::sendEvent(&window, &moved);
+        QVERIFY(back->isVisible());
+        back->click();
+        QVERIFY(!window.large());
+        QVERIFY(back->isHidden());
 
         // Each in a window of its own, and closing one ends only that.
         c.screenWindow().togetherRequested(false);

@@ -3,6 +3,11 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.8
+
+- **Zurück-Knopf:** In der Ansicht mit einem großen Stream gibt es oben links „← Alle anzeigen“.
+  Der Knopf erscheint, wenn du die Maus bewegst, und blendet sich nach zwei Sekunden wieder aus.
+
 ## 0.1.7
 
 - **Servernamen in der Liste:** Die zuletzt benutzten Server stehen jetzt als „Name (Adresse)“
