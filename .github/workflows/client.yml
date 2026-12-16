@@ -1,5 +1,5 @@
-# Client on Linux and Windows. In private repositories a minute on Windows costs twice as
-# much, so Windows runs for pull requests, version tags and on demand only.
+# The Windows client, on every change. The Linux client is on hold until the Windows client is
+# finished, so it is built only when started by hand with "linux" ticked.
 name: Client
 on:
   push:
@@ -21,6 +21,11 @@ on:
       - scripts/*-installer.ps1
       - .github/workflows/client.yml
   workflow_dispatch:
+    inputs:
+      linux:
+        description: Also build and test the Linux client
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && github.ref_type != 'tag' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2022"]') }}
+        os: ${{ fromJSON(inputs.linux && '["windows-2022", "ubuntu-24.04"]' || '["windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:

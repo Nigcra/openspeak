@@ -211,8 +211,9 @@ the bot's key once. [docs/bots.md](docs/bots.md) shows how to write one.
 cd server && cargo test                 # includes real WebRTC sessions
 ```
 
-[GitHub Actions](.github/workflows) runs these tests as well: server and web interface on Linux,
-the client on Linux and, for pull requests, version tags and on demand, on Windows.
+[GitHub Actions](.github/workflows) runs these tests as well: server, web interface, bots and the
+Docker image on Linux, the client with its installer on Windows. The Linux client is on hold and
+is built only when the Client workflow is started by hand with "linux" ticked.
 
 Tests with a database run against SQLite, and against PostgreSQL as well if
 `OPENSPEAK_TEST_DATABASE_URL` is set, see `server/crates/server/tests/database.rs`.
