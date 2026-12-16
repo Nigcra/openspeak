@@ -1,0 +1,155 @@
+//! Every connection from another machine is encrypted with the certificate the server made for
+//! itself. Clients from before that, which knock without, learn which version to update to.
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use common::{WAIT, start_server_config};
+use futures_util::StreamExt;
+use openspeak_protocol::{ENCRYPTED_CLIENT, ErrorCode, ServerMessage, decode};
+use openspeak_server::detect_ip;
+use openspeak_server::tls::{Identity, Tls};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::client::danger::{
+    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+};
+use tokio_rustls::rustls::crypto::{self, CryptoProvider};
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use tokio_rustls::rustls::{ClientConfig, DigitallySignedStruct, Error, SignatureScheme};
+use tokio_tungstenite::tungstenite::Message;
+
+/// A server with a certificate, and where it is: on loopback and on this machine's network
+/// address, if it has one.
+async fn start() -> (Identity, SocketAddr, Option<SocketAddr>) {
+    let identity = Identity::make(None).unwrap();
+    let tls = Tls::new(&identity, false).await.unwrap();
+    let local = start_server_config(None, None, |config| config.tls = Some(tls)).await;
+    let ip = detect_ip().await;
+    let remote =
+        (!ip.is_loopback() && !ip.is_unspecified()).then(|| SocketAddr::new(ip, local.port()));
+    if remote.is_none() {
+        eprintln!("no network address here: only tests from this machine");
+    }
+    (identity, local, remote)
+}
+
+async fn first_message(url: String) -> Option<ServerMessage> {
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    loop {
+        match timeout(WAIT, ws.next()).await.expect("server went silent")?.ok()? {
+            Message::Text(text) => return Some(decode(&text).unwrap()),
+            Message::Close(_) => return None,
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn old_clients_from_elsewhere_learn_which_version_encrypts() {
+    let (_, local, remote) = start().await;
+    // Tests and tools on the same machine may go without.
+    let here = first_message(format!("ws://{local}/ws")).await;
+    assert!(matches!(here, Some(ServerMessage::Challenge { .. })), "{here:?}");
+
+    let Some(remote) = remote else { return };
+    let Some(ServerMessage::Error { code, client, .. }) =
+        first_message(format!("ws://{remote}/ws")).await
+    else {
+        panic!("expected an error");
+    };
+    assert_eq!(code, ErrorCode::UnsupportedVersion);
+    assert_eq!(client.as_deref(), Some(ENCRYPTED_CLIENT));
+}
+
+#[tokio::test]
+async fn browsers_from_elsewhere_go_on_to_https() {
+    let (_, _, remote) = start().await;
+    let Some(remote) = remote else { return };
+    let mut stream = TcpStream::connect(remote).await.unwrap();
+    let request =
+        "GET /admin/?x=1 HTTP/1.1\r\nHost: voice.example:9870\r\nConnection: close\r\n\r\n";
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    timeout(WAIT, stream.read_to_string(&mut answer)).await.unwrap().unwrap();
+    let answer = answer.to_ascii_lowercase();
+    assert!(answer.starts_with("http/1.1 308"), "{answer}");
+    assert!(answer.contains("location: https://voice.example:9870/admin/?x=1"), "{answer}");
+}
+
+/// Takes any certificate and remembers it, as clients do before they compare its key.
+#[derive(Debug)]
+struct Remember {
+    seen: Arc<Mutex<Option<Vec<u8>>>>,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Remember {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        *self.seen.lock().unwrap() = Some(end_entity.to_vec());
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        let algorithms = &self.provider.signature_verification_algorithms;
+        crypto::verify_tls12_signature(message, cert, dss, algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        let algorithms = &self.provider.signature_verification_algorithms;
+        crypto::verify_tls13_signature(message, cert, dss, algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[tokio::test]
+async fn encrypted_clients_get_in_with_the_certificate_of_the_server() {
+    let (identity, local, remote) = start().await;
+    let provider = Arc::new(crypto::aws_lc_rs::default_provider());
+    for address in [Some(local), remote].into_iter().flatten() {
+        let seen = Arc::new(Mutex::new(None));
+        let verifier = Remember { seen: seen.clone(), provider: provider.clone() };
+        let config = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        let tcp = TcpStream::connect(address).await.unwrap();
+        let name = ServerName::from(address.ip());
+        let tls = TlsConnector::from(Arc::new(config)).connect(name, tcp).await.unwrap();
+        let url = format!("wss://{address}/ws");
+        let (mut ws, _) = tokio_tungstenite::client_async(url, tls).await.unwrap();
+        let first = loop {
+            if let Message::Text(text) = timeout(WAIT, ws.next()).await.unwrap().unwrap().unwrap() {
+                break decode(&text).unwrap();
+            }
+        };
+        assert!(matches!(first, Some(ServerMessage::Challenge { .. })), "{first:?}");
+        assert_eq!(seen.lock().unwrap().as_deref(), Some(identity.certificate.as_slice()));
+    }
+}

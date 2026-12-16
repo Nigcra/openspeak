@@ -9,6 +9,10 @@ rule_files:
 
 scrape_configs:
   - job_name: openspeak
+    # The server encrypts with a certificate it made for itself, which no authority signed.
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
     authorization:
       credentials_file: /prometheus/token
     static_configs:

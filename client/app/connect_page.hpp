@@ -41,7 +41,6 @@ Q_SIGNALS:
 private:
     void submit();
     void updateHints();
-    void chooseCertificate();
     /// Puts the address of the chosen server into the fields.
     void choose(int row);
     void toggleFavorite();
@@ -51,11 +50,6 @@ private:
     QLineEdit* host_;
     QLineEdit* nickname_;
     QLineEdit* password_;
-    QCheckBox* encrypted_;
-    QLabel* hint_;
-    QLabel* certificate_;
-    QPushButton* chooseCertificate_;
-    QPushButton* clearCertificate_;
     QLabel* error_;
     QPushButton* button_;
     QWidget* form_;
@@ -64,7 +58,9 @@ private:
     QPushButton* remove_;
     QWidget* serverBox_;
     QList<SavedServer> servers_;
-    QString caFile_;
+    /// Of the address in the field, as the chosen server or a link has it.
+    bool encrypted_ = true;
+    QString fingerprint_;
     bool connecting_ = false;
 };
 

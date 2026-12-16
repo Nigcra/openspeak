@@ -56,6 +56,7 @@ services:
       OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:?is missing in .env}
       OPENSPEAK_NAME: ${OPENSPEAK_NAME:-OpenSpeak}
       OPENSPEAK_METRICS_TOKEN: ${OPENSPEAK_METRICS_TOKEN:-}
+      # The server encrypts with a certificate it makes for itself. One of an authority instead:
       # OPENSPEAK_TLS_CERT: /tls/cert.pem
       # OPENSPEAK_TLS_KEY: /tls/key.pem
     volumes:

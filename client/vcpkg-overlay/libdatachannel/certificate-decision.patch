@@ -1,0 +1,128 @@
+--- a/include/rtc/configuration.hpp
++++ b/include/rtc/configuration.hpp
+@@ -11,6 +11,7 @@
+ 
+ #include "common.hpp"
+ 
++#include <functional>
+ #include <vector>
+ 
+ namespace rtc {
+@@ -109,6 +110,10 @@ struct WebSocketConfiguration {
+ 	optional<string> keyPemFile;
+ 	optional<string> keyPemPass;
+ 	optional<size_t> maxMessageSize;
++	// OpenSpeak: decides about the server's certificate, once per connection. Gets it in DER and
++	// whether the usual checks trust it (certificate authority and host name); the connection
++	// goes on only if it returns true. Replaces those checks, with or without a host name.
++	std::function<bool(const binary &certificate, bool trusted)> verifyCertificate;
+ };
+ 
+ struct WebSocketServerConfiguration {
+--- a/src/impl/tlstransport.cpp
++++ b/src/impl/tlstransport.cpp
+@@ -622,7 +622,12 @@ TlsTransport::TlsTransport(variant<shared_ptr<TcpTransport>, shared_ptr<HttpProx
+ 
+ 		SSL_set_ex_data(mSsl, TransportExIndex, this);
+ 
+-		if (mIsClient && mHost) {
++		// OpenSpeak: an IP address is checked as one, and not sent as a server name, which
++		// may only be a DNS name.
++		if (mIsClient && mHost && !mHost->empty() &&
++		    X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(mSsl), mHost->c_str()) == 1) {
++			PLOG_VERBOSE << "Checking the certificate for the IP address " << *mHost;
++		} else if (mIsClient && mHost && !mHost->empty()) {
+ 			SSL_set_hostflags(mSsl, 0);
+ #if OPENSSL_VERSION_NUMBER >= 0x40000000
+ 			openssl::check(SSL_set1_dnsname(mSsl, mHost->c_str()), "Failed to set SSL dnsname");
+--- a/src/impl/verifiedtlstransport.cpp
++++ b/src/impl/verifiedtlstransport.cpp
+@@ -17,8 +17,10 @@ static const string PemBeginCertificateTag = "-----BEGIN CERTIFICATE-----";
+ 
+ VerifiedTlsTransport::VerifiedTlsTransport(
+     variant<shared_ptr<TcpTransport>, shared_ptr<HttpProxyTransport>> lower, string host,
+-    certificate_ptr certificate, state_callback callback, [[maybe_unused]] optional<string> cacert)
+-    : TlsTransport(std::move(lower), std::move(host), std::move(certificate), std::move(callback)) {
++    certificate_ptr certificate, state_callback callback, [[maybe_unused]] optional<string> cacert,
++    std::function<bool(const binary &, bool)> verifier)
++    : TlsTransport(std::move(lower), std::move(host), std::move(certificate), std::move(callback)),
++      mVerifier(std::move(verifier)) {
+ 
+ 	PLOG_DEBUG << "Setting up TLS certificate verification";
+ 
+@@ -63,9 +65,35 @@ VerifiedTlsTransport::VerifiedTlsTransport(
+ #endif
+ 	SSL_set_verify(mSsl, SSL_VERIFY_PEER, NULL);
+ 	SSL_set_verify_depth(mSsl, 4);
++	if (mVerifier)
++		SSL_CTX_set_cert_verify_callback(mCtx, VerifyCallback, this);
+ #endif
+ }
+ 
++#if !USE_GNUTLS && !USE_MBEDTLS
++int VerifiedTlsTransport::VerifyCallback(X509_STORE_CTX *ctx, void *arg) {
++	auto *transport = static_cast<VerifiedTlsTransport *>(arg);
++	// The usual checks, with the host name the transport set, only to learn their result
++	bool trusted = X509_verify_cert(ctx) == 1;
++	X509 *leaf = X509_STORE_CTX_get0_cert(ctx);
++	int length = leaf ? i2d_X509(leaf, nullptr) : 0;
++	if (length <= 0)
++		return 0;
++	binary der(length);
++	auto *out = reinterpret_cast<unsigned char *>(der.data());
++	i2d_X509(leaf, &out);
++	try {
++		if (!transport->mVerifier(der, trusted))
++			return 0;
++	} catch (const std::exception &e) {
++		PLOG_WARNING << "Certificate check failed: " << e.what();
++		return 0;
++	}
++	X509_STORE_CTX_set_error(ctx, X509_V_OK);
++	return 1;
++}
++#endif
++
+ VerifiedTlsTransport::~VerifiedTlsTransport() {
+ 	stop();
+ #if USE_MBEDTLS
+--- a/src/impl/verifiedtlstransport.hpp
++++ b/src/impl/verifiedtlstransport.hpp
+@@ -19,10 +19,15 @@ class VerifiedTlsTransport final : public TlsTransport {
+ public:
+ 	VerifiedTlsTransport(variant<shared_ptr<TcpTransport>, shared_ptr<HttpProxyTransport>> lower,
+ 	                     string host, certificate_ptr certificate, state_callback callback,
+-	                     optional<string> cacert);
++	                     optional<string> cacert,
++	                     std::function<bool(const binary &, bool)> verifier = {});
+ 	~VerifiedTlsTransport();
+ 
+ private:
++	std::function<bool(const binary &, bool)> mVerifier;
++#if !USE_GNUTLS && !USE_MBEDTLS
++	static int VerifyCallback(X509_STORE_CTX *ctx, void *arg);
++#endif
+ #if USE_MBEDTLS
+ 	mbedtls_x509_crt mCaCert;
+ #endif
+--- a/src/impl/websocket.cpp
++++ b/src/impl/websocket.cpp
+@@ -369,13 +369,15 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
+ 				});
+ 		};
+ 
+-		bool verify = mHostname.has_value() && !config.disableTlsVerification;
++		bool verify = (mHostname.has_value() && !config.disableTlsVerification) ||
++		              config.verifyCertificate;
+ 
+ 		shared_ptr<TlsTransport> transport;
+ 		if (verify)
+-			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value(),
++			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value_or(""),
+ 			                                                   mCertificate, stateChangeCallback,
+-			                                                   config.caCertificatePemFile);
++			                                                   config.caCertificatePemFile,
++			                                                   config.verifyCertificate);
+ 		else
+ 			transport =
+ 			    std::make_shared<TlsTransport>(lower, mHostname, mCertificate, stateChangeCallback);

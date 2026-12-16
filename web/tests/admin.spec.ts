@@ -384,7 +384,7 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await open(page, "Overview");
   await heading(page, "Kellerbande");
   // The tests run without TLS, so the link says so.
-  await expect(page.getByRole("link", { name: /^openspeak:\/\/127\.0\.0\.1:\d+\?tls=0$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^openspeak:\/\/127\.0\.0\.1:\d+\?tls=0#[A-Za-z0-9_-]{43}$/ })).toBeVisible();
   await open(page, "Server");
   await serverName.fill("Test <b>server</b>");
   await page.locator("form").filter({ has: serverName }).getByRole("button", { name: "Save" }).click();

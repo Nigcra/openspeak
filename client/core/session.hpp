@@ -120,7 +120,10 @@ struct FilePeer {
 enum class CloseReason {
     Refused,           ///< The server did not let us in or threw us out; `code` says why.
     Unreachable,
-    Untrusted,         ///< TLS failed, usually because of the certificate.
+    /// No secure connection. `code` says why if it is the certificate: "unknown_certificate"
+    /// before we trust one, "certificate_changed" for another key than the one we trust, and
+    /// "certificate_not_public" for one of the server's own where an authority signed it before.
+    Untrusted,
     ProtocolMismatch,
     VoiceFailed,       ///< Signaling works, but the UDP connection does not.
     ServerClosed,
@@ -131,7 +134,16 @@ struct Closed {
     std::string code;     ///< Error code of the protocol if refused.
     std::string message;  ///< English description.
     std::string client;   ///< The oldest client version the server takes, if it said so.
+    /// Of the key in the certificate that was not trusted, see keyFingerprint().
+    std::string fingerprint;
 };
+
+/// What Session::Config::trustedKey says for certificates an authority signed for the name.
+inline constexpr const char* kPublicCertificate = "public";
+
+/// What identifies a server: SHA-256 of the public key in its certificate (DER), in Base64 for
+/// URLs, as servers show it. Empty if it is no certificate.
+std::string keyFingerprint(const std::vector<std::byte>& certificate);
 
 /// Called on network threads, one call at a time. Implementations must not block
 /// and must not destroy the session.
@@ -180,20 +192,26 @@ public:
         std::string password;
         /// The password belongs to the account called `nickname`, not to the server.
         bool account = false;
-        /// PEM file with the certificate authority of a self-signed server.
-        std::optional<std::string> caFile;
+        /// The certificate we trust: the keyFingerprint() of the one the server made for itself,
+        /// kPublicCertificate for any an authority signed for its name, or empty if we have not
+        /// trusted one yet. ws:// only goes to this computer and needs none.
+        std::string trustedKey;
         /// Who we are. Servers only let in profiles, accounts and bots.
         std::optional<Profile> profile;
     };
 
     /// Connects in the background. Engines and listener must outlive the session. Without
     /// `screen`, screens are neither sent nor received.
-    /// Throws std::invalid_argument if the URL makes no sense.
+    /// Throws std::invalid_argument if the URL makes no sense, or is unencrypted to elsewhere.
     Session(Config config, AudioEngine& engine, SessionListener& listener,
             ScreenEngine* screen = nullptr, ScreenSound* sound = nullptr);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
+
+    /// What Config::trustedKey should be next time: kPublicCertificate or the fingerprint of
+    /// the key the server showed. Empty before it showed one, and on ws://.
+    std::string certificate() const;
 
     void join(std::uint32_t channelId);
     /// Being away moves us to the AFK channel, if the server has one, and back afterwards.

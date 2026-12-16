@@ -54,7 +54,7 @@ pub struct Store {
 /// Everything in the database, for `GET /backup` and `POST /restore`. The same for SQLite and
 /// PostgreSQL, so that it also moves a server from one to the other. Times are seconds since
 /// 1970, keys and hashes Base64.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Backup {
     /// Always 1 so far.
@@ -69,14 +69,14 @@ pub struct Backup {
     pub audit_log: Vec<BackupAudit>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupGroup {
     pub id: i32,
     pub name: String,
     pub name_key: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupAccount {
     pub id: i32,
     pub name: String,
@@ -92,7 +92,7 @@ pub struct BackupAccount {
     pub groups: Vec<i32>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupChannel {
     pub id: i32,
     pub name: String,
@@ -101,7 +101,7 @@ pub struct BackupChannel {
     pub afk: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupRule {
     pub group_id: Option<i32>,
     pub account_id: Option<i32>,
@@ -110,7 +110,7 @@ pub struct BackupRule {
     pub allow: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupBan {
     pub id: i32,
     pub name: String,
@@ -121,7 +121,7 @@ pub struct BackupBan {
     pub expires_at: Option<i64>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupAudit {
     pub id: i64,
     pub at: i64,
@@ -432,6 +432,44 @@ impl Store {
         self.server_id.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The server's own certificate: the one kept here, renewed with the same key when it is
+    /// due, or a new one at the first start.
+    pub async fn tls_identity(&self) -> anyhow::Result<crate::tls::Identity> {
+        use crate::tls::Identity;
+        let decide = |kept: Option<Identity>| -> anyhow::Result<Option<Identity>> {
+            Ok(match kept {
+                Some(identity) if !identity.due() => None,
+                Some(identity) => Some(Identity::make(Some(&identity.key))?),
+                None => Some(Identity::make(None)?),
+            })
+        };
+        // In one transaction, so that servers sharing a database end up with the same one.
+        let settings = match &self.db {
+            Db::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                pg::lock(&mut tx).await?;
+                let kept = Identity::from_settings(&pg::settings_with(&mut tx, "tls.").await?);
+                if let Some(new) = decide(kept)? {
+                    pg::put_settings(&mut tx, &new.to_settings()).await?;
+                }
+                let settings = pg::settings_with(&mut tx, "tls.").await?;
+                tx.commit().await?;
+                settings
+            }
+            Db::Sqlite(pool) => {
+                let mut tx = pool.begin_with(WRITE).await?;
+                let kept = Identity::from_settings(&lite::settings_with(&mut tx, "tls.").await?);
+                if let Some(new) = decide(kept)? {
+                    lite::put_settings(&mut tx, &new.to_settings()).await?;
+                }
+                let settings = lite::settings_with(&mut tx, "tls.").await?;
+                tx.commit().await?;
+                settings
+            }
+        };
+        Identity::from_settings(&settings).context("the certificate in the database is damaged")
+    }
+
     /// Everything in the database, as one consistent picture.
     pub async fn backup(&self) -> Result<Backup, sqlx::Error> {
         match &self.db {
@@ -464,6 +502,19 @@ impl Store {
             tracing::error!("cannot keep the state before the restore in {}: {e}", path.display());
             refuse(ErrorCode::Unavailable, "cannot keep the state before the restore")
         })?;
+        // A backup from before servers had certificates keeps the one there is.
+        let merged;
+        let backup = if backup.settings.contains_key(crate::tls::KEY) {
+            backup
+        } else {
+            let mut with = backup.clone();
+            for (name, value) in before.settings.iter().filter(|(name, _)| name.starts_with("tls."))
+            {
+                with.settings.insert(name.clone(), value.clone());
+            }
+            merged = with;
+            &merged
+        };
         let change = Change::Restore { saved_as: name.clone() };
         let restored = self.restore_now(actor, backup, &change).await;
         let access = match restored {

@@ -8,7 +8,8 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, DecodeError, ErrorCode, OLDEST_CLIENT, ServerMessage, SessionId, decode, encode,
+    ClientMessage, DecodeError, ENCRYPTED_CLIENT, ErrorCode, OLDEST_CLIENT, ServerMessage,
+    SessionId, decode, encode,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
@@ -253,6 +254,18 @@ async fn write(
         }
     }
     let _ = timeout(SEND_TIMEOUT, sink.close()).await;
+}
+
+/// Clients from before 0.1.6 knock without encryption. They learn which version encrypts, and
+/// offer it as an update.
+pub async fn refuse_unencrypted(mut socket: WebSocket) {
+    let refusal = ServerMessage::Error {
+        code: ErrorCode::UnsupportedVersion,
+        message: "this server only takes encrypted connections".to_owned(),
+        client: Some(ENCRYPTED_CLIENT.to_owned()),
+    };
+    let _ = timeout(SEND_TIMEOUT, socket.send(Message::Text(encode(&refusal).into()))).await;
+    let _ = timeout(SEND_TIMEOUT, socket.close()).await;
 }
 
 fn refused(refusal: Refusal) -> ServerMessage {

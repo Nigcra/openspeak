@@ -9,6 +9,9 @@ vcpkg_from_github(
         uwp-warnings.patch
         # OpenSpeak: upstream silently skips certificate verification on Windows.
         windows-tls-verification.patch
+        # OpenSpeak: the client decides about the server's certificate itself, to remember
+        # self-made ones, and checks IP addresses as such.
+        certificate-decision.patch
 )
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS

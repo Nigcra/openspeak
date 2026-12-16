@@ -1,0 +1,263 @@
+//! The certificate a server makes for itself, so that every connection is encrypted without
+//! anyone having to set one up. Clients remember its key on the first connection, or take it
+//! from a link, so it is the key that counts: renewals keep it.
+
+use aws_lc_rs::digest::{SHA256, digest};
+use axum::http::Request;
+use axum_server::accept::Accept;
+use axum_server::tls_rustls::RustlsConfig;
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::{Arc, RwLock};
+use std::task::{Context, Poll};
+use time::{Duration, OffsetDateTime};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
+use tokio_util::either::Either;
+use tower_service::Service;
+
+/// Names of the settings it is kept in, and so also in backups.
+pub const KEY: &str = "tls.key";
+pub const CERTIFICATE: &str = "tls.certificate";
+pub const UNTIL: &str = "tls.until";
+
+/// How long a certificate is valid. Clients check the key, not the dates.
+const VALID: Duration = Duration::days(3650);
+/// Renewed this long before it ends.
+const RENEW_BEFORE: Duration = Duration::days(365);
+
+/// A key in PKCS#8 and a certificate for it, both DER.
+#[derive(Clone)]
+pub struct Identity {
+    pub key: Vec<u8>,
+    pub certificate: Vec<u8>,
+    /// Seconds since 1970.
+    pub until: i64,
+}
+
+impl Identity {
+    /// A new key and certificate, or a new certificate for `key`.
+    pub fn make(key: Option<&[u8]>) -> anyhow::Result<Self> {
+        let pair = match key {
+            Some(der) => KeyPair::try_from(der)?,
+            None => KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?,
+        };
+        let mut params =
+            CertificateParams::new(vec!["openspeak".to_owned(), "localhost".to_owned()])?;
+        let mut name = DistinguishedName::new();
+        name.push(DnType::CommonName, "OpenSpeak");
+        params.distinguished_name = name;
+        let now = OffsetDateTime::now_utc();
+        params.not_before = now - Duration::days(1);
+        params.not_after = now + VALID;
+        let certificate = params.self_signed(&pair)?;
+        Ok(Self {
+            key: pair.serialize_der(),
+            certificate: certificate.der().to_vec(),
+            until: params.not_after.unix_timestamp(),
+        })
+    }
+
+    /// From the settings, if all of it is there and fits together.
+    pub fn from_settings(settings: &BTreeMap<String, String>) -> Option<Self> {
+        let key = STANDARD.decode(settings.get(KEY)?).ok()?;
+        let certificate = STANDARD.decode(settings.get(CERTIFICATE)?).ok()?;
+        let until = settings.get(UNTIL)?.parse().ok()?;
+        KeyPair::try_from(key.as_slice()).ok()?;
+        public_key_in(&certificate)?;
+        Some(Self { key, certificate, until })
+    }
+
+    pub fn to_settings(&self) -> [(&'static str, String); 3] {
+        [
+            (KEY, STANDARD.encode(&self.key)),
+            (CERTIFICATE, STANDARD.encode(&self.certificate)),
+            (UNTIL, self.until.to_string()),
+        ]
+    }
+
+    /// Whether the certificate ends within a year, so that a new one is due.
+    pub fn due(&self) -> bool {
+        self.until < (OffsetDateTime::now_utc() + RENEW_BEFORE).unix_timestamp()
+    }
+
+    /// What clients compare: SHA-256 of the public key exactly as it is in the certificate,
+    /// Base64 for URLs. Renewals keep it.
+    pub fn fingerprint(&self) -> String {
+        let key = public_key_in(&self.certificate).expect("made here or checked when read");
+        URL_SAFE_NO_PAD.encode(digest(&SHA256, key))
+    }
+}
+
+/// Where a DER element at `at` has its content, and where it ends.
+fn element(der: &[u8], at: usize) -> Option<(usize, usize)> {
+    let first = *der.get(at + 1)?;
+    let mut start = at + 2;
+    let length = if first & 0x80 == 0 {
+        usize::from(first)
+    } else {
+        let count = usize::from(first & 0x7f);
+        let bytes = der.get(start..start + count)?;
+        start += count;
+        bytes.iter().fold(0usize, |n, b| (n << 8) | usize::from(*b))
+    };
+    let end = start.checked_add(length)?;
+    (end <= der.len()).then_some((start, end))
+}
+
+/// The SubjectPublicKeyInfo of a certificate, as clients hash it.
+fn public_key_in(certificate: &[u8]) -> Option<&[u8]> {
+    let (tbs, _) = element(certificate, 0)?;
+    let (mut at, _) = element(certificate, tbs)?;
+    // The version, if it is there.
+    if certificate.get(at) == Some(&0xa0) {
+        at = element(certificate, at)?.1;
+    }
+    // Serial number, signature, issuer, validity, subject.
+    for _ in 0..5 {
+        at = element(certificate, at)?.1;
+    }
+    certificate.get(at..element(certificate, at)?.1)
+}
+
+/// The certificate a server presents and the fingerprint of its key.
+pub struct Tls {
+    config: RustlsConfig,
+    /// Only for certificates the server made: others are from an authority clients trust.
+    fingerprint: RwLock<Option<String>>,
+    /// Made by the server and kept in its database, rather than files someone gave it.
+    pub own: bool,
+}
+
+impl Tls {
+    pub async fn new(identity: &Identity, own: bool) -> io::Result<Arc<Self>> {
+        let config =
+            RustlsConfig::from_der(vec![identity.certificate.clone()], identity.key.clone())
+                .await?;
+        Ok(Arc::new(Self { config, fingerprint: RwLock::new(Some(identity.fingerprint())), own }))
+    }
+
+    /// From PEM files, such as those of Let's Encrypt.
+    pub async fn from_files(
+        certificate: &std::path::Path,
+        key: &std::path::Path,
+    ) -> anyhow::Result<Arc<Self>> {
+        let config = RustlsConfig::from_pem_file(certificate, key).await?;
+        Ok(Arc::new(Self { config, fingerprint: RwLock::new(None), own: false }))
+    }
+
+    /// Takes a restored or renewed certificate for the connections to come.
+    pub async fn reload(&self, identity: &Identity) -> io::Result<()> {
+        self.config
+            .reload_from_der(vec![identity.certificate.clone()], identity.key.clone())
+            .await?;
+        *self.fingerprint.write().expect("not poisoned") = Some(identity.fingerprint());
+        Ok(())
+    }
+
+    pub fn fingerprint(&self) -> Option<String> {
+        self.fingerprint.read().expect("not poisoned").clone()
+    }
+}
+
+/// Whether a request came over an encrypted connection, as far as this server can tell.
+#[derive(Clone, Copy, Debug)]
+pub struct Encrypted(pub bool);
+
+/// How long a client may take to say how it talks, and to finish the handshake.
+const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Takes TLS and plain connections on the same port, telling them apart by the first byte,
+/// so that clients from before 0.1.6 still learn that they need an update. Without a
+/// certificate (`--no-tls`, behind a proxy that encrypts) every connection counts as encrypted.
+#[derive(Clone)]
+pub struct Acceptor {
+    pub tls: Option<Arc<Tls>>,
+}
+
+impl<S: Send + 'static> Accept<TcpStream, S> for Acceptor {
+    type Stream = Either<TlsStream<TcpStream>, TcpStream>;
+    type Service = Marked<S>;
+    type Future = Pin<Box<dyn Future<Output = io::Result<(Self::Stream, Self::Service)>> + Send>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        let config = self.tls.as_ref().map(|tls| tls.config.get_inner());
+        Box::pin(async move {
+            let Some(config) = config else {
+                return Ok((Either::Right(stream), Marked { inner: service, encrypted: true }));
+            };
+            let mut first = [0u8; 1];
+            let peeked = tokio::time::timeout(HANDSHAKE, stream.peek(&mut first))
+                .await
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+            // 22 starts every TLS handshake; HTTP starts with a letter.
+            if peeked == 0 || first[0] != 22 {
+                return Ok((Either::Right(stream), Marked { inner: service, encrypted: false }));
+            }
+            let stream = tokio::time::timeout(HANDSHAKE, TlsAcceptor::from(config).accept(stream))
+                .await
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+            Ok((Either::Left(stream), Marked { inner: service, encrypted: true }))
+        })
+    }
+}
+
+/// Adds [`Encrypted`] to every request of a connection.
+#[derive(Clone)]
+pub struct Marked<S> {
+    inner: S,
+    encrypted: bool,
+}
+
+impl<S: Service<Request<B>>, B> Service<Request<B>> for Marked<S> {
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future = S::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, mut request: Request<B>) -> Self::Future {
+        request.extensions_mut().insert(Encrypted(self.encrypted));
+        self.inner.call(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::PublicKeyData;
+
+    #[test]
+    fn renewals_keep_the_key() {
+        let first = Identity::make(None).unwrap();
+        assert!(!first.due());
+        assert_eq!(first.fingerprint().len(), 43);
+        // The key as in the certificate, which is the key of the pair.
+        let pair = KeyPair::try_from(first.key.as_slice()).unwrap();
+        let spki = public_key_in(&first.certificate).unwrap();
+        assert!(spki.ends_with(pair.der_bytes()), "the public key is at the end of its info");
+        let renewed = Identity::make(Some(&first.key)).unwrap();
+        assert_eq!(renewed.fingerprint(), first.fingerprint());
+        assert_ne!(Identity::make(None).unwrap().fingerprint(), first.fingerprint());
+
+        let settings: BTreeMap<String, String> =
+            first.to_settings().into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        let read = Identity::from_settings(&settings).unwrap();
+        assert_eq!(read.certificate, first.certificate);
+        assert_eq!(read.fingerprint(), first.fingerprint());
+        let mut broken = settings.clone();
+        broken.insert(KEY.to_owned(), "nonsense".to_owned());
+        assert!(Identity::from_settings(&broken).is_none());
+
+        let old = Identity { until: 0, ..first };
+        assert!(old.due());
+    }
+}

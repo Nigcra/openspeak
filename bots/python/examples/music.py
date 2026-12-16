@@ -20,6 +20,7 @@ from openspeak_bot import Bot, PlayerError
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(os.environ["OPENSPEAK_ADDRESS"], key=os.environ["OPENSPEAK_BOT_KEY"],
+          fingerprint=os.environ.get("OPENSPEAK_FINGERPRINT") or None,
           tls=os.environ.get("OPENSPEAK_TLS", "1") != "0")
 FOLDER = Path(os.environ.get("OPENSPEAK_MUSIC", "music")).resolve()
 SOUNDS = {".mp3", ".ogg", ".opus", ".flac", ".wav", ".m4a", ".aac", ".wma"}

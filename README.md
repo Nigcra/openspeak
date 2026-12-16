@@ -8,7 +8,8 @@ its own voice server and native clients.
 
 ## What works today
 
-- Voice server in Rust: one binary, channels, server password, optional TLS
+- Voice server in Rust: one binary, channels, server password, always encrypted with a
+  certificate it makes for itself
 - Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
 - Profiles instead of passwords: the client creates a key at its first start, and admins give
   it rights by its fingerprint
@@ -27,9 +28,9 @@ its own voice server and native clients.
   there is no direct way, and never stored there
 - Away detection: whoever leaves the computer alone for a while is shown as away and moved to
   the AFK channel, and back when they return
-- Links like `openspeak://voice.example.org` join a server with one click (Windows, with the
-  installer); `?tls=0` for servers without TLS. The overview of the web interface shows the
-  link of the server, to send to others
+- Links like `openspeak://voice.example.org#<key>` join a server with one click (Windows, with
+  the installer), and bring the key of its certificate along. The overview of the web interface
+  shows the link of the server, to send to others
 - Channel isolation, mute and deafen enforced by the server; limits against flooding with
   messages and against hopping between channels, set in the web interface
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
@@ -110,8 +111,10 @@ server/target/release/openspeak-server
 client/build/Release/openspeak
 ```
 
-Connect to `127.0.0.1` and turn off "Encrypted connection", as this server runs without TLS.
-For a second person, start the program again or use the command line client:
+Connect to `127.0.0.1`. The first time, the client asks whether to trust the server's
+certificate and shows its key, which the server prints when it starts. For a second person,
+start the program again or use the command line client, which may go without encryption on the
+same computer:
 
 ```sh
 client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Bob
@@ -123,17 +126,24 @@ this test. Mute one of them if it gets confusing.
 For other machines, listen on all interfaces and set a password:
 
 ```sh
-openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem --tls-key key.pem
+openspeak-server --listen 0.0.0.0:9870 --password <secret>
 ```
 
 - Open TCP 9870 (signaling) and UDP 9871 (voice) in the firewall, and for files UDP 9872 (STUN
   and TURN) and UDP 9880-9979 (relay). `--file-port` and `--relay-ports` change them,
   `--relay-ports none` allows only direct transfers and `--no-files` turns files off.
 - Behind NAT or in a container, pass the public address with `--advertise-ip`.
-- **Use TLS outside of a trusted network.** Voice is always encrypted, but the keys are
-  authenticated through the signaling connection. Without TLS, someone in between can read
-  the password and intercept voice. For a self-signed certificate, give clients the
-  certificate: "Choose certificate…" in the desktop client, `--ca` on the command line.
+- **Everything is encrypted.** At its first start the server makes a certificate for itself,
+  valid for ten years and renewed with the same key, kept in the database and in backups. It
+  prints the key of the certificate and a link with it, `openspeak://<address>:9870#<key>`,
+  which the overview of the web interface shows as well. Clients that come by that link trust the
+  server right away; others are asked once and shown the key to compare, and from then on
+  refuse a server whose key changed. Browsers warn once about the certificate, and plain `http`
+  goes on to `https`.
+- With a certificate of an authority, such as Let's Encrypt, use `--tls-cert cert.pem --tls-key
+  key.pem`: clients then trust it without asking. Behind a reverse proxy that encrypts,
+  `--no-tls`. Clients only connect without encryption on the same computer, and clients older
+  than 0.1.6 are told to update.
 - A shared screen uses up to 12 Mbit/s, enough for 1440p at 60 frames per second, and the
   server sends that to every watcher. The "Server" page of the web interface changes the limit
   while people are connected; `--max-screen-kbps` sets it at the first start, or without a
@@ -160,11 +170,11 @@ account `admin` and a random password, which it shows once, in the console:
 ================================================================
  First start: created the account "admin" in the group Admin
  Password: dGkJ5-R2fXM-WPbjw-Qqmnn
- Log in at http://127.0.0.1:9870/ and change it there.
+ Log in at https://127.0.0.1:9870/ and change it there.
+ The browser warns once about the certificate the server made for itself.
 ```
 
-Accounts, groups and permissions are managed at that address in the browser, or `https://` with
-TLS. People in the desktop client need no account: the client creates a profile at its first
+Accounts, groups and permissions are managed at that address in the browser. People in the desktop client need no account: the client creates a profile at its first
 start, and the server lists it under "Accounts" on the first visit, ready to be put into
 groups. Right-clicking channels and people in the client manages them. [docs/permissions.md](docs/permissions.md) explains how
 permissions work.
@@ -222,7 +232,7 @@ Tests with a database run against SQLite, and against PostgreSQL as well if
 scripts\test-server.ps1                 # server tests, including those with a database
 scripts\build-web.ps1 -Test             # web interface in a real browser (Edge)
 scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
-scripts\e2e.ps1                         # C++ clients against the server, with and without TLS (Linux: e2e.sh)
+scripts\e2e.ps1                         # C++ clients against the server, with and without encryption (Linux: e2e.sh)
 scripts\test-installer.ps1              # installs, updates and uninstalls the installer silently
 ```
 

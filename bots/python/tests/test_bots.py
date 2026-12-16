@@ -13,7 +13,9 @@ import json
 import os
 import secrets
 import shutil
+import re
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -153,8 +155,19 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     def start_server(cls):
         arguments = ["--database-url", cls.database_url, "--listen", f"127.0.0.1:{cls.port}",
                      "--media-port", "0", "--relay-ports", "none"]
-        cls.server = subprocess.Popen([PROGRAM, *arguments], stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL)
+        cls.log = tempfile.NamedTemporaryFile(prefix="openspeak-server-", suffix=".log", delete=False)
+        cls.server = subprocess.Popen([PROGRAM, *arguments], stdout=cls.log, stderr=subprocess.STDOUT)
+
+    @classmethod
+    def server_key(cls) -> str:
+        """The key of the certificate the server made for itself, as it logs it."""
+        for _ in range(100):
+            with open(cls.log.name, encoding="utf-8", errors="replace") as log:
+                found = re.search(r"certificate key ([A-Za-z0-9_-]{43})", log.read())
+            if found:
+                return found.group(1)
+            time.sleep(0.1)
+        raise AssertionError("the server did not log the key of its certificate")
 
     @classmethod
     def stop_server(cls):
@@ -162,6 +175,8 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             cls.server.kill()
             cls.server.wait()
             cls.server = None
+            cls.log.close()
+            os.unlink(cls.log.name)
 
     async def asyncSetUp(self):
         self.start_server()
@@ -317,6 +332,24 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(BotError) as refused:
             await asyncio.wait_for(bot.start(), 10)
         self.assertEqual(refused.exception.code, "authentication_failed")
+
+    async def test_bots_trust_the_key_of_the_certificate(self):
+        key = self.server_key()
+        # The certificate the server made for itself, trusted by its key: from a link, too.
+        bot = await self.started(Bot(f"openspeak://127.0.0.1:{self.port}#{key}", key=self.keys["Dice"]))
+        self.assertTrue(bot.url.startswith("wss://"))
+        self.assertEqual(bot.me.nickname, "Dice")
+        # Another key, or none, and no authority signed it: no connection.
+        other = Bot(f"127.0.0.1:{self.port}", key=self.keys["Greeter"], fingerprint="A" * 43)
+        with self.assertRaises(BotError) as refused:
+            await asyncio.wait_for(other.start(), 10)
+        self.assertEqual(refused.exception.code, "certificate_changed")
+        unknown = Bot(f"127.0.0.1:{self.port}", key=self.keys["Greeter"])
+        with self.assertRaises(ssl.SSLError):
+            await asyncio.wait_for(unknown._session(), 10)
+        # Only this computer without encryption.
+        with self.assertRaises(ValueError):
+            Bot("voice.example.org:9870", key=self.keys["Greeter"], tls=False)
 
 
 if __name__ == "__main__":

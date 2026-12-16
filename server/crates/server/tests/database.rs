@@ -1509,6 +1509,9 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
     let store = old_db.open().await;
     account(&store, "Admin", Some("Admin")).await;
     account(&store, "Mod", Some("Moderator")).await;
+    let old_key = store.tls_identity().await.unwrap();
+    // Asked again, it is the same one: kept in the database.
+    assert_eq!(store.tls_identity().await.unwrap().certificate, old_key.certificate);
     let server = start_server_with(None, Some(store)).await;
     let api = Api::login(server, "Admin").await;
     let mut ws = Signaling::open(server).await;
@@ -1529,10 +1532,14 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
     api.ok("POST", "/bans", json!({ "account_id": mod_id, "reason": "test", "minutes": 60 })).await;
     let backup = api.get("/backup").await;
     assert_eq!(backup["openspeak_backup"], 1);
+    assert!(backup["settings"]["tls.key"].is_string(), "the certificate goes along");
 
     // Another server on the other kind of database takes it over.
     let store = new_db.open().await;
     account(&store, "Other", Some("Admin")).await;
+    let new_key = store.tls_identity().await.unwrap();
+    assert_ne!(new_key.fingerprint(), old_key.fingerprint());
+    let new_store = store.clone();
     let server = start_server_with(None, Some(store)).await;
     let other = Api::login(server, "Other").await;
     let mut connected = Client::connect(server, "Someone").await;
@@ -1574,6 +1581,21 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
     // New entries get new ids.
     let created = api.ok("POST", "/channels", json!({ "name": "New" })).await["id"].clone();
     assert!(created.as_u64() > chess["id"].as_u64(), "{created} after {chess}");
+
+    // Clients trust the certificate of the old server, which came along.
+    assert_eq!(new_store.tls_identity().await.unwrap().fingerprint(), old_key.fingerprint());
+    // A backup from before certificates keeps the one there is.
+    let mut without = api.get("/backup").await;
+    let settings = without["settings"].as_object_mut().unwrap();
+    settings.retain(|name, _| !name.starts_with("tls."));
+    let answer = api.ok("POST", "/restore", without).await;
+    assert_eq!(new_store.tls_identity().await.unwrap().fingerprint(), old_key.fingerprint());
+    let saved_as = answer["saved_as"].as_str().unwrap();
+    std::fs::remove_file(match kind.other() {
+        Kind::Sqlite => std::path::Path::new(&new_db.server).join(saved_as),
+        Kind::Postgres => std::path::PathBuf::from(saved_as),
+    })
+    .unwrap();
 }
 
 async fn account_id_or_none(api: &Api, name: &str) -> Option<u64> {

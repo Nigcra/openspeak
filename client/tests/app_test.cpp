@@ -27,6 +27,7 @@
 #include <QPainter>
 #include <QTabWidget>
 #include <QTextBrowser>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -64,6 +65,7 @@
 #endif
 
 #include "app/log_file.hpp"
+#include "app/connect_page.hpp"
 #include "app/main_window.hpp"
 #include "app/chat.hpp"
 #include "app/screen_window.hpp"
@@ -176,8 +178,8 @@ struct Window : MainWindow {
         return found;
     }
     void login(int port, const QString& nickname, const QString& password = QStringLiteral("pw")) {
-        get<QLineEdit>("host")->setText(QStringLiteral("127.0.0.1:%1").arg(port));
-        get<QCheckBox>("encrypted")->setChecked(false);
+        // Without encryption, which only this computer may do: most tests are not about that.
+        findChild<ConnectPage*>()->setServer({QStringLiteral("127.0.0.1:%1").arg(port), false, {}});
         get<QLineEdit>("nickname")->setText(nickname);
         get<QLineEdit>("password")->setText(password);
         get<QPushButton>("connect")->click();
@@ -325,8 +327,10 @@ private Q_SLOTS:
             return ServerAddress{QString::fromLatin1(host), encrypted, {}}.url();
         };
         QCOMPARE(url("voice.example.org", true), "wss://voice.example.org:9870/ws");
-        QCOMPARE(url(" 10.0.0.1:1234 ", false), "ws://10.0.0.1:1234/ws");
+        // Other computers only with encryption.
+        QCOMPARE(url(" 10.0.0.1:1234 ", false), "wss://10.0.0.1:1234/ws");
         QCOMPARE(url("[::1]:5", false), "ws://[::1]:5/ws");
+        QCOMPARE(url("localhost", false), "ws://localhost:9870/ws");
         for (const char* bad : {"", "a b", "host/path", "user@host", "host:99999", "host?x=1"})
             QCOMPARE(url(bad, true), "");
         QVERIFY((ServerAddress{QStringLiteral("127.0.0.1:1"), true, {}}.isLocal()));
@@ -334,21 +338,27 @@ private Q_SLOTS:
     }
 
     void linksLeadToServers() {
-        const QList<SavedServer> known{{QString{}, {QStringLiteral("10.0.0.5:4000"), false, QStringLiteral("ca.pem")}, false}};
+        const QList<SavedServer> known{{QString{}, {QStringLiteral("127.0.0.1:4000"), false, {}}, false}};
         const auto host = [&](const char* link) {
             const auto address = serverOfLink(QString::fromLatin1(link), known);
-            return address ? address->host + (address->encrypted ? QStringLiteral(" tls") : QString{}) : QStringLiteral("-");
+            return address ? address->host + (address->url().startsWith(QStringLiteral("wss:")) ? QStringLiteral(" tls") : QString{})
+                           : QStringLiteral("-");
         };
         QCOMPARE(host("openspeak://voice.example.org"), "voice.example.org tls");
         QCOMPARE(host("OpenSpeak://voice.example.org:1234/"), "voice.example.org:1234 tls");
-        QCOMPARE(host("openspeak://192.168.1.10?tls=0"), "192.168.1.10");
+        // Only this computer is reached without encryption.
+        QCOMPARE(host("openspeak://192.168.1.10?tls=0"), "192.168.1.10 tls");
+        QCOMPARE(host("openspeak://127.0.0.1:5?tls=0"), "127.0.0.1:5");
         QCOMPARE(host("openspeak://[::1]:9870"), "[::1]:9870 tls");
         // A server we know is reached as before, unless the link says otherwise.
-        QCOMPARE(host("openspeak://10.0.0.5:4000"), "10.0.0.5:4000");
-        QCOMPARE(serverOfLink(QStringLiteral("openspeak://10.0.0.5:4000"), known)->caFile, "ca.pem");
-        QCOMPARE(host("openspeak://10.0.0.5:4000?tls=1"), "10.0.0.5:4000 tls");
-        // Later versions may put more after "#".
+        QCOMPARE(host("openspeak://127.0.0.1:4000"), "127.0.0.1:4000");
+        QCOMPARE(host("openspeak://127.0.0.1:4000?tls=1"), "127.0.0.1:4000 tls");
+        // After "#" the key of the certificate; later versions may put other things there.
+        const auto withKey = serverOfLink(QStringLiteral("openspeak://voice.example.org#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), known);
+        QCOMPARE(withKey->fingerprint, QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+        QCOMPARE(serverOfLink(QStringLiteral("openspeak://127.0.0.1:4000#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), known)->fingerprint, QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         QCOMPARE(host("openspeak://voice.example.org#key"), "voice.example.org tls");
+        QVERIFY(serverOfLink(QStringLiteral("openspeak://voice.example.org#key"), known)->fingerprint.isEmpty());
         for (const char* bad : {"", "openspeak:", "openspeak://", "http://voice.example.org", "openspeak://a b",
                                 "openspeak://user@host", "openspeak://host/channel", "openspeak://host:99999",
                                 "openspeak://host?password=x", "openspeak://host?tls=maybe"})
@@ -439,6 +449,64 @@ private Q_SLOTS:
         QVERIFY(a.openLink(link));
         QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
         QCOMPARE(a.get<QLineEdit>("host")->text(), QStringLiteral("127.0.0.1:%1").arg(port_));
+    }
+
+    void certificatesAreTrustedOnce() {
+        Window a;
+        // Answers questions as a person would, and counts those about certificates.
+        int asked = 0;
+        QTimer answer;
+        connect(&answer, &QTimer::timeout, &a, [&] {
+            for (auto* box : a.findChildren<QMessageBox*>()) {
+                if (!box->isVisible())
+                    continue;
+                for (auto* button : box->buttons())
+                    if (box->buttonRole(button) == QMessageBox::AcceptRole) {
+                        ++asked;
+                        button->click();
+                        return;
+                    }
+                if (auto* yes = box->button(QMessageBox::Yes))
+                    yes->click();
+            }
+        });
+        answer.start(50);
+        const ServerAddress address{QStringLiteral("127.0.0.1:%1").arg(port_), true, {}};
+        const auto connectEncrypted = [&] {
+            a.findChild<ConnectPage*>()->setServer(address);
+            a.get<QLineEdit>("nickname")->setText(QStringLiteral("Anna"));
+            a.get<QLineEdit>("password")->setText(QStringLiteral("pw"));
+            a.get<QPushButton>("connect")->click();
+        };
+        const auto leave = [&] {
+            a.connection().close();
+            QTRY_COMPARE(a.connection().state(), Connection::State::Offline);
+        };
+
+        // The first time, a question, and then the key is remembered.
+        connectEncrypted();
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(asked, 1);
+        const auto key = trustedCertificate(address);
+        QCOMPARE(key.size(), 43);
+        leave();
+        connectEncrypted();
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(asked, 1);
+        leave();
+
+        // Another key than before: no connection, and no question either.
+        trustCertificate(address, QString(43, u'A'));
+        connectEncrypted();
+        QTRY_VERIFY_WITH_TIMEOUT(a.error().contains(QStringLiteral("changed")), 10000);
+        QCOMPARE(a.connection().state(), Connection::State::Offline);
+        QCOMPARE(asked, 1);
+
+        // A link with the key settles it, without asking.
+        QVERIFY(a.openLink(QStringLiteral("openspeak://127.0.0.1:%1#%2").arg(port_).arg(key)));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(asked, 1);
+        QCOMPARE(trustedCertificate(address), key);
     }
 
     void peopleMeetInChannels() {
@@ -1596,7 +1664,7 @@ private Q_SLOTS:
         took.start();
         for (int i = 0; i < kCrowd; ++i)
             crowd.push_back(std::make_unique<Session>(
-                Session::Config{url, "guest" + std::to_string(kCrowd - 1 - i), "pw", false, std::nullopt,
+                Session::Config{url, "guest" + std::to_string(kCrowd - 1 - i), "pw", false, {},
                                 Profile::create("guest")},
                 engine, quiet));
         QTRY_COMPARE_WITH_TIMEOUT(w.connection().server().users.size(), std::size_t{kCrowd + 1}, 30000);

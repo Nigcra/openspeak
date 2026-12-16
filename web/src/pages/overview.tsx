@@ -4,10 +4,12 @@ import { durationText, locale, t } from "../i18n";
 import { Loaded, Page } from "../ui";
 import { Load } from "./load";
 
-/// Opens the desktop client, which joins this server: the address the browser used, and
-/// whether it is encrypted.
-export function joinLink(): string {
-  return `openspeak://${location.host}${location.protocol === "https:" ? "" : "?tls=0"}`;
+/// Opens the desktop client, which joins this server: the address the browser used, whether it
+/// is encrypted, and the key of the certificate the server made for itself, which the client
+/// then trusts without asking.
+export function joinLink(fingerprint?: string | null): string {
+  const plain = location.protocol === "https:" ? "" : "?tls=0";
+  return `openspeak://${location.host}${plain}${fingerprint ? `#${fingerprint}` : ""}`;
 }
 
 export function Overview() {
@@ -41,7 +43,9 @@ export function Overview() {
             </div>
             <div title={t("Opens OpenSpeak on this computer, which joins the server. Send it to others to invite them.")}>
               <dt>{t("Link to join")}</dt>
-              <dd><a href={joinLink()}>{joinLink()}</a></dd>
+              <dd>
+                <a href={joinLink(status.fingerprint)}>{joinLink(status.fingerprint)}</a>
+              </dd>
             </div>
           </dl>
           <Load />

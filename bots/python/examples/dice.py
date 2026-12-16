@@ -14,6 +14,7 @@ from openspeak_bot import Bot
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(os.environ["OPENSPEAK_ADDRESS"], key=os.environ["OPENSPEAK_BOT_KEY"],
+          fingerprint=os.environ.get("OPENSPEAK_FINGERPRINT") or None,
           tls=os.environ.get("OPENSPEAK_TLS", "1") != "0")
 
 

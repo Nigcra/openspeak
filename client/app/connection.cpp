@@ -183,18 +183,34 @@ Connection::~Connection() {
 void Connection::open(const ServerAddress& server, const QString& nickname,
                       const QString& password, const Profile& profile) {
     stop();
+    address_ = server;
+    // A link brings the key of the certificate the server made for itself, which counts.
+    trustCertificate(server, server.fingerprint);
     config_.url = server.url().toStdString();
     config_.nickname = nickname.trimmed().toStdString();
     config_.password = password.toStdString();
     config_.profile = profile;
-    config_.caFile = server.encrypted && !server.caFile.isEmpty()
-                         ? std::optional{server.caFile.toStdString()}
-                         : std::nullopt;
+    config_.trustedKey = trustedCertificate(server).toStdString();
     wantedChannel_.reset();
     attempts_ = 0;
     audioUse_.emplace(audio_);
+    const auto& trusted = config_.trustedKey;
     log::info("connecting to " + config_.url +
-              (config_.caFile ? ", trusting a certificate file" : ""));
+              (trusted.empty()                   ? std::string{}
+               : trusted == kPublicCertificate ? ", certificate of an authority expected"
+                                                 : ", trusting the certificate with key " + trusted));
+    setState(State::Connecting);
+    start();
+}
+
+void Connection::trustAndRetry(const QString& fingerprint) {
+    if (state_ != State::Offline || config_.url.empty())
+        return;
+    trustCertificate(address_, fingerprint);
+    config_.trustedKey = fingerprint.toStdString();
+    attempts_ = 0;
+    audioUse_.emplace(audio_);
+    log::info("trusting the certificate with key " + config_.trustedKey + " from now on");
     setState(State::Connecting);
     start();
 }
@@ -871,6 +887,12 @@ void Connection::sendState() {
 
 void Connection::onWelcome(const ServerState& server) {
     server_ = server;
+    // Remembered once it got us in: a key, or that an authority vouches for this server.
+    if (const auto certificate = QString::fromStdString(session_ ? session_->certificate() : std::string{});
+        !certificate.isEmpty() && certificate != trustedCertificate(address_)) {
+        trustCertificate(address_, certificate);
+        config_.trustedKey = certificate.toStdString();
+    }
     log::info("welcome from \"" + server.serverName + "\": " + std::to_string(server.users.size()) +
               " user(s), " + std::to_string(server.channels.size()) + " channel(s)");
     attempts_ = 0;
@@ -914,6 +936,9 @@ void Connection::onClosed(const Closed& closed) {
     stop();
     setState(State::Offline);
     Q_EMIT this->closed(reason);
+    if (closed.reason == CloseReason::Untrusted && closed.code == "unknown_certificate" &&
+        !closed.fingerprint.empty())
+        Q_EMIT certificateUnknown(QString::fromStdString(closed.fingerprint));
     const auto client = QString::fromStdString(closed.client);
     if (isNewer(client, QStringLiteral(OPENSPEAK_VERSION)))
         Q_EMIT updateNeeded(client);
@@ -935,8 +960,17 @@ QString Connection::explain(const Closed& closed) const {
         return tr("The server cannot be reached. Check the address, and whether the server is "
                   "running.");
     case CloseReason::Untrusted:
+        if (closed.code == "unknown_certificate")
+            return tr("This server's certificate is not trusted yet.");
+        if (closed.code == "certificate_changed")
+            return tr("Warning: this server's certificate has changed. Somebody may be trying to "
+                      "listen in. Connect only with a new link from whoever runs the server.");
+        if (closed.code == "certificate_not_public")
+            return tr("Warning: this server used to have a certificate of an authority, and now "
+                      "has one it made itself. Somebody may be trying to listen in. Connect only "
+                      "with a new link from whoever runs the server.");
         return tr("No secure connection is possible: the server does not use encryption, or its "
-                  "certificate is not trusted. Choose its certificate file if it is self-signed.");
+                  "certificate is not valid.");
     case CloseReason::ProtocolMismatch:
         return tr("Server and client versions do not fit together.");
     case CloseReason::VoiceFailed:

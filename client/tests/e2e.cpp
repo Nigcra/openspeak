@@ -1,5 +1,5 @@
 // Runs two complete clients, without sound card, against a real server and checks
-// what arrives. Usage: openspeak-e2e ws://127.0.0.1:9870/ws [password] [ca.pem]
+// what arrives. Usage: openspeak-e2e wss://127.0.0.1:9870/ws [password] [key of the certificate]
 // The server needs at least two channels.
 
 #ifdef _WIN32
@@ -226,7 +226,7 @@ void hush(Client& singer) {
 /// Only listens, for tests of others such as bots: prints every 100 ms who is heard and how
 /// loud on each side, as "speakers <ids> left <dB> right <dB>".
 int listen(const std::string& url, int seconds) {
-    Client client{Session::Config{url, "listener", "", false, std::nullopt, Profile::create("listener")}};
+    Client client{Session::Config{url, "listener", "", false, {}, Profile::create("listener")}};
     if (!client.waitConnected())
         return 1;
     std::printf("connected %u\n", client.session().state().ownSessionId);
@@ -250,14 +250,12 @@ int main(int argc, char** argv) {
     if (argc == 4 && std::string{argv[1]} == "--listen")
         return listen(argv[2], std::stoi(argv[3]));
     if (argc < 2) {
-        std::puts("usage: openspeak-e2e <url> [password] [ca.pem]\n"
+        std::puts("usage: openspeak-e2e <url> [password] [key of the certificate]\n"
                   "       openspeak-e2e --listen <url> <seconds>");
         return 2;
     }
-    Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", false, std::nullopt,
+    Session::Config config{argv[1], "e2e-a", argc > 2 ? argv[2] : "", false, argc > 3 ? argv[3] : "",
                            Profile::create("e2e-a")};
-    if (argc > 3)
-        config.caFile = argv[3];
     Client a{config};
     config.nickname = "e2e-b";
     config.profile = Profile::create("e2e-b");

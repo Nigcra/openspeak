@@ -71,6 +71,9 @@ public:
     void open(const ServerAddress& server, const QString& nickname, const QString& password,
               const Profile& profile);
     void close();
+    /// After certificateUnknown(): trusts the certificate with this key from now on, and connects
+    /// again as before.
+    void trustAndRetry(const QString& fingerprint);
 
     State state() const { return state_; }
     bool voiceReady() const { return voiceReady_; }
@@ -189,6 +192,9 @@ Q_SIGNALS:
     void closed(const QString& reason);
     /// The server needs at least this version of OpenSpeak.
     void updateNeeded(const QString& version);
+    /// The server's certificate is not trusted yet; closed() comes first. The user may compare
+    /// `fingerprint` with what the server shows, and trust it with trustAndRetry().
+    void certificateUnknown(const QString& fingerprint);
 
 private:
     struct Listener;
@@ -219,6 +225,7 @@ private:
 
     Audio& audio_;
     Session::Config config_;
+    ServerAddress address_;
     State state_ = State::Offline;
     bool voiceReady_ = false;
     ServerState server_;

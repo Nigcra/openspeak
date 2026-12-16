@@ -1,8 +1,5 @@
 #include "app/connect_page.hpp"
 
-#include <QCheckBox>
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -20,7 +17,7 @@
 namespace openspeak::app {
 
 ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
-    : QWidget{parent}, caFile_{settings.server.caFile} {
+    : QWidget{parent}, encrypted_{settings.server.encrypted} {
     auto* title = new QLabel{tr("Connect to a server")};
     auto font = title->font();
     font.setPointSizeF(font.pointSizeF() * 1.6);
@@ -36,22 +33,6 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     password_->setEchoMode(QLineEdit::Password);
     password_->setObjectName("password");
 
-    encrypted_ = new QCheckBox{tr("Encrypted connection")};
-    encrypted_->setChecked(settings.server.encrypted);
-    encrypted_->setObjectName("encrypted");
-    hint_ = new QLabel;
-    hint_->setWordWrap(true);
-
-    certificate_ = new QLabel;
-    certificate_->setTextFormat(Qt::PlainText);
-    chooseCertificate_ = new QPushButton{tr("Choose certificate…")};
-    chooseCertificate_->setToolTip(tr("Only for servers that use a self-signed certificate"));
-    clearCertificate_ = new QPushButton{tr("Remove")};
-    auto* certificateRow = new QHBoxLayout;
-    certificateRow->addWidget(certificate_, 1);
-    certificateRow->addWidget(chooseCertificate_);
-    certificateRow->addWidget(clearCertificate_);
-
     form_ = new QWidget;
     auto* form = new QFormLayout{form_};
     form->setContentsMargins({});
@@ -59,9 +40,6 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     form->addRow(tr("&Address"), host_);
     form->addRow(tr("&Nickname"), nickname_);
     form->addRow(tr("&Password"), password_);
-    form->addRow(QString{}, encrypted_);
-    form->addRow(QString{}, hint_);
-    form->addRow(tr("Certificate"), certificateRow);
 
     error_ = new QLabel;
     error_->setObjectName("error");
@@ -128,12 +106,10 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     connect(button_, &QPushButton::clicked, this, &ConnectPage::submit);
     for (auto* edit : {host_, nickname_, password_})
         connect(edit, &QLineEdit::returnPressed, this, &ConnectPage::submit);
-    connect(host_, &QLineEdit::textChanged, this, &ConnectPage::updateHints);
-    connect(encrypted_, &QCheckBox::toggled, this, &ConnectPage::updateHints);
-    connect(chooseCertificate_, &QPushButton::clicked, this, &ConnectPage::chooseCertificate);
-    connect(clearCertificate_, &QPushButton::clicked, this, [this] {
-        caFile_.clear();
-        updateHints();
+    // A typed address is always encrypted, and its certificate has to be trusted first.
+    connect(host_, &QLineEdit::textEdited, this, [this] {
+        encrypted_ = true;
+        fingerprint_.clear();
     });
     connect(list_, &QListWidget::currentRowChanged, this, [this](int row) {
         choose(row);
@@ -152,7 +128,7 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
 }
 
 ServerAddress ConnectPage::server() const {
-    return {host_->text().trimmed(), encrypted_->isChecked(), caFile_};
+    return {host_->text().trimmed(), encrypted_, fingerprint_};
 }
 QString ConnectPage::nickname() const { return nickname_->text().trimmed(); }
 QString ConnectPage::password() const { return password_->text(); }
@@ -177,9 +153,8 @@ void ConnectPage::setServers(const QList<SavedServer>& servers) {
 
 void ConnectPage::setServer(const ServerAddress& address) {
     host_->setText(address.host);
-    encrypted_->setChecked(address.encrypted);
-    caFile_ = address.caFile;
-    updateHints();
+    encrypted_ = address.encrypted;
+    fingerprint_ = address.fingerprint;
 }
 
 void ConnectPage::choose(int row) {
@@ -187,9 +162,8 @@ void ConnectPage::choose(int row) {
         return;
     const auto& address = servers_[row].address;
     host_->setText(address.host);
-    encrypted_->setChecked(address.encrypted);
-    caFile_ = address.caFile;
-    updateHints();
+    encrypted_ = address.encrypted;
+    fingerprint_ = address.fingerprint;
 }
 
 void ConnectPage::toggleFavorite() {
@@ -275,24 +249,6 @@ void ConnectPage::submit() {
 
 void ConnectPage::updateHints() {
     password_->setPlaceholderText(tr("Only if the server has one"));
-    const bool encrypted = encrypted_->isChecked();
-    hint_->setVisible(!encrypted && !server().isLocal());
-    hint_->setText(tr("Without encryption, others on the network can read the password and listen "
-                      "in. Use this only in networks you trust."));
-    certificate_->setText(caFile_.isEmpty() ? tr("Publicly trusted") : QFileInfo{caFile_}.fileName());
-    certificate_->setToolTip({});
-    for (QWidget* widget : std::initializer_list<QWidget*>{certificate_, chooseCertificate_})
-        widget->setEnabled(encrypted);
-    clearCertificate_->setVisible(encrypted && !caFile_.isEmpty());
-}
-
-void ConnectPage::chooseCertificate() {
-    const auto file = QFileDialog::getOpenFileName(this, tr("Certificate of the server"), caFile_,
-                                                   tr("Certificates (*.pem *.crt *.cer)"));
-    if (file.isEmpty())
-        return;
-    caFile_ = file;
-    updateHints();
 }
 
 }  // namespace openspeak::app

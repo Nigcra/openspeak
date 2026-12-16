@@ -74,6 +74,8 @@ private:
     void showUpdate(UpdateStep step, const QString& reason = {});
 
     void connectToServer();
+    /// Asks once whether to trust a certificate the server made for itself.
+    void askToTrust(const QString& fingerprint);
     void openSettings();
     void askWhatToShare();
     void showWatching();

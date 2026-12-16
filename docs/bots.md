@@ -50,8 +50,10 @@ async def ping(message, arguments):
 bot.run()
 ```
 
-- **Address**: `host:port` uses TLS. For a server without TLS, pass `tls=False`; for one with a
-  self-signed certificate, `cafile="ca.pem"`.
+- **Address**: `host:port`, or the server's link `openspeak://host:port#<key>`. Servers encrypt
+  with a certificate they made for themselves: give the key they show in their log and web
+  interface as `fingerprint="<key>"`, or use the link. Servers with a certificate of an
+  authority need none. Only on the same computer, `tls=False` goes without encryption.
 - **Events**: `on_ready()` after every connection, `on_message(message)`, `on_join(user)`,
   `on_leave(user)` and `on_move(user, old_channel_id)`. Handlers are `async def`.
 - **Commands**: `@bot.command("name")` answers messages like `!name arguments`, in the channel

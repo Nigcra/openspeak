@@ -105,7 +105,7 @@ AudioEngine::Config quiet() {
     return config;
 }
 
-Session::Config to(const FakeServer& server) { return {server.url(), "tester", "", false, std::nullopt}; }
+Session::Config to(const FakeServer& server) { return {server.url(), "tester", "", false, {}}; }
 
 }  // namespace
 

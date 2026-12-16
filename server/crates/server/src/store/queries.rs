@@ -510,6 +510,37 @@ pub(super) async fn change(
     Ok((id, after))
 }
 
+/// The settings whose names start with `prefix`.
+pub(super) async fn settings_with(
+    db: &mut Conn,
+    prefix: &str,
+) -> Result<std::collections::BTreeMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, value FROM setting WHERE substr(name, 1, length($1)) = $1")
+            .bind(prefix)
+            .fetch_all(db)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Writes settings, replacing what is there.
+pub(super) async fn put_settings(
+    db: &mut Conn,
+    values: &[(&str, String)],
+) -> Result<(), sqlx::Error> {
+    for (name, value) in values {
+        sqlx::query(
+            "INSERT INTO setting (name, value) VALUES ($1, $2)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        )
+        .bind(name)
+        .bind(value)
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
 /// The id of this server, made up at the first start.
 pub(super) async fn server_id(db: &mut Conn) -> Result<String, sqlx::Error> {
     let mut random = [0u8; 16];

@@ -3,6 +3,18 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.6
+
+- **Immer verschlüsselt:** Alles zwischen OpenSpeak und dem Server ist jetzt verschlüsselt,
+  ohne dass du etwas einstellen musst. Der Server stellt sich dafür beim ersten Start selbst
+  ein Zertifikat aus.
+- **Einmal vertrauen:** Beim ersten Verbinden fragt OpenSpeak, ob du dem Server vertraust, und
+  zeigt seinen Schlüssel. Mit einem Link aus dem Webinterface entfällt die Frage. Ändert sich der
+  Schlüssel später, warnt OpenSpeak und verbindet nicht.
+- Die Einstellungen „Verschlüsselte Verbindung“ und „Zertifikat wählen…“ gibt es nicht mehr.
+- **Server:** Das Zertifikat gilt zehn Jahre, erneuert sich selbst und ist im Backup enthalten.
+  Ältere Clients werden aufgefordert, auf 0.1.6 zu aktualisieren.
+
 ## 0.1.5
 
 - **Einfachere Updates:** Neue Versionen kommen im Hintergrund. Du installierst sie sofort oder

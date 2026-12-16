@@ -30,7 +30,14 @@ scrape_configs:
       - targets: ["voice.example.org:9870"]
 ```
 
-Use `https` (`scheme: https`) when the server has TLS, or the token travels in plain text.
+From other computers, the server only answers over `https`. Its own certificate is signed by no
+authority, so Prometheus must not check it:
+
+```yaml
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
+```
 
 With Docker, `compose.yaml` brings Prometheus and Grafana along, ready to use:
 

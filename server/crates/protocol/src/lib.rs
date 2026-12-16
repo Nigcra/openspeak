@@ -10,6 +10,9 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// client that is too old can say which version to update to.
 pub const OLDEST_CLIENT: &str = "0.1.1";
 
+/// The first OpenSpeak client that encrypts every connection, which servers since then require.
+pub const ENCRYPTED_CLIENT: &str = "0.1.6";
+
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 /// The same for shared screens in VP9, which every client can show.

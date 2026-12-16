@@ -11,16 +11,18 @@ mod server;
 mod session;
 pub mod store;
 mod text;
+pub mod tls;
 mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, FromRequestParts, State, WebSocketUpgrade};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State, WebSocketUpgrade};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, LOCATION};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use openspeak_media::{MediaEvent, MediaHandle};
@@ -67,17 +69,47 @@ pub async fn app(
         .route("/ws", get(upgrade))
         .nest("/api/v1", api::routes())
         .merge(web::routes())
+        .layer(middleware::from_fn(require_encryption))
         .with_state(server))
+}
+
+/// Whether a request came in without encryption from another machine. Only clients from before
+/// 0.1.6 and browsers that typed http do that; on this machine, tests and tools may.
+fn plain(request: &Request) -> bool {
+    let unencrypted = matches!(request.extensions().get(), Some(tls::Encrypted(false)));
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    unencrypted && !peer.is_some_and(|ConnectInfo(peer)| peer.ip().to_canonical().is_loopback())
+}
+
+/// Sends browsers on to https. Old clients still reach `/ws`, to learn that they need an update.
+async fn require_encryption(request: Request, next: Next) -> Response {
+    if !plain(&request) || request.uri().path() == "/ws" {
+        return next.run(request).await;
+    }
+    let host = request.headers().get(HOST).and_then(|h| h.to_str().ok());
+    let Some(host) = host.filter(|h| !h.contains(['/', '@', '\\'])) else {
+        return (StatusCode::BAD_REQUEST, "this server only takes https\n").into_response();
+    };
+    let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
+    (StatusCode::PERMANENT_REDIRECT, [(LOCATION, format!("https://{host}{path}"))]).into_response()
 }
 
 async fn upgrade(
     ws: WebSocketUpgrade,
     ClientIp(ip): ClientIp,
     State(server): State<Arc<Server>>,
+    request: Request,
 ) -> Response {
-    ws.max_message_size(MAX_MESSAGE_BYTES)
-        .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| session::run(socket, server, ip))
+    let plain = plain(&request);
+    ws.max_message_size(MAX_MESSAGE_BYTES).max_frame_size(MAX_MESSAGE_BYTES).on_upgrade(
+        move |socket| async move {
+            if plain {
+                session::refuse_unencrypted(socket).await;
+            } else {
+                session::run(socket, server, ip).await;
+            }
+        },
+    )
 }
 
 /// Where a request comes from, seen through the trusted proxy if there is one.

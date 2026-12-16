@@ -1,6 +1,7 @@
 # Protocol, version 2
 
-Signaling uses a WebSocket at `/ws`. Every message is a JSON text frame:
+Signaling uses a WebSocket at `/ws`, always over TLS except on the server's own computer. Every
+message is a JSON text frame:
 
 ```json
 {"v": 2, "type": "join", "data": {"channel_id": 2}}
@@ -10,6 +11,16 @@ Signaling uses a WebSocket at `/ws`. Every message is a JSON text frame:
 must ignore message types they do not know. Messages are limited to 64 KiB.
 
 ## Connecting
+
+Servers encrypt with a certificate they made for themselves, unless they were given one of an
+authority. Clients trust a server by the SHA-256 of the public key in its certificate (the
+DER-encoded SubjectPublicKeyInfo, in Base64 for URLs without padding, 43 characters), which the
+server logs and shows in its web interface and in links: `openspeak://host:port#<key>`. Without
+such a key, clients ask the user once; afterwards they refuse another key, and a certificate of
+the server's own where an authority had signed one before.
+
+Clients before 0.1.6 that connect without TLS from another computer get only `error` with
+`unsupported_version` and `client` set to `0.1.6`, and the connection closes.
 
 1. The server sends `challenge` with `nonce` and `server_id`.
 2. The client sends `hello` within 10 seconds. Anything else first is an error.

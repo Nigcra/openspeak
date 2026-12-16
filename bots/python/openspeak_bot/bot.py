@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import inspect
 import json
 import logging
@@ -11,6 +13,7 @@ import ssl
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
@@ -24,7 +27,33 @@ PROTOCOL_VERSION = 2
 BURST = 10
 INTERVAL = 1.0
 # After these, connecting again would only be refused again.
-FINAL_ERRORS = {"authentication_failed", "banned", "kicked", "unsupported_version"}
+FINAL_ERRORS = {"authentication_failed", "banned", "kicked", "unsupported_version",
+                "certificate_changed"}
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _element(der: bytes, at: int) -> tuple[int, int]:
+    """Where the content of the DER element at `at` starts, and where the element ends."""
+    length = der[at + 1]
+    at += 2
+    if length & 0x80:
+        count = length & 0x7F
+        length = int.from_bytes(der[at:at + count], "big")
+        at += count
+    return at, at + length
+
+
+def key_fingerprint(certificate: bytes) -> str:
+    """What identifies a server: SHA-256 of the public key in its certificate (DER), in Base64
+    for URLs, as the server shows it in its log and web interface."""
+    tbs, _ = _element(certificate, 0)
+    at, _ = _element(certificate, tbs)
+    if certificate[at] == 0xA0:  # The version, if it is there.
+        at = _element(certificate, at)[1]
+    for _ in range(5):  # Serial number, signature, issuer, validity, subject.
+        at = _element(certificate, at)[1]
+    key = certificate[at:_element(certificate, at)[1]]
+    return base64.urlsafe_b64encode(hashlib.sha256(key).digest()).rstrip(b"=").decode()
 
 
 class BotError(Exception):
@@ -105,7 +134,12 @@ Handler = Callable[..., Awaitable[None]]
 
 
 class Bot:
-    """Connects to `address` (`host:port`, or a `ws://` or `wss://` URL) with the bot's `key`.
+    """Connects to `address` (`host:port`, a link such as `openspeak://host:port#key`, or a
+    `wss://` URL) with the bot's `key`.
+
+    Servers encrypt with a certificate they made for themselves, unless an authority signed
+    theirs. For such a certificate, give the key the server shows as `fingerprint`, or use a link
+    with it. Only this computer can be reached without encryption, with `tls=False`.
 
     Register handlers with the decorators, then call `run()`. The bot connects again by itself
     after the connection is lost, unless its key was refused or it was kicked or banned.
@@ -117,19 +151,27 @@ class Bot:
         key: str,
         *,
         prefix: str = "!",
-        cafile: str | None = None,
-        insecure: bool = False,
+        fingerprint: str | None = None,
         tls: bool = True,
     ):
-        if "://" not in address:
+        if address.lower().startswith("openspeak://"):
+            link = urlsplit(address)
+            fingerprint = fingerprint or link.fragment or None
+            plain = "tls=0" in link.query.split("&")
+            address = ("ws://" if plain else "wss://") + link.netloc
+        elif "://" not in address:
             address = ("wss://" if tls else "ws://") + address
         self.url = address.rstrip("/") + ("" if address.endswith("/ws") else "/ws")
+        host = urlsplit(self.url).hostname or ""
+        if self.url.startswith("ws://") and host not in LOCAL_HOSTS:
+            raise ValueError("only this computer can be reached without encryption")
         self.key = key
         self.prefix = prefix
+        self.fingerprint = fingerprint
         self._ssl: ssl.SSLContext | None = None
         if self.url.startswith("wss://"):
-            self._ssl = ssl.create_default_context(cafile=cafile)
-            if insecure:  # Only for trying things out with a self-signed certificate.
+            self._ssl = ssl.create_default_context()
+            if fingerprint:  # The key counts, compared after the handshake.
                 self._ssl.check_hostname = False
                 self._ssl.verify_mode = ssl.CERT_NONE
 
@@ -294,6 +336,11 @@ class Bot:
 
     async def _session(self) -> None:
         async with connect(self.url, ssl=self._ssl, max_size=64 * 1024, open_timeout=10) as connection:
+            if self.fingerprint:
+                certificate = connection.transport.get_extra_info("ssl_object").getpeercert(True)
+                if key_fingerprint(certificate) != self.fingerprint:
+                    raise BotError("certificate_changed",
+                                   "the server's certificate has another key than the one given")
             hello = {"nickname": "", "bot_key": self.key}
             await connection.send(json.dumps({"v": PROTOCOL_VERSION, "type": "hello", "data": hello}))
             first = json.loads(await asyncio.wait_for(connection.recv(), 10))

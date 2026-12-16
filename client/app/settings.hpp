@@ -12,8 +12,10 @@ namespace openspeak::app {
 
 struct ServerAddress {
     QString host;  ///< "name", "name:port" or "[ipv6]:port"
+    /// Only this computer may be reached without encryption, for tests and tools.
     bool encrypted = true;
-    QString caFile;  ///< Extra certificate to trust, for self-signed servers.
+    /// From a link: the key of the certificate to trust, see trustCertificate(). Not kept.
+    QString fingerprint;
 
     /// Returns an empty string if the host makes no sense.
     QString url() const;
@@ -32,10 +34,15 @@ struct SavedServer {
     QString title() const { return name.isEmpty() ? address.host : name; }
 };
 
-/// The server a link such as "openspeak://voice.example.org:9870" leads to, or nothing if it
-/// leads nowhere sensible. A server already in `known` keeps how it is reached; others are
-/// encrypted unless the link says "?tls=0".
+/// The server a link such as "openspeak://voice.example.org:9870#key" leads to, or nothing if it
+/// leads nowhere sensible. After "#" may come the key of its certificate. A server already in
+/// `known` keeps how it is reached; others are encrypted unless the link says "?tls=0", which only
+/// counts on this computer.
 std::optional<ServerAddress> serverOfLink(const QString& link, const QList<SavedServer>& known);
+
+/// The certificate trusted for a server, as Session::Config::trustedKey takes it; empty for none.
+QString trustedCertificate(const ServerAddress& server);
+void trustCertificate(const ServerAddress& server, const QString& certificate);
 
 /// What the user chose, remembered between runs. The server password is not.
 struct Settings {

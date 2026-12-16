@@ -84,6 +84,8 @@ pub struct Config {
     pub metrics_token: Option<String>,
     /// How often the history for the web interface takes a sample; shorter only in tests.
     pub stats_interval: Duration,
+    /// The certificate connections use; `None` when a proxy in front encrypts them.
+    pub tls: Option<Arc<crate::tls::Tls>>,
 }
 
 /// Where clients find their public address and, if `ports` are given, a relay, so that they can
@@ -102,6 +104,7 @@ pub struct Server {
     pub trusted_proxy: Option<IpAddr>,
     pub started: Instant,
     pub metrics_token: Option<String>,
+    pub tls: Option<Arc<crate::tls::Tls>>,
     pub counters: Counters,
     pub history: History,
     password: Option<String>,
@@ -173,6 +176,7 @@ impl Server {
             trusted_proxy: config.trusted_proxy,
             started: Instant::now(),
             metrics_token: config.metrics_token,
+            tls: config.tls,
             counters: Counters::default(),
             history: History::new(config.stats_interval),
             password: config.password,
@@ -269,6 +273,17 @@ impl Server {
         let store = self.store()?;
         let _updating = self.updating.lock().await;
         let (saved_as, access) = store.restore(actor, backup).await?;
+        // A backup from another machine brings its certificate along, which clients know.
+        if let Some(tls) = self.tls.as_ref().filter(|tls| tls.own) {
+            match store.tls_identity().await {
+                Ok(identity) => {
+                    if let Err(e) = tls.reload(&identity).await {
+                        tracing::warn!("cannot use the restored certificate: {e}");
+                    }
+                }
+                Err(e) => tracing::warn!("cannot use the restored certificate: {e:#}"),
+            }
+        }
         self.tokens().clear();
         self.hub.set_access(access);
         self.hub.disconnect_everyone();

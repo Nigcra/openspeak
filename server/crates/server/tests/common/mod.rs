@@ -57,13 +57,26 @@ pub async fn start_server_config(
             ports: None,
         }),
         metrics_token: None,
+        tls: None,
         stats_interval: std::time::Duration::from_secs(10),
     };
     change(&mut config);
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let addr = listener.local_addr().unwrap();
+    let tls = config.tls.clone();
     let app = app(config, udp, media_addr).await.unwrap();
     let app = app.into_make_service_with_connect_info::<SocketAddr>();
+    if tls.is_some() {
+        // As the real server does it, and on every address, so that tests can also come from
+        // another one than this machine's loopback.
+        let handle = axum_server::Handle::<SocketAddr>::new();
+        let server = axum_server::bind((Ipv4Addr::UNSPECIFIED, 0).into())
+            .acceptor(openspeak_server::tls::Acceptor { tls })
+            .handle(handle.clone());
+        tokio::spawn(async move { server.serve(app).await.unwrap() });
+        let port = handle.listening().await.unwrap().port();
+        return (Ipv4Addr::LOCALHOST, port).into();
+    }
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     addr
 }

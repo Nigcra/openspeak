@@ -25,7 +25,28 @@ QUrl parse(const ServerAddress& address) {
         return {};
     if (url.port() == -1)
         url.setPort(kDefaultPort);
+    // Everything else is encrypted, also servers saved before that was so.
+    const auto host = url.host();
+    if (host != QStringLiteral("localhost") && !QHostAddress{host}.isLoopback())
+        url.setScheme(QStringLiteral("wss"));
     return url;
+}
+
+bool isFingerprint(const QString& text) {
+    return text.size() == 43 && std::ranges::all_of(text, [](QChar c) {
+               return (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') || (c >= u'0' && c <= u'9') ||
+                      c == u'-' || c == u'_';
+           });
+}
+
+/// Where certificates are kept: by server, whatever the spelling of its address.
+QString certificateKey(const ServerAddress& server) {
+    const auto url = parse(server);
+    if (url.isEmpty())
+        return {};
+    // Slashes would make groups, and colons are fine.
+    return QStringLiteral("certificates/") +
+           (url.host().toLower() + u':' + QString::number(url.port())).replace(u'/', u'_');
 }
 
 }  // namespace
@@ -43,7 +64,7 @@ bool ServerAddress::sameServer(const ServerAddress& other) const {
 
 std::optional<ServerAddress> serverOfLink(const QString& link, const QList<SavedServer>& known) {
     const QUrl url{link.trimmed(), QUrl::StrictMode};
-    // Browsers may add a slash at the end. What follows "#" is left for later versions.
+    // Browsers may add a slash at the end. After "#" comes the key of the certificate.
     if (!url.isValid() || url.scheme().compare(QStringLiteral("openspeak"), Qt::CaseInsensitive) != 0 ||
         url.host().isEmpty() || !url.userInfo().isEmpty() || (!url.path().isEmpty() && url.path() != u'/'))
         return std::nullopt;
@@ -59,12 +80,25 @@ std::optional<ServerAddress> serverOfLink(const QString& link, const QList<Saved
     ServerAddress address{host, query.queryItemValue(QStringLiteral("tls")) != u'0', {}};
     if (address.url().isEmpty())
         return std::nullopt;
+    // Other things may follow later versions.
+    const auto fingerprint = url.fragment(QUrl::FullyEncoded);
     const auto same = std::ranges::find_if(known, [&](const SavedServer& s) { return s.address.sameServer(address); });
     if (same != known.end() && !query.hasQueryItem(QStringLiteral("tls")))
-        return same->address;
-    if (same != known.end())
-        address.caFile = same->address.caFile;
+        address = same->address;
+    if (isFingerprint(fingerprint))
+        address.fingerprint = fingerprint;
     return address;
+}
+
+QString trustedCertificate(const ServerAddress& server) {
+    const auto key = certificateKey(server);
+    return key.isEmpty() ? QString{} : QSettings{}.value(key).toString();
+}
+
+void trustCertificate(const ServerAddress& server, const QString& certificate) {
+    const auto key = certificateKey(server);
+    if (!key.isEmpty() && !certificate.isEmpty())
+        QSettings{}.setValue(key, certificate);
 }
 
 bool ServerAddress::isLocal() const {
@@ -86,7 +120,6 @@ Settings Settings::load() {
     };
     s.server.host = text("server/host");
     s.server.encrypted = flag("server/encrypted", true);
-    s.server.caFile = text("server/caFile");
     s.nickname = text("nickname");
     s.microphone = text("audio/microphone");
     s.speaker = text("audio/speaker");
@@ -131,7 +164,6 @@ Settings Settings::load() {
         server.name = reader.value(QStringLiteral("name")).toString();
         server.address.host = reader.value(QStringLiteral("host")).toString().trimmed();
         server.address.encrypted = reader.value(QStringLiteral("encrypted"), true).toBool();
-        server.address.caFile = reader.value(QStringLiteral("caFile")).toString();
         server.favorite = reader.value(QStringLiteral("favorite"), false).toBool();
         if (!server.address.host.isEmpty())
             s.servers.append(server);
@@ -150,7 +182,6 @@ void Settings::save() const {
     };
     set("server/host", server.host);
     set("server/encrypted", server.encrypted);
-    set("server/caFile", server.caFile);
     set("nickname", nickname);
     set("audio/microphone", microphone);
     set("audio/speaker", speaker);
@@ -193,7 +224,6 @@ void Settings::save() const {
         store.setValue(QStringLiteral("name"), servers[i].name);
         store.setValue(QStringLiteral("host"), servers[i].address.host);
         store.setValue(QStringLiteral("encrypted"), servers[i].address.encrypted);
-        store.setValue(QStringLiteral("caFile"), servers[i].address.caFile);
         store.setValue(QStringLiteral("favorite"), servers[i].favorite);
     }
     store.endArray();

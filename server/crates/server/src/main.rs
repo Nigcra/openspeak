@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use axum_server::tls_rustls::RustlsConfig;
 use clap::{Parser, Subcommand};
 use openspeak_server::access::Access;
 use openspeak_server::store::{self, Actor, Change, Store};
+use openspeak_server::tls::{Acceptor, Identity, Tls};
 use openspeak_server::{Config, FileRelay, app, detect_ip, new_bot_key, password};
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
@@ -42,12 +42,17 @@ struct Args {
     /// IP address clients send voice to; needed behind NAT [default: detected]
     #[arg(long, env = "OPENSPEAK_ADVERTISE_IP")]
     advertise_ip: Option<IpAddr>,
-    /// PEM certificate chain; enables TLS together with --tls-key
+    /// PEM certificate chain to use instead of the server's own, for example from Let's
+    /// Encrypt; together with --tls-key
     #[arg(long, env = "OPENSPEAK_TLS_CERT", requires = "tls_key")]
     tls_cert: Option<PathBuf>,
     /// PEM private key
     #[arg(long, env = "OPENSPEAK_TLS_KEY", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
+    /// No encryption here, only for a reverse proxy in front that encrypts. Clients refuse
+    /// servers they reach without encryption
+    #[arg(long, env = "OPENSPEAK_NO_TLS", conflicts_with = "tls_cert")]
+    no_tls: bool,
     #[arg(long, env = "OPENSPEAK_NAME", default_value = "OpenSpeak")]
     name: String,
     /// Channel to create; repeat for more. Users arrive in the first one. With a
@@ -168,10 +173,15 @@ async fn first_admin(
     let host =
         if listen.ip().is_unspecified() { "127.0.0.1".to_owned() } else { listen.ip().to_string() };
     let scheme = if tls { "https" } else { "http" };
+    let warning = if tls {
+        "\n The browser warns once about the certificate the server made for itself."
+    } else {
+        ""
+    };
     let line = "=".repeat(64);
     println!(
         "\n{line}\n First start: created the account \"{name}\" in the group Admin\n \
-         Password: {secret}\n Log in at {scheme}://{host}:{}/ and change it there.\n \
+         Password: {secret}\n Log in at {scheme}://{host}:{}/ and change it there.{warning}\n \
          This password is shown only now. A new one: openspeak-server account password {name}\n\
          {line}\n",
         listen.port()
@@ -292,8 +302,21 @@ async fn main() -> anyhow::Result<()> {
         return manage_accounts(&store, command).await;
     }
     if let Some(store) = &store {
-        first_admin(store, &args.admin_name, &args.listen, args.tls_cert.is_some()).await?;
+        first_admin(store, &args.admin_name, &args.listen, !args.no_tls).await?;
     }
+    let tls = if args.no_tls {
+        None
+    } else if let Some((certificate, key)) = args.tls_cert.as_deref().zip(args.tls_key.as_deref()) {
+        let tls = Tls::from_files(certificate, key).await;
+        Some(tls.context("cannot load the TLS certificate or key")?)
+    } else {
+        let identity = match &store {
+            Some(store) => store.tls_identity().await?,
+            // Nothing is kept, so clients see a new certificate after every start.
+            None => Identity::make(None)?,
+        };
+        Some(Tls::new(&identity, store.is_some()).await?)
+    };
 
     let ip = args.listen.ip();
     let socket = UdpSocket::bind((ip, args.media_port))
@@ -329,10 +352,29 @@ async fn main() -> anyhow::Result<()> {
         metrics_token: args.metrics_token.filter(|t| !t.is_empty()),
         // Also turns NaN into 0.1, which from_secs_f64 would not take.
         stats_interval: Duration::from_secs_f64(args.stats_interval.max(0.1).clamp(0.1, 3600.0)),
+        tls: tls.clone(),
     };
+    // Renews the server's own certificate in time, also when it runs for years.
+    if let (Some(tls), Some(store)) = (tls.clone().filter(|tls| tls.own), config.store.clone()) {
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(24 * 3600));
+            every.tick().await;
+            loop {
+                every.tick().await;
+                match store.tls_identity().await {
+                    Ok(identity) => {
+                        if let Err(e) = tls.reload(&identity).await {
+                            warn!("cannot renew the certificate: {e}");
+                        }
+                    }
+                    Err(e) => warn!("cannot renew the certificate: {e:#}"),
+                }
+            }
+        });
+    }
     if !ip.is_loopback() {
-        if args.tls_cert.is_none() {
-            warn!("TLS is off: anyone on the network path can read passwords and intercept voice");
+        if args.no_tls {
+            warn!("--no-tls: clients only connect if a proxy in front encrypts the connections");
         }
         if config.password.is_none() {
             warn!("no password set: anyone who can reach this server can join");
@@ -351,16 +393,20 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let scheme = if args.tls_cert.is_some() { "wss" } else { "ws" };
+    let scheme = if tls.is_some() { "wss" } else { "ws" };
     info!("listening on {scheme}://{}/ws, voice on udp://{advertised}", args.listen);
-    match args.tls_cert.zip(args.tls_key) {
-        Some((cert, key)) => {
-            let tls = RustlsConfig::from_pem_file(cert, key)
-                .await
-                .context("cannot load the TLS certificate or key")?;
-            axum_server::bind_rustls(args.listen, tls).handle(handle).serve(app).await
-        }
-        None => axum_server::bind(args.listen).handle(handle).serve(app).await,
+    if let Some(fingerprint) = tls.as_ref().and_then(|tls| tls.fingerprint()) {
+        let host = match advertised_ip {
+            IpAddr::V6(ip) => format!("[{ip}]"),
+            IpAddr::V4(ip) => ip.to_string(),
+        };
+        info!("certificate key {fingerprint}");
+        info!("link to join: openspeak://{host}:{}#{fingerprint}", args.listen.port());
     }
-    .with_context(|| format!("cannot serve on {}", args.listen))
+    axum_server::bind(args.listen)
+        .acceptor(Acceptor { tls })
+        .handle(handle)
+        .serve(app)
+        .await
+        .with_context(|| format!("cannot serve on {}", args.listen))
 }

@@ -6,6 +6,8 @@
 #include <functional>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
+#include <openssl/x509.h>
 #include <rtc/rtc.hpp>
 #include <set>
 #include <stdexcept>
@@ -77,20 +79,67 @@ std::vector<std::uint32_t> ServerState::channelsIn(std::optional<std::uint32_t> 
     return found;
 }
 
+std::string keyFingerprint(const std::vector<std::byte>& certificate) {
+    const auto* data = reinterpret_cast<const unsigned char*>(certificate.data());
+    X509* parsed = d2i_X509(nullptr, &data, static_cast<long>(certificate.size()));
+    if (!parsed)
+        return {};
+    unsigned char* key = nullptr;
+    const int length = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(parsed), &key);
+    X509_free(parsed);
+    if (length <= 0)
+        return {};
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int size = 0;
+    const bool hashed = EVP_Digest(key, static_cast<std::size_t>(length), digest, &size, EVP_sha256(), nullptr) == 1;
+    OPENSSL_free(key);
+    if (!hashed)
+        return {};
+    // Base64 for URLs, without padding.
+    unsigned char text[64];
+    const int written = EVP_EncodeBlock(text, digest, static_cast<int>(size));
+    std::string encoded{reinterpret_cast<const char*>(text), static_cast<std::size_t>(written)};
+    std::ranges::replace(encoded, '+', '-');
+    std::ranges::replace(encoded, '/', '_');
+    while (!encoded.empty() && encoded.back() == '=')
+        encoded.pop_back();
+    return encoded;
+}
+
+namespace {
+
+/// Whether a URL goes elsewhere than this computer without encryption.
+bool plainToElsewhere(const std::string& url) {
+    if (url.rfind("ws://", 0) != 0)
+        return false;
+    for (const char* local : {"ws://127.0.0.1:", "ws://127.0.0.1/", "ws://localhost:", "ws://localhost/",
+                              "ws://[::1]:", "ws://[::1]/"})
+        if (url.rfind(local, 0) == 0)
+            return false;
+    return true;
+}
+
+}  // namespace
+
 struct Session::Impl : std::enable_shared_from_this<Impl> {
     Impl(Config c, AudioEngine& e, SessionListener& l, ScreenEngine* s, ScreenSound* sound)
         : config{std::move(c)}, engine{e}, screen{s}, sound{sound}, listener{&l} {}
 
     void start() {
+        if (plainToElsewhere(config.url))
+            throw std::invalid_argument{"connections to other computers are encrypted"};
+        // Callbacks hold weak references, or the object would keep itself alive.
+        const auto weak = weak_from_this();
         rtc::WebSocket::Configuration wsConfig;
-        wsConfig.caCertificatePemFile = config.caFile;
+        wsConfig.verifyCertificate = [weak](const rtc::binary& certificate, bool trusted) {
+            const auto self = weak.lock();
+            return self && self->checkCertificate(certificate, trusted);
+        };
         wsConfig.connectionTimeout = std::chrono::seconds{10};
         wsConfig.pingInterval = std::chrono::seconds{15};
         wsConfig.maxOutstandingPings = 2;
         ws = std::make_shared<rtc::WebSocket>(wsConfig);
 
-        // Callbacks hold weak references, or the object would keep itself alive.
-        const auto weak = weak_from_this();
         // The server starts with a challenge, which the hello answers.
         ws->onMessage([](const rtc::binary&) {},
                       [weak](const std::string& text) {
@@ -170,6 +219,35 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         const std::lock_guard lock{listenerMutex};
         if (listener && !std::exchange(finished, true))
             listener->onClosed(refusal ? *refusal : Closed{reason, {}, message});
+    }
+
+    /// During the TLS handshake. `trusted`: an authority signed it for the name we connect to.
+    bool checkCertificate(const rtc::binary& certificate, bool trusted) {
+        const auto key = keyFingerprint(certificate);
+        const auto& wanted = config.trustedKey;
+        std::string problem, message;
+        if (trusted) {
+            // Also when it replaces the server's own certificate, which is an improvement.
+        } else if (key.empty()) {
+            problem = "unknown_certificate";
+            message = "the server's certificate makes no sense";
+        } else if (wanted.empty()) {
+            problem = "unknown_certificate";
+            message = "the server's certificate is not known yet";
+        } else if (wanted == kPublicCertificate) {
+            problem = "certificate_not_public";
+            message = "the server's certificate used to be signed by an authority, now it is not";
+        } else if (wanted != key) {
+            problem = "certificate_changed";
+            message = "the server's certificate has another key than before";
+        }
+        const std::lock_guard lock{listenerMutex};
+        if (!problem.empty()) {
+            refusal = Closed{CloseReason::Untrusted, problem, message, {}, key};
+            return false;
+        }
+        shownCertificate = trusted ? std::string{kPublicCertificate} : key;
+        return true;
     }
 
     void send(const char* type, json data) {
@@ -575,6 +653,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     SessionListener* listener;
     bool finished = false;
     std::optional<Closed> refusal;
+    /// What to trust next time, once the certificate was accepted.
+    std::string shownCertificate;
 
     std::atomic<std::uint32_t> lastWhisper{0};
 
@@ -594,6 +674,11 @@ Session::Session(Config config, AudioEngine& engine, SessionListener& listener, 
 }
 
 Session::~Session() { impl_->stop(); }
+
+std::string Session::certificate() const {
+    const std::lock_guard lock{impl_->listenerMutex};
+    return impl_->shownCertificate;
+}
 
 void Session::join(std::uint32_t channelId) { impl_->send("join", {{"channel_id", channelId}}); }
 

@@ -28,10 +28,11 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
   openspeak-cli <url> --name <nickname> [options]
   openspeak-cli --list-devices
 
-  <url>                  ws://host:9870/ws, or wss:// for a server with TLS
+  <url>                  wss://host:9870/ws; ws:// only to this computer
   --password <text>      server password (or set OPENSPEAK_PASSWORD)
   --account              --name is an account, and the password belongs to it
-  --ca <file>            PEM certificate authorities to trust for wss://
+  --trust <key>          the key of the certificate the server made for itself,
+                         as its log and web interface show it
   --mode <m>             vad (default), ptt or open
   --threshold <dB>       voice activation level, default -45
   --ptt-key <key>        A-Z, 0-9, F1-F24, mouse4 or mouse5; default F8 (Windows)
@@ -91,7 +92,7 @@ struct Options {
     std::string name;
     std::string password;
     bool account = false;
-    std::optional<std::string> ca;
+    std::string trust;
     VoiceGate::Settings gate;
     std::string pttKey = "F8";
     std::string whisperKey;
@@ -121,7 +122,7 @@ Options parse(int argc, char** argv) {
         if (arg == "--name") o.name = value();
         else if (arg == "--password") o.password = value();
         else if (arg == "--account") o.account = true;
-        else if (arg == "--ca") o.ca = value();
+        else if (arg == "--trust") o.trust = value();
         else if (arg == "--mode") o.gate.mode = parseMode(value());
         else if (arg == "--threshold") o.gate.thresholdDb = number<float>(value());
         else if (arg == "--ptt-key") o.pttKey = value();
@@ -172,6 +173,8 @@ public:
     void onError(const std::string&, const std::string& m) override { say("! " + printable(m)); }
     void onClosed(const Closed& closed) override {
         say("Disconnected: " + printable(closed.message));
+        if (closed.code == "unknown_certificate" && !closed.fingerprint.empty())
+            say("If the server shows this key, add --trust " + printable(closed.fingerprint));
         // The main thread is blocked reading the console and cannot be woken portably.
         std::_Exit(1);
     }
@@ -351,7 +354,7 @@ int main(int argc, char** argv) {
 
         Printer printer;
         // A new profile every time: the command line client is for trying things out.
-        Session session{{options.url, options.name, options.password, options.account, options.ca,
+        Session session{{options.url, options.name, options.password, options.account, options.trust,
                          Profile::create(options.name)},
                         engine, printer};
         runCommands(session, engine, devices, options.audio.processing);

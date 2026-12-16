@@ -206,6 +206,8 @@ async fn status(State(server): Shared, _: User) -> Json<Value> {
         "channels": channels,
         "users": users,
         "slowest_forward_micros": slowest,
+        // For links that let clients trust the certificate the server made for itself.
+        "fingerprint": server.tls.as_ref().and_then(|tls| tls.fingerprint()),
     }))
 }
 

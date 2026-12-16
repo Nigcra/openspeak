@@ -111,6 +111,8 @@ export interface Status {
   uptime: number;
   max_users: number;
   slowest_forward_micros: number;
+  /// Of the certificate the server made for itself; none for others or without encryption.
+  fingerprint?: string | null;
   channels: { id: number; name: string; temporary: boolean; parent_id: number | null; afk: boolean }[];
   users: {
     session_id: number;

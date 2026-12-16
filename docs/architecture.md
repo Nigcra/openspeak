@@ -157,6 +157,8 @@ The target of 100 ms including sound cards and network has **not been measured y
 ## Patched dependency
 
 libdatachannel skips TLS certificate verification on Windows and only logs a warning.
-`client/vcpkg-overlay` contains a patch that verifies against the Windows certificate store or
-the file given with `--ca`. `scripts/e2e.ps1` checks that untrusted certificates are refused;
-keep that test when updating the library.
+`client/vcpkg-overlay` contains patches that verify against the Windows certificate store, and
+that hand every certificate to the client with whether an authority vouches for it, so that the
+client can trust a server by the key of its own certificate. For IP addresses, the name check
+compares the address and no SNI is sent. `scripts/e2e.ps1` checks that a missing or wrong key is
+refused; keep that test when updating the library.

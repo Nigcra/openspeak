@@ -271,18 +271,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Nur falls der Server eines hat</translation>
     </message>
     <message>
-        <source>Encrypted connection</source>
-        <translation>Verschlüsselte Verbindung</translation>
-    </message>
-    <message>
-        <source>Choose certificate…</source>
-        <translation>Zertifikat wählen…</translation>
-    </message>
-    <message>
-        <source>Only for servers that use a self-signed certificate</source>
-        <translation>Nur für Server mit selbst signiertem Zertifikat</translation>
-    </message>
-    <message>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
@@ -297,10 +285,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>&amp;Password</source>
         <translation>&amp;Passwort</translation>
-    </message>
-    <message>
-        <source>Certificate</source>
-        <translation>Zertifikat</translation>
     </message>
     <message>
         <source>Settings</source>
@@ -342,25 +326,25 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <source>Enter the name that others will see.</source>
         <translation>Gib den Namen ein, den andere sehen sollen.</translation>
     </message>
-    <message>
-        <source>Without encryption, others on the network can read the password and listen in. Use this only in networks you trust.</source>
-        <translation>Ohne Verschlüsselung können andere im Netzwerk das Passwort lesen und mithören. Nutze das nur in Netzwerken, denen du vertraust.</translation>
-    </message>
-    <message>
-        <source>Publicly trusted</source>
-        <translation>Öffentlich anerkannt</translation>
-    </message>
-    <message>
-        <source>Certificate of the server</source>
-        <translation>Zertifikat des Servers</translation>
-    </message>
-    <message>
-        <source>Certificates (*.pem *.crt *.cer)</source>
-        <translation>Zertifikate (*.pem *.crt *.cer)</translation>
-    </message>
 </context>
 <context>
     <name>openspeak::app::Connection</name>
+    <message>
+        <source>This server&apos;s certificate is not trusted yet.</source>
+        <translation>Das Zertifikat dieses Servers ist noch nicht vertrauenswürdig.</translation>
+    </message>
+    <message>
+        <source>Warning: this server&apos;s certificate has changed. Somebody may be trying to listen in. Connect only with a new link from whoever runs the server.</source>
+        <translation>Achtung: Das Zertifikat dieses Servers hat sich geändert. Vielleicht versucht jemand mitzuhören. Verbinde dich nur über einen neuen Link von der Person, die den Server betreibt.</translation>
+    </message>
+    <message>
+        <source>Warning: this server used to have a certificate of an authority, and now has one it made itself. Somebody may be trying to listen in. Connect only with a new link from whoever runs the server.</source>
+        <translation>Achtung: Dieser Server hatte bisher ein Zertifikat einer Zertifizierungsstelle und hat jetzt ein selbst ausgestelltes. Vielleicht versucht jemand mitzuhören. Verbinde dich nur über einen neuen Link von der Person, die den Server betreibt.</translation>
+    </message>
+    <message>
+        <source>No secure connection is possible: the server does not use encryption, or its certificate is not valid.</source>
+        <translation>Keine sichere Verbindung möglich: Der Server verschlüsselt nicht, oder sein Zertifikat ist ungültig.</translation>
+    </message>
     <message>
         <source>This server needs a password.</source>
         <translation>Dieser Server verlangt ein Passwort.</translation>
@@ -440,10 +424,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>The server cannot be reached. Check the address, and whether the server is running.</source>
         <translation>Der Server ist nicht erreichbar. Prüfe die Adresse und ob der Server läuft.</translation>
-    </message>
-    <message>
-        <source>No secure connection is possible: the server does not use encryption, or its certificate is not trusted. Choose its certificate file if it is self-signed.</source>
-        <translation>Keine sichere Verbindung möglich: Der Server nutzt keine Verschlüsselung, oder sein Zertifikat ist nicht vertrauenswürdig. Wähle die Zertifikatsdatei aus, falls es selbst signiert ist.</translation>
     </message>
     <message>
         <source>The server answers, but voice does not get through. Its UDP port may be blocked by a firewall.</source>
@@ -559,6 +539,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Enter the name that others will see.</source>
         <translation>Gib den Namen ein, den andere sehen sollen.</translation>
+    </message>
+    <message>
+        <source>Trust this server?</source>
+        <translation>Diesem Server vertrauen?</translation>
+    </message>
+    <message>
+        <source>This is the first connection to %1. It encrypts with a certificate it made for itself. To be sure it is the right server, compare this key with the one on the overview page of its web interface or in its log:</source>
+        <translation>Du verbindest dich zum ersten Mal mit %1. Der Server verschlüsselt mit einem Zertifikat, das er selbst ausgestellt hat. Damit du sicher bist, dass es der richtige Server ist, vergleiche diesen Schlüssel mit dem auf der Übersichtsseite seines Webinterfaces oder in seinem Log:</translation>
+    </message>
+    <message>
+        <source>Trust and connect</source>
+        <translation>Vertrauen und verbinden</translation>
     </message>
     <message>
         <source>Import profile</source>

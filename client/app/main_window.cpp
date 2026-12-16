@@ -165,6 +165,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&updates_, &Updates::available, this, &MainWindow::offerUpdate);
     // A server that needs a newer version: fetch it right away, even if it was skipped.
     connect(&connection_, &Connection::updateNeeded, this, [this] { checkForUpdates(true); });
+    connect(&connection_, &Connection::certificateUnknown, this, &MainWindow::askToTrust);
     connect(&updates_, &Updates::progress, this, [this](qint64 bytes, qint64 total) {
         updateProgress_->setRange(0, 1000);
         updateProgress_->setValue(total > 0 ? static_cast<int>(bytes * 1000 / total) : 0);
@@ -304,6 +305,28 @@ bool MainWindow::openLink(const QString& link) {
     }
     connectToServer();
     return true;
+}
+
+void MainWindow::askToTrust(const QString& fingerprint) {
+    // Groups of four letters are easier to compare.
+    QString grouped;
+    for (qsizetype i = 0; i < fingerprint.size(); i += 4)
+        grouped += (i ? QStringLiteral(" ") : QString{}) + fingerprint.mid(i, 4);
+    QMessageBox box{QMessageBox::Question, tr("Trust this server?"),
+                    tr("This is the first connection to %1. It encrypts with a certificate it made "
+                       "for itself. To be sure it is the right server, compare this key with the one "
+                       "on the overview page of its web interface or in its log:")
+                        .arg(settings_.server.host),
+                    QMessageBox::NoButton, this};
+    box.setInformativeText(grouped);
+    auto* trust = box.addButton(tr("Trust and connect"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(trust);
+    box.exec();
+    if (box.clickedButton() == trust) {
+        connectPage_->showError({});
+        connection_.trustAndRetry(fingerprint);
+    }
 }
 
 void MainWindow::connectToServer() {
