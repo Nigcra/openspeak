@@ -194,6 +194,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 data["identity"] = {{"public_key", login.publicKey}, {"signature", login.signature}};
             }
         }
+        // Then those sharing may send it, if everyone watching can show it.
+        if (screen && ScreenEngine::canShowH264())
+            data["h264"] = true;
         send("hello", std::move(data));
     }
 
@@ -285,8 +288,10 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             notify([&](auto& l) { l.onServerChanged(snapshot); });
         } else if (type == "watchers") {
             const auto watchers = data.at("session_ids").get<std::set<std::uint32_t>>();
-            if (screen)
+            if (screen) {
+                screen->setH264Watchers(data.value("h264", false));
                 screen->setWatched(!watchers.empty());
+            }
             if (sound)
                 sound->setWatched(!watchers.empty());
             notify([&](auto& l) { l.onWatchersChanged(watchers); });
@@ -489,6 +494,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             rtc::Description::Video video{name, direction};
             video.addVP9Codec(kVp9PayloadType, "profile-id=0");
             video.addRtxCodec(kVp9RepairPayloadType, kVp9PayloadType, 90000);
+            // Servers that cannot forward it leave it out of their answer.
+            video.addH264Codec(kH264PayloadType, kH264Format);
+            video.addRtxCodec(kH264RepairPayloadType, kH264PayloadType, 90000);
             if (direction == rtc::Description::Direction::SendOnly)
                 video.addSSRC(screen->ssrc(), "openspeak");
             auto track = built.pc->addTrack(video);

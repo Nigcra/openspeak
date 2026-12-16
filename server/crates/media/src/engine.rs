@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use openspeak_protocol::{
-    MAX_WATCHED, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId, VP9_PAYLOAD_TYPE, WHISPERED,
+    H264_PAYLOAD_TYPE, MAX_WATCHED, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId, VP9_PAYLOAD_TYPE,
+    WHISPERED,
 };
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
@@ -273,13 +274,20 @@ impl Engine {
         let now = Instant::now();
 
         let offer = SdpOffer::from_sdp_string(sdp).map_err(|e| invalid(&e))?;
-        let mut rtc = Rtc::builder()
+        let screens = self.max_screen_kbps > 0;
+        let mut config = Rtc::builder()
             .set_ice_lite(true)
             .set_rtp_mode(true)
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp9(self.max_screen_kbps > 0)
-            .build(now);
+            .enable_vp9(screens);
+        if screens {
+            // High profile up to level 5.1, enough for 1440p at 60 frames per second. Clients
+            // offer exactly this.
+            let repair = H264_REPAIR_PAYLOAD_TYPE.into();
+            config.codec_config().add_h264(H264_PAYLOAD_TYPE.into(), Some(repair), true, 0x64_0033);
+        }
+        let mut rtc = config.build(now);
         let candidate = Candidate::host(self.advertised, "udp").map_err(|e| invalid(&e))?;
         rtc.add_local_candidate(candidate);
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| invalid(&e))?;
@@ -358,7 +366,7 @@ impl Engine {
         };
         let packets: Vec<_> = voice.into_iter().map(|p| (peer.is_screen_sound(&p), p)).collect();
         for (screen_sound, packet) in packets {
-            if *packet.header.payload_type == VP9_PAYLOAD_TYPE {
+            if is_video(*packet.header.payload_type) {
                 self.forward_video(session, &packet, now).await;
             } else if screen_sound {
                 self.forward_screen_sound(session, &packet, now).await;
@@ -567,7 +575,8 @@ impl Engine {
         }
         let Some(from) = self.routes.get(&sharer).filter(|r| r.sharing) else { return };
 
-        let keyframe_start = starts_keyframe(&packet.payload);
+        let payload_type = *packet.header.payload_type;
+        let keyframe_start = starts_keyframe(payload_type, &packet.payload);
         let (mut lost, mut waiting) = (Vec::new(), false);
         for (&viewer, peer) in &mut self.peers {
             let Some(route) = self.routes.get(&viewer).filter(|r| {
@@ -590,7 +599,7 @@ impl Engine {
             let Some(stream) = api.stream_tx_by_mid(mid, None) else { continue };
             stream.write_rtp(
                 RtpWrite::new(
-                    VP9_PAYLOAD_TYPE.into(),
+                    payload_type.into(),
                     seq.into(),
                     packet.header.timestamp,
                     received,
@@ -643,6 +652,13 @@ impl Engine {
             let _ = self.events.send(MediaEvent::Lost(session));
         }
     }
+}
+
+/// Payload type of retransmitted H.264 packets (RFC 4588).
+const H264_REPAIR_PAYLOAD_TYPE: u8 = 103;
+
+fn is_video(payload_type: u8) -> bool {
+    payload_type == VP9_PAYLOAD_TYPE || payload_type == H264_PAYLOAD_TYPE
 }
 
 /// A packet of voice, from a client or a bot.

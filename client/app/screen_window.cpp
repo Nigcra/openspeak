@@ -90,11 +90,31 @@ void ScreenWindow::buildBar() {
         });
         barLayout_->addWidget(mute);
         barLayout_->addWidget(slider);
+        if (const auto codec = codecs_.find(sharer); codec != codecs_.end()) {
+            auto* label = new QLabel{codec->second};
+            label->setObjectName("screenCodec");
+            label->setToolTip(tr("How the pictures of this screen are encoded"));
+            barLayout_->addWidget(label);
+        }
         barLayout_->addSpacing(12);
     }
     barLayout_->addStretch();
     bar_->adjustSize();
     bar_->setGeometry(0, height() - bar_->sizeHint().height(), width(), bar_->sizeHint().height());
+}
+
+void ScreenWindow::setCodec(std::uint32_t sharer, const QString& codec) {
+    auto& known = codecs_[sharer];
+    if (known == codec)
+        return;
+    known = codec;
+    if (shows(sharer))
+        buildBar();
+}
+
+QString ScreenWindow::codec(std::uint32_t sharer) const {
+    const auto it = codecs_.find(sharer);
+    return it == codecs_.end() ? QString{} : it->second;
 }
 
 void ScreenWindow::setVolume(std::uint32_t sharer, int percent, bool muted) {

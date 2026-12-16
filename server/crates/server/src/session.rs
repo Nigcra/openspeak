@@ -70,7 +70,14 @@ async fn login(
         return None;
     };
     let error = match decode(&hello) {
-        Ok(ClientMessage::Hello { nickname, password, identity, account_password, bot_key }) => {
+        Ok(ClientMessage::Hello {
+            nickname,
+            password,
+            identity,
+            account_password,
+            bot_key,
+            h264,
+        }) => {
             let key = match (&identity, &account_password, &bot_key) {
                 (Some(identity), None, None) => match verify_identity(identity, &nonce, &server_id)
                 {
@@ -94,7 +101,10 @@ async fn login(
                 Some(credentials) => {
                     let bot = matches!(credentials, Credentials::Bot(_));
                     match server.login(&nickname, credentials, ip, outbox.clone()).await {
-                        Ok(id) => return Some((id, bot)),
+                        Ok(id) => {
+                            server.hub.set_h264(id, h264 && !bot);
+                            return Some((id, bot));
+                        }
                         Err(refusal) => refused(refusal),
                     }
                 }

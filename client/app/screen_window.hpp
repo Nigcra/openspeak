@@ -35,6 +35,9 @@ public:
     std::vector<QRect> tiles() const;
     /// How loud the sound of a screen is played, in percent, and whether not at all.
     void setVolume(std::uint32_t sharer, int percent, bool muted);
+    /// How the screen comes, shown in the bar, such as "VP9 (processor)".
+    void setCodec(std::uint32_t sharer, const QString& codec);
+    QString codec(std::uint32_t sharer) const;
     int volume(std::uint32_t sharer) const;
     bool muted(std::uint32_t sharer) const;
 
@@ -71,6 +74,7 @@ private:
 
     std::vector<Screen> screens_;
     std::map<std::uint32_t, Volume> volumes_;
+    std::map<std::uint32_t, QString> codecs_;
     QWidget* bar_;
     QHBoxLayout* barLayout_;
     std::vector<QImage> pictures_;

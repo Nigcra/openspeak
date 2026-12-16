@@ -116,6 +116,7 @@ private:
     QSpinBox* awayMinutes_;
     QSpinBox* uploads_;
     QSpinBox* downloads_;
+    QComboBox* encoding_;
     QCheckBox* checkUpdates_;
     QLabel* updateStatus_;
     QLabel* profile_;

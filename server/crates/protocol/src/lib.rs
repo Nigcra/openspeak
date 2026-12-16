@@ -8,8 +8,10 @@ pub const PROTOCOL_VERSION: u32 = 2;
 
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
-/// The same for shared screens, which are VP9.
+/// The same for shared screens in VP9, which every client can show.
 pub const VP9_PAYLOAD_TYPE: u8 = 98;
+/// Shared screens in H.264, if everyone watching can show it. Encoded by graphics cards.
+pub const H264_PAYLOAD_TYPE: u8 = 102;
 /// Screens a client can watch at once, each in a video section of its own.
 pub const MAX_WATCHED: usize = 4;
 
@@ -107,6 +109,9 @@ pub enum ClientMessage {
         /// Logs in as the bot this key belongs to. `nickname` is ignored then.
         #[serde(default)]
         bot_key: Option<String>,
+        /// Whether the client can show screens in H.264, besides VP9.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        h264: bool,
     },
     Join {
         channel_id: ChannelId,
@@ -308,6 +313,10 @@ pub enum ServerMessage {
     /// Who is watching the screen of the receiver, after every change.
     Watchers {
         session_ids: Vec<SessionId>,
+        /// Whether all of them can show H.264, which then may be sent instead of VP9. True if
+        /// nobody watches, false from servers that cannot forward it.
+        #[serde(default)]
+        h264: bool,
     },
     /// Goes to everyone in the channel, including the sender.
     ChannelMessage {

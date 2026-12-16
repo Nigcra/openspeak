@@ -491,6 +491,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Dein Bildschirm wird nicht mehr geteilt: %1</translation>
     </message>
     <message>
+        <source>H.264 (graphics card)</source>
+        <translation>H.264 (Grafikkarte)</translation>
+    </message>
+    <message>
+        <source>VP9 (processor)</source>
+        <translation>VP9 (Prozessor)</translation>
+    </message>
+    <message>
         <source>Others see you as away now</source>
         <translation>Die anderen sehen dich jetzt als abwesend</translation>
     </message>
@@ -622,7 +630,11 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     </message>
     <message>
         <source>%1 %</source>
-        <translation type="unfinished">%1 %</translation>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>How the pictures of this screen are encoded</source>
+        <translation>Wie die Bilder dieses Bildschirms kodiert werden</translation>
     </message>
     <message>
         <source>Screen of %1 (F11: full screen)</source>
@@ -761,6 +773,22 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Show your screen to the others in this channel</source>
         <translation>Den anderen in diesem Channel deinen Bildschirm zeigen</translation>
+    </message>
+    <message>
+        <source>H.264 (graphics card)</source>
+        <translation>H.264 (Grafikkarte)</translation>
+    </message>
+    <message>
+        <source>VP9 (processor)</source>
+        <translation>VP9 (Prozessor)</translation>
+    </message>
+    <message>
+        <source>Encoded by %1</source>
+        <translation>Kodiert von %1</translation>
+    </message>
+    <message>
+        <source>Encoded on the processor. The graphics card is used only when everybody watching can show its pictures and it is allowed in the settings.</source>
+        <translation>Kodiert auf dem Prozessor. Die Grafikkarte wird nur verwendet, wenn alle Zuschauer ihre Bilder anzeigen können und sie in den Einstellungen erlaubt ist.</translation>
     </message>
     <message>
         <source>Connection lost, trying again…</source>
@@ -1123,7 +1151,7 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     </message>
     <message>
         <source>Messages</source>
-        <translation type="unfinished">Nachrichten</translation>
+        <translation>Nachrichten</translation>
     </message>
     <message>
         <source>Microphone or sound turned off and on</source>
@@ -1208,6 +1236,26 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Received at once</source>
         <translation>Gleichzeitig empfangen</translation>
+    </message>
+    <message>
+        <source>Graphics card, if it can</source>
+        <translation>Grafikkarte, wenn möglich</translation>
+    </message>
+    <message>
+        <source>Processor only</source>
+        <translation>Nur Prozessor</translation>
+    </message>
+    <message>
+        <source>The graphics card takes much less of the processor, which helps while playing. When it cannot, or somebody watching cannot show its pictures, the processor encodes.</source>
+        <translation>Die Grafikkarte entlastet den Prozessor deutlich, das hilft beim Spielen. Kann sie es nicht oder kann jemand beim Zuschauen ihre Bilder nicht anzeigen, kodiert der Prozessor.</translation>
+    </message>
+    <message>
+        <source>Sharing your screen</source>
+        <translation>Bildschirm teilen</translation>
+    </message>
+    <message>
+        <source>Encode on</source>
+        <translation>Kodieren auf</translation>
     </message>
     <message>
         <source>Updates</source>

@@ -23,7 +23,7 @@ Losing the media connection ends the session as well.
 
 | Type | Data | Meaning |
 |---|---|---|
-| `hello` | `nickname`, `password`, and `identity` or `account_password` or `bot_key` | Log in with a profile, an account or as a bot, see [Profiles](#profiles) and [Bots](#bots) |
+| `hello` | `nickname`, `password`, and `identity` or `account_password` or `bot_key`; `h264` if the client can show screens in H.264 | Log in with a profile, an account or as a bot, see [Profiles](#profiles) and [Bots](#bots) |
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened`, `away` (optional) | Deafened implies not speaking. See [Away](#away) |
 | `media_offer` | `sdp` | Once per connection |
@@ -79,7 +79,7 @@ unique regardless of case.
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
 | `user_sharing` | `session_id`, `sharing` |
 | `screen_limit` | `max_screen_kbps`: the new limit for the receiver's own shared screen, never 0; it may differ between people. Whether screens can be shared at all stays as `welcome` said |
-| `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
+| `watchers` | `session_ids`: who is watching the screen of the receiver, after every change; `h264`: whether all of them can show H.264 (true while nobody watches) |
 | `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`, `folder`; `token` only for the sender |
 | `file_cancelled` | `offer_id`: it can no longer be accepted |
 | `file_peer` | `offer_id`, `session_id` of the other side, `sending`, `ice` [{`address`, `username`, `credential`}] |
@@ -162,7 +162,8 @@ that in `user_sharing`. Nothing is sent to anybody yet: those who want to see it
 which only works for somebody in the same channel who is sharing. A client may watch up to
 `max_watched` screens at once, as `welcome` tells; servers without it allow one. Those in the list that
 cannot be watched are left out, and the request is refused. The sharer learns in `watchers` who
-is watching, and should send video only while that is not empty.
+is watching, and should send video only while that is not empty. While `h264` in `watchers` is true
+it may send H.264 instead of VP9, for example from the graphics card; otherwise it must send VP9.
 
 Sharing ends when the sharer changes the channel, is moved, or loses the permission. Watching ends
 when the sharing does, or when the watcher goes elsewhere. The server announces the end of sharing but does
@@ -239,6 +240,10 @@ is:
 
 - VP9 profile 0 with payload type **98**, repairs (RFC 4588) with **99**, payload descriptor of
   RFC 9628 without layers, picture ids or flexible mode
+- Or H.264 with payload type **102**, repairs with **103**, High profile up to level 5.1
+  (`profile-level-id=640033`), packetization mode 1 (RFC 6184: single NAL units and FU-A). A keyframe
+  begins with its sequence parameter set in a packet of its own, followed by the picture parameter
+  set and the IDR picture; the marker bit ends each frame
 - At most 1300 bytes of payload per packet, and no more than `max_screen_kbps` on average. The server
   tolerates half as much again for repairs and large frames, and discards what is above that
 - The first CSRC of packets to clients is the `session_id` of the sharer. Each begins with a keyframe

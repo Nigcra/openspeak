@@ -104,8 +104,12 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     newScreenWindow();
     connect(&connection_, &Connection::pictureArrived, this, [this](std::uint32_t sharer, const QImage& picture) {
         pictures_[sharer] = picture;
-        for (const auto& window : screenWindows_)
+        const auto codec = connection_.screen().codecOf(sharer);
+        for (const auto& window : screenWindows_) {
             window->setPicture(sharer, picture);
+            if (codec)
+                window->setCodec(sharer, *codec == VideoCodec::H264 ? tr("H.264 (graphics card)") : tr("VP9 (processor)"));
+        }
     });
     connect(&connection_, &Connection::stateChanged, this, &MainWindow::showState);
     connect(&connection_, &Connection::closed, connectPage_, &ConnectPage::showError);
@@ -386,6 +390,7 @@ void MainWindow::applySettings(const Settings& settings) {
     // Tests choose for themselves, whatever the computer is doing.
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);
+    connection_.screen().setHardware(settings_.screenHardware);
     serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
     // Tests check by hand.
     const bool checkUpdates = useDevices_ && settings_.checkUpdates && updatesSupported() && !updatesForbidden();

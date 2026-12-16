@@ -218,12 +218,16 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     shareText_->setObjectName("shareText");
     shareText_->setTextFormat(Qt::PlainText);
     shareText_->setWordWrap(true);
+    shareCodec_ = new QLabel;
+    shareCodec_->setObjectName("shareCodec");
+    shareCodec_->setTextFormat(Qt::PlainText);
     shareStop_ = new QPushButton{tr("Stop sharing")};
     shareStop_->setObjectName("shareStop");
     shareBar_ = new QWidget;
     auto* sharing = new QHBoxLayout{shareBar_};
     sharing->setContentsMargins({});
     sharing->addWidget(shareText_, 1);
+    sharing->addWidget(shareCodec_);
     sharing->addWidget(shareStop_);
     hint_ = new QLabel;
     hint_->setObjectName("hint");
@@ -327,6 +331,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     connect(tree_, &QTreeWidget::itemExpanded, this,
             [remember](const QTreeWidgetItem* item) { remember(item, false); });
     connect(&speakingTimer_, &QTimer::timeout, this, &ServerPage::updateSpeaking);
+    // What encodes is known only once pictures go out, and may change while sharing.
+    connect(&shareTimer_, &QTimer::timeout, this, &ServerPage::updateShareCodec);
+    shareTimer_.setInterval(1000);
     speakingTimer_.setInterval(60);
     updateState();
 }
@@ -411,6 +418,25 @@ void ServerPage::updateSharing() {
     share_->setIcon(icon(QStringLiteral("screen"),
                          sharing ? warningColor() : palette().color(QPalette::ButtonText)));
     share_->setToolTip(sharing ? tr("Stop sharing") : tr("Show your screen to the others in this channel"));
+    if (sharing && !shareTimer_.isActive())
+        shareTimer_.start();
+    else if (!sharing)
+        shareTimer_.stop();
+    updateShareCodec();
+}
+
+void ServerPage::updateShareCodec() {
+    const auto stats = connection_.screen().stats();
+    if (!connection_.sharing() || stats.encoder.empty()) {
+        shareCodec_->clear();
+        shareCodec_->setToolTip({});
+        return;
+    }
+    const bool h264 = stats.codec == VideoCodec::H264;
+    shareCodec_->setText(h264 ? tr("H.264 (graphics card)") : tr("VP9 (processor)"));
+    shareCodec_->setToolTip(h264 ? tr("Encoded by %1").arg(QString::fromStdString(stats.encoder))
+                                 : tr("Encoded on the processor. The graphics card is used only when everybody "
+                                      "watching can show its pictures and it is allowed in the settings."));
 }
 
 void ServerPage::log(const QString& text) {

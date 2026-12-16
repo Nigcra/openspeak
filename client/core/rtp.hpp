@@ -13,6 +13,12 @@ inline constexpr std::uint8_t kOpusPayloadType = 111;
 inline constexpr std::uint8_t kVp9PayloadType = 98;
 /// Video that the server sends again, see RFC 4588.
 inline constexpr std::uint8_t kVp9RepairPayloadType = 99;
+/// Screens from graphics cards, if all who watch can show them.
+inline constexpr std::uint8_t kH264PayloadType = 102;
+inline constexpr std::uint8_t kH264RepairPayloadType = 103;
+/// What clients and the server agree on: High profile up to level 5.1, enough for 1440p at
+/// 60 frames per second.
+inline constexpr const char* kH264Format = "profile-level-id=640033;packetization-mode=1;level-asymmetry-allowed=1";
 /// Second CSRCs the server puts on packets, see RtpPacket.
 inline constexpr std::uint32_t kWhisperedMark = 1;
 inline constexpr std::uint32_t kScreenSoundMark = 2;

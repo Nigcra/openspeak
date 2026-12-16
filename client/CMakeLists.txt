@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(openspeak-client VERSION 0.1.2 LANGUAGES CXX)
+project(openspeak-client VERSION 0.1.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,17 @@ add_library(openspeak_core STATIC
     core/video_rtp.cpp
     core/voice_gate.cpp
     core/voice_processor.cpp)
+if(WIN32)
+    # H.264 through Media Foundation, which drives the encoders of graphics cards.
+    target_sources(openspeak_core PRIVATE core/h264_codec_windows.cpp)
+    target_link_libraries(openspeak_core PRIVATE mfplat mfuuid ole32)
+    # Windows "N" editions come without Media Foundation; OpenSpeak must start there all the same
+    # and encode in VP9, so its DLL is loaded only when it is used, and only if it is there.
+    target_link_libraries(openspeak_core INTERFACE delayimp)
+    target_link_options(openspeak_core INTERFACE "/DELAYLOAD:mfplat.dll")
+else()
+    target_sources(openspeak_core PRIVATE core/h264_codec_other.cpp)
+endif()
 target_include_directories(openspeak_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(openspeak_core SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 target_link_libraries(openspeak_core

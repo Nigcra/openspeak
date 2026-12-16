@@ -86,6 +86,7 @@ Settings Settings::load() {
     s.scalePercent = number("view/scalePercent", 100, 50, 300);
     s.textPercent = number("view/textPercent", 100, 50, 300);
     s.screensTogether = flag("view/screensTogether", true);
+    s.screenHardware = flag("screen/hardware", true);
 
     auto& reader = store;
     const int count = reader.beginReadArray(QStringLiteral("servers"));
@@ -147,6 +148,7 @@ void Settings::save() const {
     set("view/scalePercent", scalePercent);
     set("view/textPercent", textPercent);
     set("view/screensTogether", screensTogether);
+    set("screen/hardware", screenHardware);
 
     store.remove(QStringLiteral("servers"));
     store.beginWriteArray(QStringLiteral("servers"), static_cast<int>(servers.size()));

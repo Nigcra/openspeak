@@ -37,7 +37,10 @@ The order puts technical risk first. Each step should leave something usable.
    All of these are done in 0.1.1.
    In 0.1.2: sharing the sound of a screen, with a volume for each screen while watching (done).
 
-   Then: encoding screens on the graphics card.
+   In 0.1.3: encoding screens in H.264 on the graphics card (NVIDIA, AMD, Intel) through Media
+   Foundation, with VP9 on the processor when that is not possible or somebody watching cannot
+   show H.264 (done, not yet tried on real graphics cards). Then: handing pictures to the graphics
+   card without copying them through memory.
 8. **Web client**: talking, listening and writing in the browser, without installing
    anything. Planned before it is built.
 9. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away

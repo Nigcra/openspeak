@@ -7,8 +7,13 @@
 namespace openspeak {
 namespace {
 
-// Payload descriptor of RFC 9628. The other fields are for features nobody uses here.
+// Payload descriptor of RFC 9628. The other fields are for features nobody uses here. H.264
+// packets get the same flags when they arrive.
 constexpr std::uint8_t kInter = 0x40, kBegin = 0x08, kEnd = 0x04;
+
+// Types of NAL units in H.264 (RFC 6184).
+constexpr std::uint8_t kSlice = 1, kSps = 7, kStapA = 24, kFuA = 28;
+constexpr std::uint8_t kStartCode[] = {0, 0, 0, 1};
 
 /// With the headers of all layers this fits into what every network transports.
 constexpr std::size_t kMaxPart = 1150;
@@ -50,6 +55,112 @@ Packet feedbackMessage(unsigned type, std::uint32_t ssrc, std::size_t extraWords
 
 }  // namespace
 
+/// The NAL units of Annex B, without their start codes.
+std::vector<std::span<const std::uint8_t>> nalUnits(std::span<const std::uint8_t> data) {
+    std::vector<std::span<const std::uint8_t>> units;
+    std::size_t start = data.size();
+    for (std::size_t i = 0; i + 2 < data.size(); ++i) {
+        if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1)
+            continue;
+        if (start < data.size()) {
+            auto end = i;
+            while (end > start && data[end - 1] == 0)
+                --end;
+            units.push_back(data.subspan(start, end - start));
+        }
+        start = i + 3;
+        i += 2;
+    }
+    if (start < data.size())
+        units.push_back(data.subspan(start));
+    std::erase_if(units, [](auto unit) { return unit.empty(); });
+    return units;
+}
+
+/// What goes into the packets of a frame: VP9 with a descriptor in front of each part, H.264
+/// as single NAL units or fragments of one (RFC 6184, packetization mode 1).
+std::vector<std::vector<std::uint8_t>> payloads(const EncodedFrame& frame) {
+    std::vector<std::vector<std::uint8_t>> out;
+    if (frame.codec == VideoCodec::Vp9) {
+        for (std::size_t at = 0; at < frame.data.size(); at += kMaxPart) {
+            const auto size = std::min(kMaxPart, frame.data.size() - at);
+            const bool last = at + size == frame.data.size();
+            auto& payload = out.emplace_back();
+            payload.reserve(size + 1);
+            payload.push_back(static_cast<std::uint8_t>((frame.key ? 0 : kInter) | (at == 0 ? kBegin : 0) |
+                                                        (last ? kEnd : 0)));
+            const auto* data = frame.data.data() + at;
+            payload.insert(payload.end(), data, data + size);
+        }
+        return out;
+    }
+    for (const auto unit : nalUnits(frame.data)) {
+        if (unit.size() <= kMaxPart) {
+            out.emplace_back(unit.begin(), unit.end());
+            continue;
+        }
+        const std::uint8_t header = unit[0];
+        const auto body = unit.subspan(1);
+        for (std::size_t at = 0; at < body.size(); at += kMaxPart - 2) {
+            const auto size = std::min(kMaxPart - 2, body.size() - at);
+            auto& payload = out.emplace_back();
+            payload.reserve(size + 2);
+            payload.push_back(static_cast<std::uint8_t>((header & 0xe0) | kFuA));
+            payload.push_back(static_cast<std::uint8_t>((at == 0 ? 0x80 : 0) | (at + size == body.size() ? 0x40 : 0) |
+                                                        (header & 0x1f)));
+            payload.insert(payload.end(), body.begin() + static_cast<std::ptrdiff_t>(at),
+                           body.begin() + static_cast<std::ptrdiff_t>(at + size));
+        }
+    }
+    return out;
+}
+
+/// The flags of a VP9 descriptor for an H.264 packet, and its part of the frame in Annex B.
+/// False if it makes no sense.
+bool readH264(const RtpPacket& packet, std::uint8_t& flags, std::vector<std::uint8_t>& data) {
+    const auto& payload = packet.payload;
+    if (payload.empty())
+        return false;
+    const auto type = static_cast<std::uint8_t>(payload[0] & 0x1f);
+    std::uint8_t kind = type;
+    flags = packet.marker ? kEnd : 0;
+    if (type == kFuA) {
+        if (payload.size() < 3)
+            return false;
+        kind = static_cast<std::uint8_t>(payload[1] & 0x1f);
+        if (payload[1] & 0x80) {
+            data.insert(data.end(), std::begin(kStartCode), std::end(kStartCode));
+            data.push_back(static_cast<std::uint8_t>((payload[0] & 0xe0) | kind));
+        }
+        data.insert(data.end(), payload.begin() + 2, payload.end());
+    } else if (type == kStapA) {
+        for (std::size_t at = 1; at + 2 <= payload.size();) {
+            const std::size_t size = static_cast<std::size_t>(payload[at] << 8 | payload[at + 1]);
+            at += 2;
+            if (size == 0 || at + size > payload.size())
+                return false;
+            data.insert(data.end(), std::begin(kStartCode), std::end(kStartCode));
+            data.insert(data.end(), payload.begin() + static_cast<std::ptrdiff_t>(at),
+                        payload.begin() + static_cast<std::ptrdiff_t>(at + size));
+            if (at == 3)
+                kind = static_cast<std::uint8_t>(payload[at] & 0x1f);
+            at += size;
+        }
+    } else if (type >= 1 && type <= 23) {
+        data.insert(data.end(), std::begin(kStartCode), std::end(kStartCode));
+        data.insert(data.end(), payload.begin(), payload.end());
+    } else {
+        return false;
+    }
+    // Key frames begin with the sequence parameter set; the encoder makes sure of that. The IDR
+    // slice after it must not start the frame again.
+    if (kind == kSps)
+        flags |= kBegin;
+    if (kind == kSlice)
+        flags |= kInter;
+    return true;
+}
+
 VideoPacketizer::VideoPacketizer(std::uint32_t ssrc) : ssrc_{ssrc}, history_(kHistory) {
     std::random_device random;
     sequence_ = static_cast<std::uint16_t>(random() & 0x7fff);
@@ -57,20 +168,15 @@ VideoPacketizer::VideoPacketizer(std::uint32_t ssrc) : ssrc_{ssrc}, history_(kHi
 
 std::vector<Packet> VideoPacketizer::split(const EncodedFrame& frame) {
     std::vector<Packet> packets;
-    for (std::size_t at = 0; at < frame.data.size(); at += kMaxPart) {
-        const auto size = std::min(kMaxPart, frame.data.size() - at);
-        const bool last = at + size == frame.data.size();
+    auto parts = payloads(frame);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
         RtpPacket packet;
-        packet.payload.reserve(size + 1);
-        packet.payload.push_back(static_cast<std::uint8_t>((frame.key ? 0 : kInter) |
-                                                           (at == 0 ? kBegin : 0) | (last ? kEnd : 0)));
-        const auto* data = frame.data.data() + at;
-        packet.payload.insert(packet.payload.end(), data, data + size);
-        packet.payloadType = kVp9PayloadType;
+        packet.payload = std::move(parts[i]);
+        packet.payloadType = frame.codec == VideoCodec::H264 ? kH264PayloadType : kVp9PayloadType;
         packet.sequence = sequence_++;
         packet.timestamp = frame.timestamp;
         packet.ssrc = ssrc_;
-        packet.marker = last;
+        packet.marker = i + 1 == parts.size();
         packets.push_back(serializeRtp(packet));
         history_[packet.sequence % kHistory] = packets.back();
     }
@@ -119,20 +225,32 @@ VideoPacketizer::Feedback VideoPacketizer::feedback(std::span<const std::byte> c
 
 VideoAssembler::Result VideoAssembler::push(std::span<const std::byte> data, double now) {
     Result result;
+    auto codec = VideoCodec::Vp9;
     auto packet = parseRtp(data, kVp9PayloadType);
+    if (!packet && (packet = parseRtp(data, kH264PayloadType)))
+        codec = VideoCodec::H264;
     if (packet) {
         ssrc_ = packet->ssrc;
     } else {
         // Sent again by the server: the number it had at first is in front.
         packet = parseRtp(data, kVp9RepairPayloadType);
+        if (!packet && (packet = parseRtp(data, kH264RepairPayloadType)))
+            codec = VideoCodec::H264;
         if (!packet || packet->payload.size() < 3)
             return result;
         packet->sequence = static_cast<std::uint16_t>(packet->payload[0] << 8 | packet->payload[1]);
         packet->payload.erase(packet->payload.begin(), packet->payload.begin() + 2);
     }
 
+    Part part{packet->speaker.value_or(0), 0, codec, {}};
+    if (codec == VideoCodec::Vp9) {
+        part.flags = packet->payload[0];
+        part.data.assign(packet->payload.begin() + 1, packet->payload.end());
+    } else if (!readH264(*packet, part.flags, part.data)) {
+        return result;
+    }
     const auto sequence = unwrapper_.unwrap(packet->sequence);
-    const auto flags = packet->payload[0];
+    const auto flags = part.flags;
     if ((flags & (kBegin | kInter)) == kBegin && (waiting_ || sequence > next_)) {
         // A key frame: nothing before it is needed any more.
         newest_ = waiting_ ? sequence : std::max(newest_, sequence);
@@ -146,7 +264,7 @@ VideoAssembler::Result VideoAssembler::push(std::span<const std::byte> data, dou
             gaps_.try_emplace(missing, Gap{now});
         newest_ = std::max(newest_, sequence);
         gaps_.erase(sequence);
-        parts_.try_emplace(sequence, Part{std::move(*packet), flags});
+        parts_.try_emplace(sequence, std::move(part));
         assemble(result);
     }
     askForMissing(result, now);
@@ -172,10 +290,9 @@ void VideoAssembler::assemble(Result& result) {
         if (!complete)
             return;
         const auto& first = parts_.begin()->second;
-        Frame frame{first.packet.speaker.value_or(0), !(first.flags & kInter), {}};
+        Frame frame{first.sharer, (first.flags & (kBegin | kInter)) == kBegin, {}, first.codec};
         for (auto part = parts_.begin(); part != end; ++part)
-            frame.data.insert(frame.data.end(), part->second.packet.payload.begin() + 1,
-                              part->second.packet.payload.end());
+            frame.data.insert(frame.data.end(), part->second.data.begin(), part->second.data.end());
         parts_.erase(parts_.begin(), end);
         next_ = expected;
         result.frames.push_back(std::move(frame));

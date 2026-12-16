@@ -1033,6 +1033,13 @@ private Q_SLOTS:
         QTRY_VERIFY(sees({200, 220, 250}));
         QTRY_VERIFY(a.get<QLabel>("shareText")->text().contains(QStringLiteral("Ben")));
         QTest::qWait(1200);
+        // Both see how the pictures are encoded: here on the processor, as the computers
+        // running tests have no graphics card to encode with.
+        const auto vp9 = QCoreApplication::translate("openspeak::app::ServerPage", "VP9 (processor)");
+        QTRY_COMPARE(a.get<QLabel>("shareCodec")->text(), vp9);
+        auto* codec = b.screenWindow().findChild<QLabel*>(QStringLiteral("screenCodec"));
+        QVERIFY(codec);
+        QCOMPARE(codec->text(), QCoreApplication::translate("openspeak::app::MainWindow", "VP9 (processor)"));
         picture(a, QStringLiteral("23-sharing"));
         picture(b.screenWindow(), QStringLiteral("24-screen"));
         QTest::keyClick(&b.screenWindow(), Qt::Key_F11);

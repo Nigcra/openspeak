@@ -1098,6 +1098,7 @@ async fn only_real_profiles_get_in(kind: Kind) {
         identity: None,
         account_password: None,
         bot_key: None,
+        h264: false,
     })
     .await;
     assert_eq!(error_code(ws.recv().await.unwrap()), ErrorCode::ProfileRequired);
@@ -1113,6 +1114,7 @@ async fn only_real_profiles_get_in(kind: Kind) {
         identity: Some(old),
         account_password: None,
         bot_key: None,
+        h264: false,
     };
     ws.send(&replay).await;
     assert_eq!(error_code(ws.recv().await.unwrap()), ErrorCode::AuthenticationFailed);

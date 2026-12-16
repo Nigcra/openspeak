@@ -4,9 +4,12 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "core/video_codec.hpp"
 #include "core/video_frame.hpp"
 
 namespace openspeak {
@@ -34,6 +37,9 @@ public:
         double encodeMs = 0;  ///< Per frame, on average.
         std::uint64_t framesSeen = 0;
         std::uint64_t requests = 0;  ///< For packets that were lost, and for key frames.
+        /// What encoded the last frame sent: "VP9", or the name of the graphics card's encoder.
+        std::string encoder;
+        VideoCodec codec = VideoCodec::Vp9;
     };
 
     ScreenEngine();
@@ -51,6 +57,12 @@ public:
     /// Without anybody watching, nothing is encoded or sent.
     void setWatched(bool watched);
     void setMaxKbps(int kbps);
+    /// Whether everyone watching can show H.264, as the server says.
+    void setH264Watchers(bool all);
+    /// Whether the graphics card may encode, in H.264, if everyone watching can show it.
+    void setHardware(bool allowed);
+    /// Whether this machine can show H.264.
+    static bool canShowH264();
 
     /// Who gets to see the screens of others. Once this returns, the previous one is not
     /// called any more.
@@ -66,6 +78,8 @@ public:
     void receiveVideo(std::size_t view, std::span<const std::byte> packet);
 
     Stats stats() const;
+    /// Of the last picture shown of this sharer.
+    std::optional<VideoCodec> codecOf(std::uint32_t sharer) const;
 
 private:
     struct Impl;

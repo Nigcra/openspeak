@@ -57,7 +57,16 @@ async fn play<const N: usize>(
 
 async fn watchers(client: &mut Client) -> Vec<u32> {
     let watchers = |m| match m {
-        ServerMessage::Watchers { session_ids } => Some(session_ids),
+        ServerMessage::Watchers { session_ids, .. } => Some(session_ids),
+        _ => None,
+    };
+    client.ws.recv_until(watchers).await
+}
+
+/// Who watches, and whether all of them can show H.264.
+async fn watchers_h264(client: &mut Client) -> (Vec<u32>, bool) {
+    let watchers = |m| match m {
+        ServerMessage::Watchers { session_ids, h264 } => Some((session_ids, h264)),
         _ => None,
     };
     client.ws.recv_until(watchers).await
@@ -270,4 +279,50 @@ async fn bandwidth_is_limited() {
     a.run_for(Duration::from_millis(20)).await;
     b.run_for(MOMENT).await;
     assert_eq!(b.heard, [(a.id, b"hello".to_vec())]);
+}
+
+#[tokio::test]
+async fn screens_go_in_h264_while_all_who_watch_can_show_it() {
+    let server = start_server(None).await;
+    let mut a = Client::connect_h264(server, "a").await;
+    let mut b = Client::connect_h264(server, "b").await;
+    let mut c = Client::connect(server, "c").await;
+
+    share(&mut a, true).await;
+    watch(&mut b, Some(a.id)).await;
+    assert_eq!(watchers_h264(&mut a).await, (vec![b.id], true));
+
+    // A keyframe begins with the sequence parameter set; it reaches the one who watches
+    // as it was sent, and pictures after it follow.
+    let sps = [0x67, 0x64, 0x00, 0x33, 0xac];
+    let slice = [0x41, 0x9a, 0x02];
+    for nal in [&sps[..], &slice[..]] {
+        a.show_h264(nal);
+        a.run_for(Duration::from_millis(20)).await;
+    }
+    b.run_for(MOMENT).await;
+    c.run_for(MOMENT).await;
+    let seen: Vec<_> = b.seen_h264.drain(..).map(|(id, _, data)| (id, data)).collect();
+    assert_eq!(seen, [(a.id, sps.to_vec()), (a.id, slice.to_vec())]);
+    assert!(c.seen_h264.is_empty());
+
+    // One who cannot show it makes the sharer turn back to VP9, until they go.
+    watch(&mut c, Some(a.id)).await;
+    assert!(!watchers_h264(&mut a).await.1);
+    watch(&mut c, None).await;
+    assert_eq!(watchers_h264(&mut a).await, (vec![b.id], true));
+
+    // Without H.264 a later viewer begins only with a keyframe, which an SPS starts.
+    watch(&mut b, None).await;
+    assert_eq!(watchers_h264(&mut a).await, (vec![], true));
+    watch(&mut b, Some(a.id)).await;
+    watchers_h264(&mut a).await;
+    a.show_h264(&slice);
+    a.run_for(Duration::from_millis(20)).await;
+    b.run_for(MOMENT).await;
+    assert!(b.seen_h264.is_empty(), "a picture without its keyframe went through");
+    a.show_h264(&sps);
+    a.run_for(Duration::from_millis(20)).await;
+    b.run_for(MOMENT).await;
+    assert_eq!(b.seen_h264.len(), 1);
 }

@@ -102,6 +102,9 @@ struct Session {
     back_to: Option<ChannelId>,
     /// The last `Watchers` message, to send only changes.
     watchers: Vec<SessionId>,
+    watchers_h264: bool,
+    /// Whether the client can show screens in H.264.
+    h264: bool,
     /// When all text messages sent so far are paid off, see `MESSAGE_INTERVAL`.
     messages_until: Instant,
     /// Dropping this ends the connection.
@@ -243,6 +246,8 @@ impl Hub {
             watch_sound: false,
             back_to: None,
             watchers: Vec::new(),
+            watchers_h264: true,
+            h264: false,
             permissions: None,
             messages_until: Instant::now(),
             outbox: outbox.clone(),
@@ -265,6 +270,15 @@ impl Hub {
         });
         self.settle(&mut state);
         Ok(id)
+    }
+
+    /// Whether the client can show screens in H.264, as it said when logging in.
+    pub fn set_h264(&self, id: SessionId, h264: bool) {
+        let mut state = self.lock();
+        if let Some(session) = state.sessions.get_mut(&id) {
+            session.h264 = h264;
+        }
+        self.settle(&mut state);
     }
 
     pub fn join(&self, id: SessionId, channel_id: ChannelId) -> Result<(), Refusal> {
@@ -955,10 +969,13 @@ impl Hub {
             state.sessions.iter().filter(|(_, s)| shown(s)).map(|(id, _)| *id).collect();
         for id in ids {
             let watchers = state.watchers_of(id);
+            let h264 = watchers.iter().all(|w| state.sessions.get(w).is_some_and(|s| s.h264));
             let Some(session) = state.sessions.get_mut(&id) else { continue };
-            if session.watchers != watchers {
+            if session.watchers != watchers || session.watchers_h264 != h264 {
                 session.watchers.clone_from(&watchers);
-                let _ = session.outbox.try_send(ServerMessage::Watchers { session_ids: watchers });
+                session.watchers_h264 = h264;
+                let message = ServerMessage::Watchers { session_ids: watchers, h264 };
+                let _ = session.outbox.try_send(message);
             }
         }
         let access = &state.access;

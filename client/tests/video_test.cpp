@@ -4,11 +4,13 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <random>
 #include <thread>
 
+#include "core/h264_codec.hpp"
 #include "core/rtp.hpp"
 #include "core/screen_engine.hpp"
 #include "core/video_codec.hpp"
@@ -346,4 +348,207 @@ TEST_CASE("a screen gets from one engine to another, if somebody is watching") {
     const std::lock_guard lock{mutex};
     for (const auto light : seen)
         CHECK(light < 80);
+}
+
+namespace {
+
+/// NAL units in Annex B, each with a start code of four bytes.
+std::vector<std::uint8_t> annexB(const std::vector<std::vector<std::uint8_t>>& units) {
+    std::vector<std::uint8_t> out;
+    for (const auto& unit : units) {
+        out.insert(out.end(), {0, 0, 0, 1});
+        out.insert(out.end(), unit.begin(), unit.end());
+    }
+    return out;
+}
+
+std::vector<std::uint8_t> unit(std::uint8_t header, std::size_t size, std::uint8_t content) {
+    std::vector<std::uint8_t> out(size, content);
+    out[0] = header;
+    return out;
+}
+
+/// The type of the first NAL unit.
+int firstUnit(const std::vector<std::uint8_t>& data) { return data.size() > 4 ? data[4] & 0x1f : -1; }
+
+void allowSoftwareH264(bool allowed) {
+#ifdef _WIN32
+    _putenv_s("OPENSPEAK_H264_SOFTWARE", allowed ? "1" : "");
+#else
+    allowed ? setenv("OPENSPEAK_H264_SOFTWARE", "1", 1) : unsetenv("OPENSPEAK_H264_SOFTWARE");
+#endif
+}
+
+}  // namespace
+
+TEST_CASE("H.264 is split into packets and put together again") {
+    VideoPacketizer sender{42};
+    VideoAssembler receiver;
+    const auto key = annexB({unit(0x67, 12, 1), unit(0x68, 4, 2), unit(0x65, 3001, 3)});
+    const auto packets = sender.split({key, true, 900, VideoCodec::H264});
+    // The parameter sets alone, then the slice in fragments.
+    REQUIRE(packets.size() == 5);
+    for (std::size_t i = 0; i < packets.size(); ++i) {
+        const auto packet = parseRtp(packets[i], kH264PayloadType);
+        REQUIRE(packet);
+        CHECK(packet->marker == (i + 1 == packets.size()));
+        CHECK(packet->payload.size() <= 1150);
+    }
+    CHECK(parseRtp(packets[0], kH264PayloadType)->payload[0] == 0x67);
+    CHECK((parseRtp(packets[2], kH264PayloadType)->payload[0] & 0x1f) == 28);
+
+    std::vector<VideoAssembler::Frame> frames;
+    for (const auto& packet : packets)
+        for (auto& frame : receiver.push(forwarded(packet), 0).frames)
+            frames.push_back(std::move(frame));
+    REQUIRE(frames.size() == 1);
+    CHECK(frames[0].key);
+    CHECK(frames[0].codec == VideoCodec::H264);
+    CHECK(frames[0].sharer == 7);
+    CHECK(frames[0].data == key);
+
+    // A frame that needs the ones before, with one packet lost on the way.
+    const auto inter = annexB({unit(0x41, 2500, 4)});
+    const auto parts = sender.split({inter, false, 1800, VideoCodec::H264});
+    REQUIRE(parts.size() == 3);
+    CHECK(receiver.push(forwarded(parts[0]), 10).frames.empty());
+    CHECK(receiver.push(forwarded(parts[2]), 30).frames.empty());
+    auto result = receiver.push(forwarded(parts[2]), 50);  // Asks only after a moment.
+    CHECK(result.frames.empty());
+    REQUIRE(result.control.size() == 1);
+    const auto missing = sender.feedback(result.control[0]).missing;
+    REQUIRE(missing.size() == 1);
+    result = receiver.push(forwarded(missing[0]), 40);
+    REQUIRE(result.frames.size() == 1);
+    CHECK_FALSE(result.frames[0].key);
+    CHECK(result.frames[0].data == inter);
+
+    // Small units may also come together in one packet (STAP-A), as other senders do it.
+    RtpPacket together;
+    together.payloadType = kH264PayloadType;
+    together.sequence = 60000;
+    together.ssrc = 5;
+    together.marker = true;
+    together.payload = {24, 0, 3, 0x67, 1, 1, 0, 2, 0x68, 2, 0, 3, 0x65, 3, 3};
+    VideoAssembler other;
+    const auto joined = other.push(forwarded(serializeRtp(together)), 0);
+    REQUIRE(joined.frames.size() == 1);
+    CHECK(joined.frames[0].key);
+    CHECK(joined.frames[0].data == annexB({{0x67, 1, 1}, {0x68, 2}, {0x65, 3, 3}}));
+}
+
+TEST_CASE("H.264 from Windows comes out readable, with the parameter sets first") {
+    const auto encoder = H264Encoder::create(true);
+    if (!encoder || !H264Decoder::available()) {
+        MESSAGE("no H.264 here");
+        return;
+    }
+    MESSAGE("encoder: " << encoder->name());
+    const auto decoder = H264Decoder::create();
+    REQUIRE(decoder);
+    encoder->setTarget(4000, 30);
+    int encoded = 0, shown = 0;
+    double quality = 0, encodeMs = 0;
+    for (int i = 0; i < 30; ++i) {
+        const auto frame = scrolled(1280, 720, i < 15 ? 0 : (i - 15) * 6);
+        const auto start = std::chrono::steady_clock::now();
+        const auto out = encoder->encode(frame, i * 33, i == 0);
+        encodeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 30;
+        if (!out)
+            continue;
+        ++encoded;
+        CHECK(out->codec == VideoCodec::H264);
+        CHECK(out->key == (i == 0));
+        if (out->key)
+            CHECK(firstUnit(out->data) == 7);
+        const auto decoded = decoder->decode(out->data);
+        REQUIRE(decoded.ok);
+        if (!decoded.frame)
+            continue;
+        ++shown;
+        CHECK(decoded.frame->width == 1280);
+        CHECK(decoded.frame->height == 720);
+        if (i == 14)
+            quality = psnr(frame, *decoded.frame);
+    }
+    MESSAGE("1280x720: encode " << encodeMs << " ms, " << quality << " dB when still");
+    CHECK(encoded >= 28);
+    CHECK(shown >= 28);
+    CHECK(quality > 30);
+
+    // Key frames when asked for, and another size.
+    const auto again = encoder->encode(scrolled(1280, 720, 0), 31 * 33, true);
+    REQUIRE(again);
+    CHECK(again->key);
+    CHECK(firstUnit(again->data) == 7);
+    const auto small = encoder->encode(scrolled(642, 482, 0), 32 * 33, false);
+    REQUIRE(small);
+    CHECK(small->key);
+    CHECK(firstUnit(small->data) == 7);
+    const auto decoded = decoder->decode(small->data);
+    REQUIRE(decoded.ok);
+    REQUIRE(decoded.frame);
+    CHECK(decoded.frame->width == 642);
+    CHECK(decoded.frame->height == 482);
+    // Garbage breaks nothing.
+    decoder->decode(std::vector<std::uint8_t>(500, 0x83));
+    decoder->decode({});
+}
+
+TEST_CASE("screens go in H.264 while all who watch can show it") {
+    allowSoftwareH264(true);
+    struct Reset {
+        ~Reset() { allowSoftwareH264(false); }
+    } reset;
+    if (!H264Encoder::create(true) || !ScreenEngine::canShowH264()) {
+        MESSAGE("no H.264 here");
+        return;
+    }
+    ScreenEngine sharer, viewer;
+    sharer.setSinks([&](const Packet& p) { viewer.receiveVideo(0, forwarded(p)); }, {});
+    viewer.setSinks([](const Packet&) {}, {[&](const Packet& p) { sharer.receiveFeedback(p); }});
+    std::mutex mutex;
+    std::condition_variable changed;
+    int light = -1;
+    viewer.setViewer([&](std::uint32_t, VideoFrame frame) {
+        const std::lock_guard lock{mutex};
+        light = frame.y[frame.y.size() / 2];
+        changed.notify_all();
+    });
+    const auto show = [&](int brightness) {
+        const std::vector<std::uint8_t> pixels(640 * 360 * 4, static_cast<std::uint8_t>(brightness));
+        sharer.submit(pixels.data(), 640 * 4, 640, 360);
+    };
+    const auto waitFor = [&](int brightness) {
+        const int wanted = 16 + brightness * 219 / 255;
+        std::unique_lock lock{mutex};
+        return changed.wait_for(lock, 5s, [&] { return std::abs(light - wanted) < 8; });
+    };
+    sharer.setH264Watchers(true);
+    sharer.share({30, 1920, 1080});
+    sharer.setWatched(true);
+    show(100);
+    REQUIRE(waitFor(100));
+    CHECK(viewer.codecOf(7) == VideoCodec::H264);
+    CHECK(sharer.stats().codec == VideoCodec::H264);
+
+    // Somebody who cannot show it starts watching: VP9 from the next frame on.
+    sharer.setH264Watchers(false);
+    std::this_thread::sleep_for(100ms);
+    show(200);
+    REQUIRE(waitFor(200));
+    CHECK(viewer.codecOf(7) == VideoCodec::Vp9);
+    CHECK(sharer.stats().codec == VideoCodec::Vp9);
+
+    // And back, unless the graphics card must not encode.
+    sharer.setH264Watchers(true);
+    std::this_thread::sleep_for(100ms);
+    show(60);
+    REQUIRE(waitFor(60));
+    CHECK(viewer.codecOf(7) == VideoCodec::H264);
+    sharer.setHardware(false);
+    std::this_thread::sleep_for(100ms);
+    show(160);
+    REQUIRE(waitFor(160));
+    CHECK(viewer.codecOf(7) == VideoCodec::Vp9);
 }

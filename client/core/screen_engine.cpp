@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -11,8 +12,11 @@
 #include <random>
 #include <stop_token>
 #include <thread>
+#include <string_view>
 #include <utility>
 
+#include "core/h264_codec.hpp"
+#include "core/log.hpp"
 #include "core/video_codec.hpp"
 #include "core/video_rtp.hpp"
 
@@ -33,6 +37,12 @@ constexpr int kMinKbps = 300;
 constexpr std::size_t kMaxBacklog = 45;
 
 double milliseconds(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
+
+/// Lets tests use Windows' own H.264 encoder, where there is no graphics card.
+bool softwareH264() {
+    const char* value = std::getenv("OPENSPEAK_H264_SOFTWARE");
+    return value && std::string_view{value} == "1";
+}
 
 std::uint32_t randomSsrc() {
     std::random_device random;
@@ -56,14 +66,16 @@ struct ScreenEngine::Impl {
     }
 
     void encodeLoop(const std::stop_token& stop) {
-        VideoEncoder encoder;
+        VideoEncoder vp9;
+        std::unique_ptr<H264Encoder> h264;
+        auto codec = VideoCodec::Vp9;
         VideoFrame frame;
         int frameOccasion = 0;
         const auto started = Clock::now();
         auto lastFrame = started;
         std::int64_t lastMs = -1;
         while (!stop.stop_requested()) {
-            bool key = false;
+            bool key = false, wantH264 = false;
             int kbps = 0, fps = 0, thisOccasion = 0;
             {
                 std::unique_lock lock{mutex};
@@ -83,15 +95,45 @@ struct ScreenEngine::Impl {
                 key = std::exchange(keyWanted, false);
                 kbps = targetKbps;
                 fps = quality.fps;
+                wantH264 = h264Watchers && hardware && !h264Failed;
+            }
+            if (wantH264 && !h264) {
+                h264 = H264Encoder::create(softwareH264());
+                if (h264) {
+                    log::info("screens: encoding H.264 with " + h264->name());
+                } else {
+                    log::info("screens: no graphics card encodes H.264 here, staying with VP9");
+                    const std::lock_guard lock{mutex};
+                    h264Failed = true;
+                    wantH264 = false;
+                }
+            }
+            if (const auto use = wantH264 ? VideoCodec::H264 : VideoCodec::Vp9; use != codec) {
+                // Receivers can only begin with a key frame of the other one.
+                codec = use;
+                key = true;
             }
             lastFrame = Clock::now();
             lastMs = std::max(lastMs + 1, static_cast<std::int64_t>(milliseconds(lastFrame - started)));
             std::optional<EncodedFrame> encoded;
             try {
-                encoder.setTarget(kbps, fps);
-                encoded = encoder.encode(frame, lastMs, key);
-            } catch (const std::exception&) {
-                // The next picture may have a size that works.
+                if (codec == VideoCodec::H264) {
+                    h264->setTarget(kbps, fps);
+                    encoded = h264->encode(frame, lastMs, key);
+                } else {
+                    vp9.setTarget(kbps, fps);
+                    encoded = vp9.encode(frame, lastMs, key);
+                }
+            } catch (const std::exception& e) {
+                if (codec == VideoCodec::H264) {
+                    // The driver may have gone, or not like the size. VP9 always works.
+                    log::warning(std::string{"screens: the H.264 encoder failed, using VP9 from now on: "} + e.what());
+                    h264.reset();
+                    const std::lock_guard lock{mutex};
+                    h264Failed = true;
+                    keyWanted = true;
+                }
+                // Otherwise the next picture may have a size that works.
             }
             const double took = milliseconds(Clock::now() - lastFrame);
             std::vector<Packet> packets;
@@ -105,6 +147,8 @@ struct ScreenEngine::Impl {
                 }
                 packets = packetizer.split(*encoded);
                 ++stats.framesSent;
+                stats.codec = encoded->codec;
+                stats.encoder = encoded->codec == VideoCodec::H264 && h264 ? h264->name() : "VP9";
                 stats.encodeMs += (took - stats.encodeMs) /
                                   static_cast<double>(std::min<std::uint64_t>(stats.framesSent, 50));
             }
@@ -139,6 +183,7 @@ struct ScreenEngine::Impl {
     void decodeLoop(const std::stop_token& stop) {
         // One for each stream, as each has a screen of its own.
         std::map<std::size_t, VideoDecoder> decoders;
+        std::map<std::size_t, std::unique_ptr<H264Decoder>> h264Decoders;
         while (!stop.stop_requested()) {
             Arrived arrivedFrame;
             {
@@ -147,21 +192,37 @@ struct ScreenEngine::Impl {
                     return;
                 arrivedFrame = std::move(backlog.front());
                 backlog.pop_front();
-                if (std::exchange(resetDecoders, false))
+                if (std::exchange(resetDecoders, false)) {
                     decoders.clear();
+                    h264Decoders.clear();
+                }
             }
             auto& [view, frame] = arrivedFrame;
             std::optional<VideoFrame> picture;
+            bool broken = false;
             try {
-                auto it = decoders.find(view);
-                if (it == decoders.end())
-                    it = decoders.try_emplace(view).first;
-                picture = it->second.decode(frame.data);
+                if (frame.codec == VideoCodec::H264) {
+                    auto& decoder = h264Decoders[view];
+                    if (!decoder)
+                        decoder = H264Decoder::create();
+                    auto decoded = decoder ? decoder->decode(frame.data) : H264Decoder::Result{};
+                    broken = !decoded.ok;
+                    picture = std::move(decoded.frame);
+                    if (!broken && !picture)
+                        continue;  // It may come with the next frame.
+                } else {
+                    auto it = decoders.find(view);
+                    if (it == decoders.end())
+                        it = decoders.try_emplace(view).first;
+                    picture = it->second.decode(frame.data);
+                    broken = !picture;
+                }
             } catch (const std::exception&) {
-                // Treated like broken data.
+                broken = true;  // Treated like broken data.
             }
-            if (!picture) {
+            if (broken || !picture) {
                 decoders.erase(view);
+                h264Decoders.erase(view);
                 const std::lock_guard lock{viewMutex};
                 std::erase_if(backlog, [view](const Arrived& a) { return a.view == view; });
                 if (view < assemblers.size())
@@ -170,6 +231,7 @@ struct ScreenEngine::Impl {
             }
             const std::lock_guard lock{viewerMutex};
             ++framesSeen;
+            codecs[frame.sharer] = frame.codec;
             if (viewer)
                 viewer(frame.sharer, std::move(*picture));
         }
@@ -189,6 +251,9 @@ struct ScreenEngine::Impl {
     bool watched = false;
     bool connected = false;
     bool keyWanted = true;
+    bool h264Watchers = false;
+    bool hardware = true;
+    bool h264Failed = false;  ///< Until sharing starts again.
     int maxKbps = 4000;
     int targetKbps = 4000;
     Stats stats;
@@ -209,8 +274,9 @@ struct ScreenEngine::Impl {
     std::deque<Arrived> backlog;
     bool resetDecoders = false;  ///< After a new connection, nothing of before goes on.
     std::atomic<std::uint64_t> requests{0};
-    std::mutex viewerMutex;
+    mutable std::mutex viewerMutex;
     Viewer viewer;
+    std::map<std::uint32_t, VideoCodec> codecs;
     std::atomic<std::uint64_t> framesSeen{0};
 
     // Last, so that they stop before anything they use is gone.
@@ -227,6 +293,7 @@ void ScreenEngine::share(const Quality& quality) {
         impl_->forgetPictures();
         impl_->quality = quality;
         impl_->sharing = true;
+        impl_->h264Failed = false;
         impl_->targetKbps = impl_->maxKbps;
     }
     impl_->wake.notify_all();
@@ -285,6 +352,24 @@ void ScreenEngine::setWatched(bool watched) {
 void ScreenEngine::setMaxKbps(int kbps) {
     const std::lock_guard lock{impl_->mutex};
     impl_->maxKbps = impl_->targetKbps = std::max(kMinKbps, kbps);
+}
+
+void ScreenEngine::setH264Watchers(bool all) {
+    const std::lock_guard lock{impl_->mutex};
+    impl_->h264Watchers = all;
+}
+
+void ScreenEngine::setHardware(bool allowed) {
+    const std::lock_guard lock{impl_->mutex};
+    impl_->hardware = allowed;
+}
+
+bool ScreenEngine::canShowH264() { return H264Decoder::available(); }
+
+std::optional<VideoCodec> ScreenEngine::codecOf(std::uint32_t sharer) const {
+    const std::lock_guard lock{impl_->viewerMutex};
+    const auto it = impl_->codecs.find(sharer);
+    return it == impl_->codecs.end() ? std::nullopt : std::optional{it->second};
 }
 
 void ScreenEngine::setViewer(Viewer viewer) {

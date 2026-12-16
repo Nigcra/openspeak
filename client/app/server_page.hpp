@@ -54,6 +54,7 @@ private:
     void updateWhisper();
     void updateHint();
     void updateSharing();
+    void updateShareCodec();
     QString whisperTargets() const;
     void fillChannelMenu(QMenu& menu, std::uint32_t id);
     void fillUserMenu(QMenu& menu, const User& user);
@@ -86,6 +87,8 @@ private:
     QElapsedTimer whisperedAt_;
     QWidget* shareBar_;
     QLabel* shareText_;
+    QLabel* shareCodec_;
+    QTimer shareTimer_;
     QPushButton* shareStop_;
     QPushButton* microphone_;
     QPushButton* sound_;

@@ -1,12 +1,26 @@
 //! The one video stream a client receives, whoever it is watching.
 
-use openspeak_protocol::SessionId;
+use openspeak_protocol::{H264_PAYLOAD_TYPE, SessionId};
 
-/// Whether a VP9 packet is the first of a picture that can be decoded without any other.
-/// The bits are those of the payload descriptor, RFC 9628: P (inter-picture predicted) and
-/// B (start of a frame).
-pub fn starts_keyframe(payload: &[u8]) -> bool {
-    payload.first().is_some_and(|flags| flags & 0x48 == 0x08)
+/// Whether a packet is the first of a picture that can be decoded without any other.
+///
+/// For VP9 the bits are those of the payload descriptor, RFC 9628: P (inter-picture
+/// predicted) and B (start of a frame). In H.264 (RFC 6184) clients begin such a picture with
+/// the sequence parameter set, alone in a packet, or else with an IDR slice.
+pub fn starts_keyframe(payload_type: u8, payload: &[u8]) -> bool {
+    let Some(&first) = payload.first() else { return false };
+    if payload_type != H264_PAYLOAD_TYPE {
+        return first & 0x48 == 0x08;
+    }
+    const SPS: u8 = 7;
+    const IDR: u8 = 5;
+    const FU_A: u8 = 28;
+    match first & 0x1f {
+        SPS | IDR => true,
+        // A fragment: its own header says where it begins and of which kind it is.
+        FU_A => payload.get(1).is_some_and(|fu| fu & 0x80 != 0 && fu & 0x1f == IDR),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Default)]
@@ -72,10 +86,19 @@ mod tests {
 
     #[test]
     fn keyframes_are_recognized() {
+        let vp9 = openspeak_protocol::VP9_PAYLOAD_TYPE;
         let (begin, middle, inter) = (0x08, 0x00, 0x48);
-        assert!(starts_keyframe(&[begin, 1, 2]));
-        assert!(!starts_keyframe(&[middle, 1, 2]) && !starts_keyframe(&[inter, 1, 2]));
-        assert!(!starts_keyframe(&[]));
+        assert!(starts_keyframe(vp9, &[begin, 1, 2]));
+        assert!(!starts_keyframe(vp9, &[middle, 1, 2]) && !starts_keyframe(vp9, &[inter, 1, 2]));
+        assert!(!starts_keyframe(vp9, &[]));
+
+        let h264 = H264_PAYLOAD_TYPE;
+        let (sps, idr, slice, fragment) = (0x67, 0x65, 0x41, 0x7c);
+        assert!(starts_keyframe(h264, &[sps, 1]) && starts_keyframe(h264, &[idr, 1]));
+        assert!(!starts_keyframe(h264, &[slice, 1]));
+        assert!(starts_keyframe(h264, &[fragment, 0x85, 1]), "first fragment of an IDR slice");
+        assert!(!starts_keyframe(h264, &[fragment, 0x05, 1]), "a later one");
+        assert!(!starts_keyframe(h264, &[fragment, 0x81, 1]), "of another slice");
     }
 
     #[test]

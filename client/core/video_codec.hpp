@@ -10,10 +10,13 @@
 
 namespace openspeak {
 
+enum class VideoCodec { Vp9, H264 };
+
 struct EncodedFrame {
     std::vector<std::uint8_t> data;
     bool key = false;             ///< Can be decoded without the ones before.
     std::uint32_t timestamp = 0;  ///< 90 kHz
+    VideoCodec codec = VideoCodec::Vp9;
 };
 
 /// VP9, tuned for the contents of screens.

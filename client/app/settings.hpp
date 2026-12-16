@@ -69,6 +69,9 @@ struct Settings {
     int textPercent = 100;
     /// Several watched screens side by side in one window, or each in its own.
     bool screensTogether = true;
+    /// Shared screens are encoded in H.264 on the graphics card when it can, and all who
+    /// watch can show it; otherwise in VP9 on the processor.
+    bool screenHardware = true;
 
     /// Favorites first, then those used last.
     QList<SavedServer> servers;

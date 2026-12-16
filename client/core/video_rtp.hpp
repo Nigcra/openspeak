@@ -41,7 +41,8 @@ public:
     struct Frame {
         std::uint32_t sharer = 0;
         bool key = false;
-        std::vector<std::uint8_t> data;
+        std::vector<std::uint8_t> data;  ///< For H.264 in Annex B.
+        VideoCodec codec = VideoCodec::Vp9;
     };
     struct Result {
         std::vector<Frame> frames;    ///< Complete and in order.
@@ -57,8 +58,10 @@ public:
 
 private:
     struct Part {
-        RtpPacket packet;
+        std::uint32_t sharer = 0;
         std::uint8_t flags = 0;
+        VideoCodec codec = VideoCodec::Vp9;
+        std::vector<std::uint8_t> data;  ///< Of the frame, without what RTP added.
     };
     struct Gap {
         double since = 0;

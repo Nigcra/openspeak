@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, ErrorCode, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, ServerMessage, SessionId,
-    VP9_PAYLOAD_TYPE, WHISPERED, decode, encode,
+    ClientMessage, ErrorCode, H264_PAYLOAD_TYPE, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, ServerMessage,
+    SessionId, VP9_PAYLOAD_TYPE, WHISPERED, decode, encode,
 };
 use openspeak_server::{Config, FileRelay, app, store::Store};
 use str0m::change::SdpAnswer;
@@ -73,6 +73,8 @@ pub struct Signaling {
     /// From the server's challenge.
     pub nonce: String,
     pub server_id: String,
+    /// Says in the hello that this client can show H.264.
+    pub h264: bool,
 }
 
 /// The same name gives the same profile, as people keep theirs.
@@ -85,7 +87,7 @@ pub fn profile_key(nickname: &str) -> aws_lc_rs::signature::Ed25519KeyPair {
 impl Signaling {
     pub async fn open(server: SocketAddr) -> Self {
         let ws = tokio_tungstenite::connect_async(format!("ws://{server}/ws")).await.unwrap().0;
-        let mut this = Self { ws, nonce: String::new(), server_id: String::new() };
+        let mut this = Self { ws, nonce: String::new(), server_id: String::new(), h264: false };
         match this.recv().await {
             Some(ServerMessage::Challenge { nonce, server_id }) => {
                 this.nonce = nonce;
@@ -155,6 +157,7 @@ impl Signaling {
             identity: Some(self.identity(key)),
             account_password: None,
             bot_key: None,
+            h264: self.h264,
         };
         self.send(&hello).await;
         self.recv().await.unwrap()
@@ -167,6 +170,7 @@ impl Signaling {
             identity: None,
             account_password: None,
             bot_key: Some(key.into()),
+            h264: false,
         })
         .await;
         self.recv().await.unwrap()
@@ -179,6 +183,7 @@ impl Signaling {
             identity: None,
             account_password: Some(password.into()),
             bot_key: None,
+            h264: false,
         })
         .await;
         self.recv().await.unwrap()
@@ -218,6 +223,8 @@ pub struct Client {
     pub seen: Vec<(SessionId, u64, Vec<u8>)>,
     /// For each packet in `seen`, the stream it came in: one for each section.
     pub seen_in: Vec<u32>,
+    /// Packets of H.264 received, like `seen` but with the whole payload.
+    pub seen_h264: Vec<(SessionId, u64, Vec<u8>)>,
     /// How often the server asked for a keyframe.
     pub keyframes_wanted: usize,
     next_frame: u64,
@@ -230,6 +237,14 @@ impl Client {
         Self::start(ws, welcome).await
     }
 
+    /// Like `connect`, by a client that says it can show H.264.
+    pub async fn connect_h264(server: SocketAddr, nickname: &str) -> Self {
+        let mut ws = Signaling::open(server).await;
+        ws.h264 = true;
+        let welcome = ws.login(nickname, None).await;
+        Self::start(ws, welcome).await
+    }
+
     /// Sets up voice on a connection that has just been admitted.
     pub async fn start(mut ws: Signaling, welcome: ServerMessage) -> Self {
         let ServerMessage::Welcome { session_id: id, .. } = welcome else {
@@ -237,12 +252,13 @@ impl Client {
         };
 
         let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let mut rtc = Rtc::builder()
+        let mut config = Rtc::builder()
             .set_rtp_mode(true)
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp9(true)
-            .build(Instant::now());
+            .enable_vp9(true);
+        config.codec_config().add_h264(H264_PAYLOAD_TYPE.into(), Some(103.into()), true, 0x64_0033);
+        let mut rtc = config.build(Instant::now());
         rtc.add_local_candidate(Candidate::host(udp.local_addr().unwrap(), "udp").unwrap());
         let mut sdp = rtc.sdp_api();
         let mic = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
@@ -285,6 +301,7 @@ impl Client {
             next_seq: 1000,
             seen: vec![],
             seen_in: vec![],
+            seen_h264: vec![],
             keyframes_wanted: 0,
             next_frame: 100,
         };
@@ -382,6 +399,22 @@ impl Client {
         self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
     }
 
+    /// Sends one packet of H.264: a whole NAL unit, which begins a keyframe if it is a
+    /// sequence parameter set (type 7).
+    pub fn show_h264(&mut self, nal: &[u8]) {
+        let seq = self.next_frame;
+        self.next_frame += 1;
+        let mut api = self.rtc.direct_api();
+        api.stream_tx_by_mid(self.screen, None).unwrap().write_rtp(RtpWrite::new(
+            H264_PAYLOAD_TYPE.into(),
+            seq.into(),
+            (seq * 3000) as u32,
+            Instant::now(),
+            nal.to_vec(),
+        ));
+        self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+    }
+
     pub async fn run_for(&mut self, duration: Duration) {
         let until = Instant::now() + duration;
         let mut buf = vec![0; 2048];
@@ -405,6 +438,12 @@ impl Client {
                 {
                     self.seen.push((p.header.csrc[0], *p.seq_no, p.payload[1..].to_vec()));
                     self.seen_in.push(*p.header.ssrc);
+                    continue;
+                }
+                Output::Event(Event::RtpPacket(p))
+                    if *p.header.payload_type == H264_PAYLOAD_TYPE =>
+                {
+                    self.seen_h264.push((p.header.csrc[0], *p.seq_no, p.payload.to_vec()));
                     continue;
                 }
                 Output::Event(Event::RtpPacket(p)) => {

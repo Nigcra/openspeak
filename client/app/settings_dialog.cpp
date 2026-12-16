@@ -313,6 +313,18 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     filesForm->addRow(tr("Sent at once"), uploads_);
     filesForm->addRow(tr("Received at once"), downloads_);
 
+    encoding_ = new QComboBox;
+    encoding_->setObjectName("encoding");
+    encoding_->addItem(tr("Graphics card, if it can"), true);
+    encoding_->addItem(tr("Processor only"), false);
+    encoding_->setCurrentIndex(settings.screenHardware ? 0 : 1);
+    encoding_->setToolTip(tr("The graphics card takes much less of the processor, which helps while playing. "
+                             "When it cannot, or somebody watching cannot show its pictures, the processor encodes."));
+    connect(encoding_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
+    auto* screens = new QGroupBox{tr("Sharing your screen")};
+    auto* screensForm = new QFormLayout{screens};
+    screensForm->addRow(tr("Encode on"), encoding_);
+
     auto* updates = new QGroupBox{tr("Updates")};
     auto* updatesLayout = new QVBoxLayout{updates};
     checkUpdates_ = new QCheckBox{tr("Check for new versions automatically")};
@@ -391,7 +403,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     tabs->setObjectName("pages");
     tabs->addTab(page({devices, transmit, processing}), tr("Voice"));
     tabs->addTab(page({keys, sounds}), tr("Keys and sounds"));
-    tabs->addTab(page({view, away, files}), tr("Window"));
+    tabs->addTab(page({view, away, files, screens}), tr("Window"));
     tabs->addTab(page({profile, updates}), tr("Profile and updates"));
     auto* layout = new QVBoxLayout{this};
     layout->addWidget(tabs, 1);
@@ -430,6 +442,7 @@ void SettingsDialog::collect() {
     settings_.awayMinutes = awayMinutes_->value();
     settings_.uploads = uploads_->value();
     settings_.downloads = downloads_->value();
+    settings_.screenHardware = encoding_->currentData().toBool();
     if (checkUpdates_->isEnabled())
         settings_.checkUpdates = checkUpdates_->isChecked();
     updateMode();
