@@ -72,5 +72,10 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           for tag in "${GITHUB_REF_NAME#v}" latest; do
               docker tag openspeak-server "$image:$tag"
-              docker push "$image:$tag"
+              # GitHub's registry sometimes answers "unknown blob" for a moment.
+              for attempt in 1 2 3; do
+                  docker push "$image:$tag" && break
+                  [ "$attempt" = 3 ] && exit 1
+                  sleep 15
+              done
           done

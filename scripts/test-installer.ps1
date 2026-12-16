@@ -112,4 +112,6 @@ function Test-Mode([string]$Mode) {
 
 Test-Mode 'CURRENTUSER'
 if ($admin) { Test-Mode 'ALLUSERS' } else { Write-Host '--- ALLUSERS skipped: needs administrator rights' }
+# Explicitly, because the last program's exit code would otherwise count in GitHub Actions.
 if ($failed) { exit 1 }
+exit 0
