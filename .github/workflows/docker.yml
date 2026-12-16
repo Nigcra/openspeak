@@ -40,7 +40,8 @@ jobs:
           curl --fail --silent --show-error --output /dev/null --json "{\"name\": \"admin\", \"password\": \"$password\"}" \
               http://127.0.0.1:9870/api/v1/login
           echo 'a long password' | docker compose exec --no-TTY server openspeak-server account add Alice --group Admin
-          curl --fail --silent --show-error --output /dev/null --json '{"name": "Alice", "password": "a long password"}' \
+          # The running server notices accounts added by another process within half a second.
+          curl --fail --silent --show-error --retry 5 --retry-delay 1 --retry-all-errors --output /dev/null --json '{"name": "Alice", "password": "a long password"}' \
               http://127.0.0.1:9870/api/v1/login
           docker compose down
       - name: Build and start with PostgreSQL

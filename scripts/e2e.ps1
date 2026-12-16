@@ -55,4 +55,7 @@ try {
 } finally {
     Remove-Item -Recurse -Force $temp
 }
+# Explicitly, because the refused client above leaves its exit code behind, which
+# GitHub Actions would report as a failure.
 if ($failed) { exit 1 }
+exit 0
