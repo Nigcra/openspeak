@@ -946,6 +946,8 @@ QString Connection::describe(const std::string& code, const std::string& message
         return tr("Too many failed attempts. Wait a minute.");
     if (code == "too_many_messages")
         return tr("You are writing too quickly. Your last message was not sent.");
+    if (code == "too_many_channel_changes")
+        return tr("You are changing channels too quickly. Wait a moment.");
     if (code == "invalid_nickname")
         return tr("The server does not accept this nickname. Use 1 to 32 characters.");
     if (code == "nickname_in_use")

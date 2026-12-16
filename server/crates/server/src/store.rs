@@ -20,8 +20,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePo
 use sqlx::types::Json;
 
 use crate::access::{
-    Access, Account, Ban, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, Rule, StoredChannel, Subject,
-    ip_key,
+    Access, Account, Ban, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, Rate, Rule, StoredChannel,
+    Subject, ip_key,
 };
 use crate::refusal::{DENIED, NOT_FOUND, Refusal, refuse};
 use crate::text::valid_name;
@@ -274,6 +274,13 @@ pub enum Change {
     },
     SetServerName {
         name: String,
+    },
+    /// Against flooding, see `Rate`.
+    SetMessageRate {
+        rate: Rate,
+    },
+    SetChannelRate {
+        rate: Rate,
     },
     SetMaxUsers {
         max_users: u32,
@@ -746,6 +753,9 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
                 Ok(())
             }
         }
+        Change::SetMessageRate { rate } | Change::SetChannelRate { rate } if !rate.valid() => {
+            invalid("at most 1000 in 1 to 3600 seconds, or 0 for no limit")
+        }
         Change::SetAfk { channel_id, afk: true }
             if access.channels.keys().next() == Some(channel_id) =>
         {
@@ -848,6 +858,8 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
         Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
         Change::SetServerName { .. }
+        | Change::SetMessageRate { .. }
+        | Change::SetChannelRate { .. }
         | Change::SetMaxUsers { .. }
         | Change::SetMaxScreenKbps { .. }
         | Change::SetScreenLimit { .. }
@@ -869,9 +881,11 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::Kick { name, .. }
         | Change::Mute { name, .. } => name.clone(),
         Change::SetServerName { .. } => access.server_name.clone().unwrap_or_default(),
-        Change::SetMaxUsers { .. } | Change::SetMaxScreenKbps { .. } | Change::Restore { .. } => {
-            String::new()
-        }
+        Change::SetMaxUsers { .. }
+        | Change::SetMaxScreenKbps { .. }
+        | Change::SetMessageRate { .. }
+        | Change::SetChannelRate { .. }
+        | Change::Restore { .. } => String::new(),
         Change::SetScreenLimit { subject: Subject::Group(id), .. } => group(id),
         Change::SetScreenLimit { subject: Subject::Account(id), .. } => account_name(access, *id),
         Change::SetScreenLimit { subject: Subject::Everyone, .. } => String::new(),

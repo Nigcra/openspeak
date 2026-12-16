@@ -106,7 +106,8 @@ include the receiver. Changes are sent to everyone, including whoever caused the
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
 `invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`,
 `account_required` (the nickname belongs to an account, a bot or a profile with groups),
-`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `too_many_messages`, `kicked`, `banned`,
+`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `too_many_messages`, `too_many_channel_changes` (`join` came too often;
+the user stays where they are), `kicked`, `banned`,
 `permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
 their own. Their `message` is the reason given by the moderator and may be empty.

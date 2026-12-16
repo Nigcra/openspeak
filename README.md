@@ -30,7 +30,8 @@ its own voice server and native clients.
 - Links like `openspeak://voice.example.org` join a server with one click (Windows, with the
   installer); `?tls=0` for servers without TLS. The overview of the web interface shows the
   link of the server, to send to others
-- Channel isolation, mute and deafen enforced by the server
+- Channel isolation, mute and deafen enforced by the server; limits against flooding with
+  messages and against hopping between channels, set in the web interface
 - C++ client core: adaptive jitter buffer, error correction and concealment for lost
   packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
 - Echo cancellation, noise suppression and automatic volume

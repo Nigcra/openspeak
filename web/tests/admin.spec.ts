@@ -410,6 +410,17 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
     headers: { Authorization: `Bearer ${await page.evaluate(() => sessionStorage.getItem("openspeak-token"))}` },
   })).json()).max_screen_kbps).toBe(20000);
 
+  // Against flooding.
+  const changes = page.getByLabel("Changes of the channel: how many");
+  await expect(changes).toHaveValue("5");
+  await changes.fill("3");
+  await page.getByLabel("Changes of the channel: seconds").fill("60");
+  await page.locator("form.flood").getByRole("button", { name: "Save" }).click();
+  const token = await page.evaluate(() => sessionStorage.getItem("openspeak-token"));
+  await expect.poll(async () => (await (await page.request.get(`${address}api/v1/server`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })).json()).channel_rate).toEqual({ count: 3, seconds: 60 });
+
   // Removing.
   await menu("David", "Remove…");
   await dialog.getByRole("button", { name: "Remove" }).click();

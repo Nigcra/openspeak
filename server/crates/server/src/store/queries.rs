@@ -35,6 +35,15 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         sqlx::query_scalar("SELECT value FROM setting WHERE name = 'server_name'")
             .fetch_optional(&mut *db)
             .await?;
+    let mut rate = async |name: &str| -> Result<Option<Rate>, sqlx::Error> {
+        let text: Option<String> = sqlx::query_scalar("SELECT value FROM setting WHERE name = $1")
+            .bind(name)
+            .fetch_optional(&mut *db)
+            .await?;
+        Ok(text.as_deref().and_then(Rate::from_setting))
+    };
+    let message_rate = rate("flood.messages").await?;
+    let channel_rate = rate("flood.channels").await?;
     let max_users: Option<String> =
         sqlx::query_scalar("SELECT value FROM setting WHERE name = 'max_users'")
             .fetch_optional(&mut *db)
@@ -117,6 +126,8 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         max_users: max_users.and_then(|v| v.parse().ok()),
         max_screen_kbps: max_screen_kbps.and_then(|v| v.parse().ok()),
         group_screen_kbps,
+        message_rate,
+        channel_rate,
     })
 }
 
@@ -224,6 +235,15 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
         )
         .bind(name),
+        Change::SetMessageRate { rate } | Change::SetChannelRate { rate } => sqlx::query(
+            "INSERT INTO setting (name, value) VALUES ($1, $2)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        )
+        .bind(match change {
+            Change::SetMessageRate { .. } => "flood.messages",
+            _ => "flood.channels",
+        })
+        .bind(rate.to_setting()),
         Change::SetMaxUsers { max_users } => sqlx::query(
             "INSERT INTO setting (name, value) VALUES ('max_users', $1)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",

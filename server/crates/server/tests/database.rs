@@ -64,6 +64,7 @@ both!(
     the_limit_for_screens_is_kept_and_reaches_everyone,
     groups_and_profiles_have_screen_limits_of_their_own,
     the_server_gets_a_name_of_its_own,
+    flooding_is_limited,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
 );
@@ -1316,6 +1317,62 @@ async fn the_limit_for_screens_is_kept_and_reaches_everyone(kind: Kind) {
     drop(api);
     let store = db.open().await;
     assert_eq!(store.load().await.unwrap().max_screen_kbps, Some(20000));
+}
+
+async fn flooding_is_limited(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let settings = api.get("/server").await;
+    assert_eq!(settings["message_rate"], json!({ "count": 10, "seconds": 10 }));
+    assert_eq!(settings["channel_rate"], json!({ "count": 5, "seconds": 30 }));
+
+    // Only administrators, within bounds.
+    let moderator = Api::login(server, "Mod").await;
+    let rate = json!({ "channel_rate": { "count": 2, "seconds": 60 } });
+    assert_eq!(moderator.err("PATCH", "/server", rate.clone()).await, "permission_denied");
+    for bad in [json!({ "count": 2, "seconds": 0 }), json!({ "count": 1001, "seconds": 10 })] {
+        let body = json!({ "message_rate": bad });
+        assert_eq!(api.err("PATCH", "/server", body).await, "invalid_request");
+    }
+    api.ok("PATCH", "/server", rate).await;
+    api.ok("PATCH", "/server", json!({ "message_rate": { "count": 2, "seconds": 60 } })).await;
+
+    // Two changes of the channel, then no more for a while; staying where one is costs nothing.
+    let mut pia = Client::connect(server, "Pia").await;
+    let moved = |m| match m {
+        ServerMessage::UserMoved { channel_id, .. } => Some(channel_id),
+        ServerMessage::Error { code, .. } => panic!("{code:?}"),
+        _ => None,
+    };
+    pia.ws.send(&ClientMessage::Join { channel_id: LOBBY }).await;
+    for channel_id in [TALK, LOBBY] {
+        pia.ws.send(&ClientMessage::Join { channel_id }).await;
+        assert_eq!(pia.ws.recv_until(moved).await, channel_id);
+    }
+    pia.ws.send(&ClientMessage::Join { channel_id: TALK }).await;
+    assert_eq!(pia.ws.error().await, ErrorCode::TooManyChannelChanges);
+    // Whoever may move people still can.
+    api.ok("POST", &format!("/sessions/{}/move", pia.id), json!({ "channel_id": TALK })).await;
+    assert_eq!(pia.ws.recv_until(moved).await, TALK);
+
+    // Two messages, then no more for a while.
+    for text in ["one", "two", "three"] {
+        let message = ClientMessage::SendChannelMessage { channel_id: TALK, text: text.into() };
+        pia.ws.send(&message).await;
+    }
+    assert_eq!(pia.ws.error().await, ErrorCode::TooManyMessages);
+
+    // Without a limit, nothing is refused; and the limits are kept.
+    api.ok("PATCH", "/server", json!({ "message_rate": { "count": 0, "seconds": 60 } })).await;
+    let restarted = start_server_with(None, Some(db.open().await)).await;
+    let api = Api::login(restarted, "Admin").await;
+    let settings = api.get("/server").await;
+    assert_eq!(settings["message_rate"]["count"], 0);
+    assert_eq!(settings["channel_rate"], json!({ "count": 2, "seconds": 60 }));
 }
 
 async fn the_server_gets_a_name_of_its_own(kind: Kind) {

@@ -473,6 +473,8 @@ pub enum ErrorCode {
     TooManyAttempts,
     /// Text messages came too quickly; this one was not delivered.
     TooManyMessages,
+    /// The user changed the channel too often in a short time and stays where they are.
+    TooManyChannelChanges,
     Kicked,
     Banned,
     PermissionDenied,

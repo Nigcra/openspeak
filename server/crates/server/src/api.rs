@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::ClientIp;
 use crate::access::{
-    Access, Account, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, StoredChannel, Subject,
+    Access, Account, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, Rate, StoredChannel, Subject,
 };
 use crate::password;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal};
@@ -212,7 +212,15 @@ async fn status(State(server): Shared, _: User) -> Json<Value> {
 async fn server_settings(State(server): Shared, _: User) -> Json<Value> {
     let (name, max_users, ..) = server.hub.overview();
     let max_screen_kbps = server.hub.max_screen_kbps();
-    Json(json!({ "name": name, "max_users": max_users, "max_screen_kbps": max_screen_kbps }))
+    let (message_rate, channel_rate) =
+        server.hub.with_access(|a| (a.message_rate(), a.channel_rate()));
+    Json(json!({
+        "name": name,
+        "max_users": max_users,
+        "max_screen_kbps": max_screen_kbps,
+        "message_rate": message_rate,
+        "channel_rate": channel_rate,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -221,6 +229,8 @@ struct EditServer {
     name: Option<String>,
     max_users: Option<u32>,
     max_screen_kbps: Option<u32>,
+    message_rate: Option<Rate>,
+    channel_rate: Option<Rate>,
 }
 
 async fn edit_server(
@@ -232,17 +242,37 @@ async fn edit_server(
         code: ErrorCode::InvalidRequest,
         message: message.into(),
     };
+    let fields = [
+        edit.name.is_some(),
+        edit.max_users.is_some(),
+        edit.max_screen_kbps.is_some(),
+        edit.message_rate.is_some(),
+        edit.channel_rate.is_some(),
+    ];
+    if fields.into_iter().filter(|&f| f).count() != 1 {
+        return Err(invalid(
+            "one of name, max_users, max_screen_kbps, message_rate and channel_rate, and only one",
+        ));
+    }
     match edit {
-        EditServer { name: Some(name), max_users: None, max_screen_kbps: None } => {
+        EditServer { message_rate: Some(rate), .. } => {
+            user.change(&server, Change::SetMessageRate { rate }).await
+        }
+        EditServer { channel_rate: Some(rate), .. } => {
+            user.change(&server, Change::SetChannelRate { rate }).await
+        }
+        EditServer { name: Some(name), max_users: None, max_screen_kbps: None, .. } => {
             user.change(&server, Change::SetServerName { name: name.trim().into() }).await
         }
-        EditServer { name: None, max_users: Some(max_users), max_screen_kbps: None } => {
+        EditServer { name: None, max_users: Some(max_users), max_screen_kbps: None, .. } => {
             if !(1..=10_000).contains(&max_users) {
                 return Err(invalid("between 1 and 10000 may connect at once"));
             }
             user.change(&server, Change::SetMaxUsers { max_users }).await
         }
-        EditServer { name: None, max_users: None, max_screen_kbps: Some(max_screen_kbps) } => {
+        EditServer {
+            name: None, max_users: None, max_screen_kbps: Some(max_screen_kbps), ..
+        } => {
             if server.hub.max_screen_kbps() == 0 {
                 return Err(invalid("screens were turned off when the server started"));
             }
@@ -251,7 +281,7 @@ async fn edit_server(
             }
             user.change(&server, Change::SetMaxScreenKbps { max_screen_kbps }).await
         }
-        _ => Err(invalid("one of name, max_users and max_screen_kbps, and only one")),
+        _ => unreachable!("exactly one field was checked above"),
     }
 }
 

@@ -33,7 +33,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
 | `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
-| `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000) or `max_screen_kbps` (500 to 50000), one at a time | `manage_server` |
+| `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000), `max_screen_kbps` (500 to 50000), `message_rate` or `channel_rate` (`{"count": 0 to 1000, "seconds": 1 to 3600}`, a count of 0 for no limit), one at a time | `manage_server` |
 | `GET /backup` | | `manage_server` |
 | `POST /restore` | a backup, as `GET /backup` gives it | `manage_server` |
 | `POST /sessions/{id}/move` | `channel_id` | `move_users` where they are and where they go |
@@ -77,7 +77,10 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 - `/accounts/{id}/permissions` lists for every permission whether it is `allowed` and the `rule`
   that decides, or null if there is none. Without `channel_id` it is about the whole server.
 - `GET /server` answers `name`, `max_users` and `max_screen_kbps`, which is 0 if screens were
-  turned off when the server started; then it cannot be changed either.
+  turned off when the server started; then it cannot be changed either. `message_rate` limits
+  text messages and offered files together, `channel_rate` how often somebody changes the
+  channel themselves; moving others is not limited. Both allow `count` at once, then one more
+  each time `seconds / count` have passed. Without a setting, 10 in 10 and 5 in 30 seconds.
 - `screen-limit` lets the screens of an account or of a group's members use something else than
   `max_screen_kbps`. An account's own limit comes first, then the highest of its groups, then the
   server's. `GET /accounts` and `GET /groups` show it as `screen_kbps`, null if there is none.

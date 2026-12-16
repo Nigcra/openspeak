@@ -465,6 +465,20 @@ code.tag {
 .max-users input#server-name {
   width: 16rem;
 }
+.flood {
+  margin-top: 2rem;
+}
+.flood h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.2rem;
+}
+.flood label {
+  min-width: 13rem;
+  font-weight: normal;
+}
+.flood input {
+  width: 5rem;
+}
 .backups {
   margin-top: 2rem;
 }

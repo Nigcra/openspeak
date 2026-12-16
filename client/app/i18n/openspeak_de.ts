@@ -382,6 +382,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Du schreibst zu schnell. Deine letzte Nachricht wurde nicht gesendet.</translation>
     </message>
     <message>
+        <source>You are changing channels too quickly. Wait a moment.</source>
+        <translation>Du wechselst zu schnell den Channel. Warte einen Moment.</translation>
+    </message>
+    <message>
         <source>The server does not accept this nickname. Use 1 to 32 characters.</source>
         <translation>Der Server akzeptiert diesen Namen nicht. Verwende 1 bis 32 Zeichen.</translation>
     </message>

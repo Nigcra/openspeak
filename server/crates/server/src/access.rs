@@ -32,6 +32,48 @@ pub struct Access {
     pub max_screen_kbps: Option<u32>,
     /// What the screens of a group's members may use instead, in kbit/s.
     pub group_screen_kbps: BTreeMap<GroupId, u32>,
+    /// How many text messages and offered files somebody may send, if set in the database.
+    pub message_rate: Option<Rate>,
+    /// How often somebody may change the channel themselves, if set in the database.
+    pub channel_rate: Option<Rate>,
+}
+
+/// At most `count` in `seconds`, against flooding: all at once, after that one more each time
+/// `seconds / count` have passed. A count of 0 means no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rate {
+    pub count: u32,
+    pub seconds: u32,
+}
+
+impl Rate {
+    pub const DEFAULT_MESSAGES: Self = Self { count: 10, seconds: 10 };
+    pub const DEFAULT_CHANNELS: Self = Self { count: 5, seconds: 30 };
+
+    pub fn valid(self) -> bool {
+        self.count <= 1000 && (1..=3600).contains(&self.seconds)
+    }
+
+    /// As text in the database, "count/seconds".
+    pub fn to_setting(self) -> String {
+        format!("{}/{}", self.count, self.seconds)
+    }
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        let (count, seconds) = text.split_once('/')?;
+        let rate = Self { count: count.parse().ok()?, seconds: seconds.parse().ok()? };
+        rate.valid().then_some(rate)
+    }
+}
+
+impl Access {
+    pub fn message_rate(&self) -> Rate {
+        self.message_rate.unwrap_or(Rate::DEFAULT_MESSAGES)
+    }
+
+    pub fn channel_rate(&self) -> Rate {
+        self.channel_rate.unwrap_or(Rate::DEFAULT_CHANNELS)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -280,6 +280,7 @@ export function Server({ me }: { me: Me }) {
                   {t("Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.")}
                 </p>
               )}
+              {may("manage_server") && <FloodLimits />}
               {may("manage_server") && <Backups />}
             </>
           );
@@ -390,6 +391,55 @@ function ScreenLimit() {
         <span className="quiet">
           {t("Everyone watching needs this much from the server. 12 is enough for 1440p at 60 frames per second.")}
         </span>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </form>
+  );
+}
+
+interface Rate {
+  count: number;
+  seconds: number;
+}
+
+/// Against flooding: how many messages, and how many changes of the channel, somebody may make in
+/// a while. Moving others is not limited.
+function FloodLimits() {
+  const settings = useData<{ message_rate: Rate; channel_rate: Rate }>("/server");
+  const { busy, error, run } = useAction();
+  const data = settings.data;
+  if (!data) return null;
+  const row = (name: string, label: string, rate: Rate) => (
+    <div className="inline">
+      <label htmlFor={`${name}-count`}>{label}</label>
+      <input id={`${name}-count`} name={`${name}-count`} type="number" min={0} max={1000} required
+        key={`${name}-${rate.count}`} defaultValue={rate.count} aria-label={t("{what}: how many", { what: label })} />
+      <span>{t("in")}</span>
+      <input name={`${name}-seconds`} type="number" min={1} max={3600} required key={`${name}-s-${rate.seconds}`}
+        defaultValue={rate.seconds} aria-label={t("{what}: seconds", { what: label })} />
+      <span>{t("seconds")}</span>
+    </div>
+  );
+  return (
+    <form className="max-users flood" onSubmit={(e) => {
+      e.preventDefault();
+      const form = new FormData(e.currentTarget);
+      const rate = (name: string) => ({
+        count: Number(form.get(`${name}-count`)),
+        seconds: Number(form.get(`${name}-seconds`)),
+      });
+      void run(async () => {
+        await call("PATCH", "/server", { message_rate: rate("messages") });
+        await call("PATCH", "/server", { channel_rate: rate("channels") });
+        settings.reload();
+      });
+    }}>
+      <h2>{t("Against flooding")}</h2>
+      {row("messages", t("Messages and files"), data.message_rate)}
+      {row("channels", t("Changes of the channel"), data.channel_rate)}
+      <div className="inline">
+        <button disabled={busy}>{t("Save")}</button>
+        <span className="quiet">{t("At most so many at once, then one more each time the share of the seconds has passed. 0 for no limit.")}</span>
       </div>
       <ErrorNote>{error}</ErrorNote>
     </form>

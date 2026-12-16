@@ -13,7 +13,7 @@ use openspeak_protocol::{
 };
 use tokio::sync::mpsc;
 
-use crate::access::{Access, Ban, StoredChannel};
+use crate::access::{Access, Ban, Rate, StoredChannel};
 use crate::metrics::Counts;
 use crate::refusal::{DENIED, Refusal, refuse};
 use crate::relay::Relay;
@@ -23,10 +23,6 @@ use crate::text::{clean_file_name, clean_message, valid_name};
 pub const OUTBOX_CAPACITY: usize = 256;
 /// Ids from here on are temporary channels, smaller ones come from the database.
 const FIRST_TEMPORARY: ChannelId = 1 << 31;
-
-/// Text messages somebody may send at once, and how long until one more is possible.
-const MESSAGE_BURST: u32 = 10;
-const MESSAGE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// People and channels somebody may whisper to at once.
 const MAX_WHISPER_TARGETS: usize = 64;
@@ -105,8 +101,10 @@ struct Session {
     watchers_h264: bool,
     /// Whether the client can show screens in H.264.
     h264: bool,
-    /// When all text messages sent so far are paid off, see `MESSAGE_INTERVAL`.
+    /// When all text messages sent so far are paid off, see `Rate`.
     messages_until: Instant,
+    /// The same for changes of the channel.
+    channels_until: Instant,
     /// Dropping this ends the connection.
     outbox: mpsc::Sender<ServerMessage>,
 }
@@ -255,6 +253,7 @@ impl Hub {
             h264: false,
             permissions: None,
             messages_until: Instant::now(),
+            channels_until: Instant::now(),
             outbox: outbox.clone(),
         };
         self.media.set_route(id, state.route(&session, self.max_screen_kbps));
@@ -293,6 +292,17 @@ impl Hub {
         }
         if !state.can(id, Permission::Join, Some(channel_id)) {
             return Err(DENIED);
+        }
+        let rate = state.access.channel_rate();
+        let session = state.sessions.get_mut(&id).ok_or(UNKNOWN_USER)?;
+        if session.user.channel_id == channel_id {
+            return Ok(());
+        }
+        if !allow(&mut session.channels_until, rate) {
+            return Err(refuse(
+                ErrorCode::TooManyChannelChanges,
+                "you are changing channels too quickly, wait a moment",
+            ));
         }
         self.place(&mut state, id, channel_id);
         self.settle(&mut state);
@@ -1094,16 +1104,14 @@ impl State {
 
     /// Text messages and offered files come from the same allowance.
     fn spend(&mut self, by: SessionId) -> Result<(), Refusal> {
+        let rate = self.access.message_rate();
         let session = self.sessions.get_mut(&by).ok_or(UNKNOWN_USER)?;
-        let now = Instant::now();
-        let until = session.messages_until.max(now) + MESSAGE_INTERVAL;
-        if until > now + MESSAGE_INTERVAL * MESSAGE_BURST {
+        if !allow(&mut session.messages_until, rate) {
             return Err(refuse(
                 ErrorCode::TooManyMessages,
                 "you are writing too quickly, wait a moment",
             ));
         }
-        session.messages_until = until;
         Ok(())
     }
 
@@ -1180,4 +1188,19 @@ fn unwelcome(access: &Access, account: Option<AccountId>, ip: IpAddr) -> Option<
 
 pub fn banned(ban: &Ban) -> Refusal {
     Refusal { code: ErrorCode::Banned, message: ban.reason.clone().into() }
+}
+
+/// Whether one more fits into `rate`, given when all before are paid off; counts it if so.
+fn allow(until: &mut Instant, rate: Rate) -> bool {
+    if rate.count == 0 {
+        return true;
+    }
+    let interval = Duration::from_secs(rate.seconds.into()) / rate.count;
+    let now = Instant::now();
+    let next = (*until).max(now) + interval;
+    if next > now + interval * rate.count {
+        return false;
+    }
+    *until = next;
+    true
 }
