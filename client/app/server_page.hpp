@@ -7,9 +7,11 @@
 
 #include "app/connection.hpp"
 
+class QBoxLayout;
 class QLabel;
 class QMenu;
 class QPushButton;
+class QSplitter;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -50,9 +52,12 @@ Q_SIGNALS:
 
 protected:
     void changeEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void rebuildTree();
+    /// Arranges everything for the theme and the width of the window.
+    void dress();
     void updateState();
     void updateSpeaking();
     enum class Voice { Silent, Speaking, Whispering };
@@ -99,6 +104,11 @@ private:
     QLabel* shareCodec_;
     QTimer shareTimer_;
     QPushButton* shareStop_;
+    QSplitter* parts_;
+    QWidget* side_;        ///< The channels, with the name of the server above them.
+    QWidget* footer_;
+    QBoxLayout* bottom_;   ///< We and our buttons, next to each other in a wide window.
+    QLabel* own_;
     QPushButton* microphone_;
     QPushButton* sound_;
     QPushButton* share_;

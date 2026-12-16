@@ -42,6 +42,16 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    /// Something in the log, kept to write it anew when the colors change.
+    struct Line {
+        enum class Kind { Event, Says, Does };
+        Kind kind;
+        QString time;
+        QString name;  ///< Who, as HTML; empty for events.
+        QString html;
+        bool own = false;
+    };
+
     /// A tab. Every one has its own input, so that nothing half written can end up with
     /// somebody else.
     struct Page {
@@ -50,6 +60,8 @@ private:
         QLineEdit* input = nullptr;
         QToolButton* file = nullptr;
         QToolButton* folder = nullptr;
+        QPushButton* submit = nullptr;  ///< Not in the native look, where the enter key does it.
+        std::vector<Line> lines;
         QString name;
         std::uint32_t sessionId = 0;  ///< 0 while the person is not connected.
         std::optional<std::uint32_t> accountId;
@@ -66,7 +78,10 @@ private:
     bool mayDropFiles() const;
     void updateTransfers();
     Page* currentPage();
-    void add(Page& page, const QString& html);
+    void add(Page& page, Line::Kind kind, const QString& html, const QString& name = {}, bool own = false);
+    void write(const Page& page, const Line& line);
+    /// Arranges a tab for the theme.
+    void dress(const Page& page);
     void setUnread(const QWidget* widget, bool unread);
     void updatePages();
     void send(QWidget* widget);

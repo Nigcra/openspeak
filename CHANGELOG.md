@@ -5,8 +5,11 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
 ## 0.1.10
 
-- **Farben:** In den Einstellungen unter „Fenster“ gibt es jetzt Schwarz, Nachtblau und Petrol
-  (dunkel oder hell). Voreingestellt bleibt „Nativ“, das bisherige Aussehen.
+- **Neues Aussehen:** In den Einstellungen unter „Fenster“ gibt es jetzt Schwarz, Nachtblau und
+  Petrol (dunkel oder hell), mit größerer Schrift, abgerundeten Knöpfen und einem luftigeren Chat.
+  Voreingestellt bleibt „Nativ“, das bisherige Aussehen.
+- **Breites Fenster:** Ziehst du das Fenster breit, steht der Chat neben den Channels statt darunter.
+- **Wer spricht**, ist an den Balken aus dem Logo zu erkennen.
 
 ## 0.1.9
 

@@ -1,5 +1,6 @@
 #include "app/connect_page.hpp"
 
+#include <QEvent>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -19,6 +20,7 @@ namespace openspeak::app {
 ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     : QWidget{parent}, encrypted_{settings.server.encrypted} {
     auto* title = new QLabel{tr("Connect to a server")};
+    title->setObjectName("connectTitle");
     auto font = title->font();
     font.setPointSizeF(font.pointSizeF() * 1.6);
     title->setFont(font);
@@ -125,6 +127,14 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     setConnecting(false);
     updateHints();
     (host_->text().isEmpty() ? host_ : nickname_->text().isEmpty() ? nickname_ : password_)->setFocus();
+}
+
+void ConnectPage::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::PaletteChange)
+        // The names above the fields, where the style sheet makes these higher.
+        static_cast<QFormLayout*>(form_->layout())
+            ->setRowWrapPolicy(nativeLook() ? QFormLayout::DontWrapRows : QFormLayout::WrapAllRows);
+    QWidget::changeEvent(event);
 }
 
 ServerAddress ConnectPage::server() const {

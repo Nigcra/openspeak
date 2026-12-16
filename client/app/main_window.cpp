@@ -587,15 +587,8 @@ void MainWindow::applySettings(const Settings& settings) {
     settings_ = settings;
     audio_.apply(settings_);
     sounds_.apply(settings_);
-    if (applyTheme(settings_.theme))
+    if (applyTheme(settings_.theme, font_, settings_.textPercent))
         connectPage_->setServers(settings_.servers);  // Its icons have the old colors.
-    auto font = font_;
-    if (font.pointSizeF() > 0)
-        font.setPointSizeF(font_.pointSizeF() * settings_.textPercent / 100);
-    else
-        font.setPixelSize(std::max(1, font_.pixelSize() * settings_.textPercent / 100));
-    if (font != QApplication::font())
-        QApplication::setFont(font);
     // Tests choose for themselves, whatever the computer is doing.
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);

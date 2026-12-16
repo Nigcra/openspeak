@@ -113,6 +113,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 <context>
     <name>openspeak::app::Chat</name>
     <message>
+        <source>Send</source>
+        <translation>Senden</translation>
+    </message>
+    <message>
         <source>Remove finished</source>
         <translation>Fertige entfernen</translation>
     </message>
@@ -802,6 +806,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 </context>
 <context>
     <name>openspeak::app::ServerPage</name>
+    <message>
+        <source>Watch</source>
+        <translation>Ansehen</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Schließen</translation>
+    </message>
+    <message>
+        <source>you are here</source>
+        <translation>du bist hier</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
