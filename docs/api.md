@@ -31,6 +31,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
 | `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
+| `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
 | `PATCH /server` | `max_users` (1 to 10000) or `max_screen_kbps` (500 to 50000) | `manage_server` |
 | `GET /backup` | | `manage_server` |
@@ -43,6 +44,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `POST /groups` | `name` | `manage_permissions` |
 | `PATCH /groups/{id}` | `name` | `manage_permissions` |
 | `DELETE /groups/{id}` | | `manage_permissions` |
+| `PUT /groups/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /channels` | | |
 | `POST /channels` | `name`, `parent_id` (optional) | `manage_channels`, for a subchannel in the one around it |
 | `PATCH /channels/{id}` | `name` | `manage_channels` in the channel |
@@ -76,6 +78,10 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
   that decides, or null if there is none. Without `channel_id` it is about the whole server.
 - `GET /server` answers `name`, `max_users` and `max_screen_kbps`, which is 0 if screens were
   turned off when the server started; then it cannot be changed either.
+- `screen-limit` lets the screens of an account or of a group's members use something else than
+  `max_screen_kbps`. An account's own limit comes first, then the highest of its groups, then the
+  server's. `GET /accounts` and `GET /groups` show it as `screen_kbps`, null if there is none.
+  It applies at once, also to screens being shared, and each client is told its own limit.
 - `/backup` answers with a file to save (`Content-Disposition`), with everything the database
   keeps. `/restore` replaces all of it with the backup, after saving the state before next to the
   database, and answers `{"saved_as": "openspeak-before-restore-….json"}`. It refuses a backup

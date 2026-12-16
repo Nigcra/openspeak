@@ -62,6 +62,7 @@ both!(
     the_web_interface_moderates_who_is_connected,
     how_many_may_connect_is_kept,
     the_limit_for_screens_is_kept_and_reaches_everyone,
+    groups_and_profiles_have_screen_limits_of_their_own,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
 );
@@ -1312,6 +1313,78 @@ async fn the_limit_for_screens_is_kept_and_reaches_everyone(kind: Kind) {
     drop(api);
     let store = db.open().await;
     assert_eq!(store.load().await.unwrap().max_screen_kbps, Some(20000));
+}
+
+async fn groups_and_profiles_have_screen_limits_of_their_own(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut ws = Signaling::open(server).await;
+    let welcome = ws.login("Pia", None).await;
+    assert!(matches!(welcome, ServerMessage::Welcome { max_screen_kbps: 1000, .. }));
+    let (me, users) = welcome_of(welcome);
+    let pia = users.iter().find(|u| u.session_id == me).unwrap().account_id.unwrap();
+
+    let groups = api.get("/groups").await;
+    let moderator = groups.as_array().unwrap().iter().find(|g| g["name"] == "Moderator").unwrap();
+    let moderator = moderator["id"].as_u64().unwrap();
+    assert!(groups[0]["screen_kbps"].is_null(), "{groups}");
+    let streamer = api.ok("POST", "/groups", json!({ "name": "Streamer" })).await["id"].as_u64();
+    let streamer = streamer.unwrap();
+    let group_limit = |id: u64| format!("/groups/{id}/screen-limit");
+    let own_limit = format!("/accounts/{pia}/screen-limit");
+
+    // Only for those who manage the server, and only sensible values.
+    let mods = Api::login(server, "Mod").await;
+    let limit = |kbps: u32| json!({ "screen_kbps": kbps });
+    assert_eq!(mods.err("PUT", &group_limit(moderator), limit(3000)).await, "permission_denied");
+    assert_eq!(api.err("PUT", &group_limit(moderator), limit(100)).await, "invalid_request");
+    assert_eq!(api.err("PUT", &own_limit, limit(60000)).await, "invalid_request");
+    assert_eq!(api.err("PUT", &group_limit(999), limit(3000)).await, "not_found");
+
+    let mut next_limit = async || {
+        ws.recv_until(|m| match m {
+            ServerMessage::ScreenLimit { max_screen_kbps } => Some(max_screen_kbps),
+            _ => None,
+        })
+        .await
+    };
+    // A group's limit counts once Pia is in it, and the highest of several.
+    api.ok("PUT", &group_limit(moderator), limit(3000)).await;
+    api.ok("PUT", &group_limit(streamer), limit(8000)).await;
+    api.ok("PUT", &format!("/accounts/{pia}/groups/{moderator}"), Value::Null).await;
+    assert_eq!(next_limit().await, 3000);
+    api.ok("PUT", &format!("/accounts/{pia}/groups/{streamer}"), Value::Null).await;
+    assert_eq!(next_limit().await, 8000);
+    // Her own one beats them, whether lower or higher.
+    api.ok("PUT", &own_limit, limit(2000)).await;
+    assert_eq!(next_limit().await, 2000);
+    let accounts = api.get("/accounts").await;
+    let listed = accounts.as_array().unwrap().iter().find(|a| a["id"] == pia).unwrap();
+    assert_eq!(listed["screen_kbps"], 2000);
+    let groups = api.get("/groups").await;
+    let listed = groups.as_array().unwrap().iter().find(|g| g["id"] == streamer).unwrap();
+    assert_eq!(listed["screen_kbps"], 8000);
+    api.ok("PUT", &own_limit, json!({ "screen_kbps": null })).await;
+    assert_eq!(next_limit().await, 8000);
+    // The server's limit no longer matters for her, as long as a group has one.
+    api.ok("PATCH", "/server", json!({ "max_screen_kbps": 20000 })).await;
+    let mut again = Signaling::open(server).await;
+    let welcome = again.profile_login("Pia 2", None, &profile_key("Pia")).await;
+    assert!(matches!(welcome, ServerMessage::Welcome { max_screen_kbps: 8000, .. }), "{welcome:?}");
+    drop(again);
+    // A deleted group takes its limit with it.
+    api.ok("DELETE", &format!("/groups/{streamer}"), Value::Null).await;
+    assert_eq!(next_limit().await, 3000);
+
+    drop(api);
+    let access = db.open().await.load().await.unwrap();
+    let moderator = u32::try_from(moderator).unwrap();
+    assert_eq!(access.group_screen_kbps, [(moderator, 3000)].into());
+    assert_eq!(access.accounts[&pia].screen_kbps, None);
 }
 
 impl Kind {

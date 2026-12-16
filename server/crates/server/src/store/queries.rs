@@ -39,6 +39,20 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         sqlx::query_scalar("SELECT value FROM setting WHERE name = 'max_screen_kbps'")
             .fetch_optional(&mut *db)
             .await?;
+    let screen_limits: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, value FROM setting WHERE name LIKE 'screen_kbps.%'")
+            .fetch_all(&mut *db)
+            .await?;
+    let mut group_screen_kbps = BTreeMap::new();
+    let mut account_screen_kbps = BTreeMap::new();
+    for (name, value) in screen_limits {
+        let Ok(kbps) = value.parse::<u32>() else { continue };
+        match screen_limit_of(&name) {
+            Some(Subject::Group(id)) => group_screen_kbps.insert(id, kbps),
+            Some(Subject::Account(id)) => account_screen_kbps.insert(id, kbps),
+            _ => None,
+        };
+    }
 
     Ok(Access {
         channels: channels
@@ -53,8 +67,17 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
             .into_iter()
             .map(|(id, name, disabled, password_version, bot, key_hash, public_key)| {
                 let groups = memberships.remove(&id).unwrap_or_default();
-                let account =
-                    Account { name, disabled, password_version, groups, bot, key_hash, public_key };
+                let screen_kbps = account_screen_kbps.get(&id.cast_unsigned()).copied();
+                let account = Account {
+                    name,
+                    disabled,
+                    password_version,
+                    groups,
+                    bot,
+                    key_hash,
+                    public_key,
+                    screen_kbps,
+                };
                 (id.cast_unsigned(), account)
             })
             .collect::<BTreeMap<_, _>>(),
@@ -88,7 +111,33 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
             .collect(),
         max_users: max_users.and_then(|v| v.parse().ok()),
         max_screen_kbps: max_screen_kbps.and_then(|v| v.parse().ok()),
+        group_screen_kbps,
     })
+}
+
+/// The name in `setting` of the screen limit of a group or account.
+fn screen_limit_name(subject: &Subject) -> Option<String> {
+    match subject {
+        Subject::Group(id) => Some(format!("screen_kbps.group.{id}")),
+        Subject::Account(id) => Some(format!("screen_kbps.account.{id}")),
+        Subject::Everyone => None,
+    }
+}
+
+fn screen_limit_of(name: &str) -> Option<Subject> {
+    let rest = name.strip_prefix("screen_kbps.")?;
+    if let Some(id) = rest.strip_prefix("group.") {
+        return Some(Subject::Group(id.parse().ok()?));
+    }
+    Some(Subject::Account(rest.strip_prefix("account.")?.parse().ok()?))
+}
+
+/// Forgets the screen limit of a group or account that goes away.
+async fn forget_screen_limit(db: &mut Conn, subject: Subject) -> Result<(), sqlx::Error> {
+    if let Some(name) = screen_limit_name(&subject) {
+        sqlx::query("DELETE FROM setting WHERE name = $1").bind(name).execute(db).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>, Refusal> {
@@ -175,6 +224,22 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
         )
         .bind(max_screen_kbps.to_string()),
+        Change::SetScreenLimit { subject, screen_kbps } => {
+            let Some(name) = screen_limit_name(subject) else { return Err(NOT_FOUND) };
+            match screen_kbps {
+                Some(kbps) => sqlx::query(
+                    "INSERT INTO setting (name, value) VALUES ($1, $2)
+                     ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                )
+                .bind(name)
+                .bind(kbps.to_string()),
+                // Removing one that is not there is fine: the result is the same.
+                None => {
+                    sqlx::query("DELETE FROM setting WHERE name = $1").bind(name).execute(db).await?;
+                    return Ok(None);
+                }
+            }
+        }
 
         Change::SetPassword { account_id, password_hash } => {
             sqlx::query("UPDATE account SET password_hash = $2, password_version = password_version + 1 WHERE id = $1")
@@ -192,6 +257,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
                 .bind(disabled)
         }
         Change::DeleteAccount { account_id } => {
+            forget_screen_limit(&mut *db, Subject::Account(*account_id)).await?;
             sqlx::query("DELETE FROM account WHERE id = $1").bind(account_id.cast_signed())
         }
         Change::HandOver { account_id, profile_id } => {
@@ -202,6 +268,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
                     .await?
                     .flatten();
             let Some(key) = key else { return Err(NOT_FOUND) };
+            forget_screen_limit(&mut *db, Subject::Account(*profile_id)).await?;
             // First, as keys are unique.
             sqlx::query("DELETE FROM account WHERE id = $1")
                 .bind(profile_id.cast_signed())
@@ -232,6 +299,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
                 .bind(name.to_lowercase())
         }
         Change::DeleteGroup { group_id } => {
+            forget_screen_limit(&mut *db, Subject::Group(*group_id)).await?;
             sqlx::query("DELETE FROM user_group WHERE id = $1").bind(group_id.cast_signed())
         }
         Change::RenameChannel { channel_id, name } => {

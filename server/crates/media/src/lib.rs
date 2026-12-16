@@ -37,6 +37,9 @@ pub struct Route {
     pub watching: Vec<SessionId>,
     /// Whether to receive the sound of the screens in `watching`, among the voices.
     pub hear_screens: bool,
+    /// What the screen of this session may use in kbit/s, with its sound. 0 for the limit
+    /// given to [`MediaHandle::start`].
+    pub screen_kbps: u32,
 }
 
 /// Who hears packets whose CSRC is `id`.
@@ -112,7 +115,6 @@ enum Command {
     SetRoute { session: SessionId, route: Route },
     Disconnect { session: SessionId },
     BotSound { session: SessionId, payload: Vec<u8> },
-    SetMaxScreenKbps { kbps: u32 },
 }
 
 #[derive(Clone)]
@@ -124,7 +126,7 @@ pub struct MediaHandle {
 impl MediaHandle {
     /// Starts the engine on the current Tokio runtime. `advertised` is the
     /// address clients are told to send audio to. `max_screen_kbps` limits the video of
-    /// every single sender.
+    /// every single sender whose route sets no other limit. 0 turns screens off.
     pub fn start(
         socket: UdpSocket,
         advertised: SocketAddr,
@@ -151,12 +153,6 @@ impl MediaHandle {
     /// Takes effect before any later call on this handle; may precede `connect`.
     pub fn set_route(&self, session: SessionId, route: Route) {
         let _ = self.commands.send(Command::SetRoute { session, route });
-    }
-
-    /// A new limit for every shared screen, from now on. Not 0: whether screens can be shared
-    /// is decided when a client connects.
-    pub fn set_max_screen_kbps(&self, kbps: u32) {
-        let _ = self.commands.send(Command::SetMaxScreenKbps { kbps });
     }
 
     /// A packet of Opus from a bot, which has no media connection. It is passed on like voice,

@@ -218,19 +218,17 @@ impl Engine {
                     self.drive(session, Instant::now()).await;
                 }
             }
-            Command::SetMaxScreenKbps { kbps } => {
-                if self.max_screen_kbps > 0 && kbps > 0 {
-                    self.max_screen_kbps = kbps;
-                    let now = Instant::now();
-                    for peer in self.peers.values_mut() {
-                        peer.screen_limiter = RateLimiter::video(kbps, now);
-                    }
-                }
-            }
             Command::SetRoute { session, route } => {
                 let watching = route.watching.clone();
-                let before =
-                    self.routes.insert(session, route).map(|r| r.watching).unwrap_or_default();
+                let limit = self.screen_kbps_of(&route);
+                let before = self.routes.insert(session, route);
+                let old_limit = before.as_ref().map(|r| self.screen_kbps_of(r));
+                let before = before.map(|r| r.watching).unwrap_or_default();
+                if old_limit != Some(limit)
+                    && let Some(peer) = self.peers.get_mut(&session)
+                {
+                    peer.screen_limiter = RateLimiter::video(limit, Instant::now());
+                }
                 if watching != before {
                     if let Some(peer) = self.peers.get_mut(&session) {
                         peer.forget_views(&watching);
@@ -260,6 +258,11 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// What the screen of the session with this route may use.
+    fn screen_kbps_of(&self, route: &Route) -> u32 {
+        if route.screen_kbps > 0 { route.screen_kbps } else { self.max_screen_kbps }
     }
 
     fn connect(&mut self, session: SessionId, sdp: &str) -> Result<String, MediaError> {
@@ -293,7 +296,12 @@ impl Engine {
                 limiter: RateLimiter::packets(now),
                 stretches: Stretches::default(),
                 screen_mid: None,
-                screen_limiter: RateLimiter::video(self.max_screen_kbps, now),
+                screen_limiter: RateLimiter::video(
+                    self.routes
+                        .get(&session)
+                        .map_or(self.max_screen_kbps, |r| self.screen_kbps_of(r)),
+                    now,
+                ),
                 keyframe_requested: None,
                 views: Vec::new(),
                 mic_mid: None,

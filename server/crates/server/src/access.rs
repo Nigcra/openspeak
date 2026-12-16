@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 
 pub type GroupId = u32;
 
+/// What the limit for a shared screen may be set to, in kbit/s.
+pub const MIN_SCREEN_KBPS: u32 = 500;
+pub const MAX_SCREEN_KBPS: u32 = 50_000;
+
 /// Everything that decides about access, as stored in the database.
 #[derive(Debug, Clone, Default)]
 pub struct Access {
@@ -24,6 +28,8 @@ pub struct Access {
     /// The most a shared screen may use in kbit/s, if set in the database. `--max-screen-kbps`
     /// otherwise.
     pub max_screen_kbps: Option<u32>,
+    /// What the screens of a group's members may use instead, in kbit/s.
+    pub group_screen_kbps: BTreeMap<GroupId, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +57,8 @@ pub struct Account {
     /// Makes it a profile, which logs in by proving it holds the private key to this Ed25519
     /// key, and never with a password. Its name is the nickname it used last.
     pub public_key: Option<Vec<u8>>,
+    /// What its screens may use instead of what its groups or the server allow, in kbit/s.
+    pub screen_kbps: Option<u32>,
 }
 
 impl Account {
@@ -149,6 +157,17 @@ impl Access {
     /// Where users who are away are moved to, if anywhere.
     pub fn afk_channel(&self) -> Option<ChannelId> {
         self.channels.iter().find(|(_, c)| c.afk).map(|(id, _)| *id)
+    }
+
+    /// What a screen of this account may use: its own limit, otherwise the highest of its
+    /// groups, otherwise `server`. 0 if `server` is, as screens are turned off then.
+    pub fn screen_kbps(&self, account: Option<AccountId>, server: u32) -> u32 {
+        if server == 0 {
+            return 0;
+        }
+        let Some(account) = account.and_then(|id| self.accounts.get(&id)) else { return server };
+        let groups = account.groups.iter().filter_map(|g| self.group_screen_kbps.get(g)).max();
+        account.screen_kbps.or(groups.copied()).unwrap_or(server)
     }
 
     pub fn can(
@@ -360,6 +379,7 @@ mod tests {
             bot: false,
             key_hash: None,
             public_key: None,
+            screen_kbps: None,
         };
         let mut access = Access::open(&["Lobby".into(), "Private".into()], None);
         access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
@@ -491,6 +511,7 @@ mod tests {
             bot: false,
             key_hash: None,
             public_key: None,
+            screen_kbps: None,
         };
         access.accounts.insert(MODERATOR, account);
         assert!(access.outranks(MODERATOR, Some(MEMBER)) && access.outranks(MODERATOR, None));

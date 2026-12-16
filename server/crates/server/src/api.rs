@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::ClientIp;
-use crate::access::{Access, Account, GroupId, StoredChannel, Subject};
+use crate::access::{
+    Access, Account, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, StoredChannel, Subject,
+};
 use crate::password;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal};
 use crate::server::{Server, new_bot_key};
@@ -50,11 +52,13 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/accounts/{id}/permissions", get(explain_permissions))
         .route("/accounts/{id}/hand-over", post(hand_over))
         .route("/accounts/{id}/groups/{group}", put(add_to_group).delete(remove_from_group))
+        .route("/accounts/{id}/screen-limit", put(set_account_screen_limit))
         .route("/bots", post(create_bot))
         .route("/bots/{id}/key", post(renew_bot_key))
         .route("/messages", post(bot_message))
         .route("/groups", get(groups).post(create_group))
         .route("/groups/{id}", patch(rename_group).delete(delete_group))
+        .route("/groups/{id}/screen-limit", put(set_group_screen_limit))
         .route("/channels", get(channels).post(create_channel))
         .route("/channels/{id}", patch(edit_channel).delete(delete_channel))
         .route("/rules", get(rules).put(set_rule))
@@ -247,10 +251,6 @@ async fn edit_server(
     }
 }
 
-/// What a shared screen may use, in kbit/s.
-const MIN_SCREEN_KBPS: u32 = 500;
-const MAX_SCREEN_KBPS: u32 = 50_000;
-
 /// Everything in the database, to download. Holds password hashes.
 async fn backup(State(server): Shared, user: User) -> Result<Response> {
     user.read(&server, &[Permission::ManageServer], |_| ())?;
@@ -407,6 +407,8 @@ struct AccountInfo {
     fingerprint: Option<String>,
     /// When a profile was last there, in seconds since 1970.
     last_seen: Option<i64>,
+    /// What its screens may use instead of what its groups or the server allow, in kbit/s.
+    screen_kbps: Option<u32>,
 }
 
 async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountInfo>>> {
@@ -420,6 +422,7 @@ async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountI
         bot: a.bot,
         fingerprint: a.fingerprint(),
         last_seen: seen.get(id).copied(),
+        screen_kbps: a.screen_kbps,
     };
     user.read(&server, &needed, |access| Json(access.accounts.iter().map(info).collect()))
 }
@@ -566,14 +569,57 @@ async fn remove_from_group(
 }
 
 #[derive(Deserialize)]
+struct ScreenLimit {
+    /// Missing or null removes the limit, and the one of the groups or the server applies.
+    #[serde(default)]
+    screen_kbps: Option<u32>,
+}
+
+async fn set_account_screen_limit(
+    State(server): Shared,
+    user: User,
+    Path(account_id): Path<AccountId>,
+    Body(ScreenLimit { screen_kbps }): Body<ScreenLimit>,
+) -> Result<StatusCode> {
+    let subject = Subject::Account(account_id);
+    set_screen_limit(&server, user, subject, screen_kbps).await
+}
+
+async fn set_group_screen_limit(
+    State(server): Shared,
+    user: User,
+    Path(group_id): Path<GroupId>,
+    Body(ScreenLimit { screen_kbps }): Body<ScreenLimit>,
+) -> Result<StatusCode> {
+    set_screen_limit(&server, user, Subject::Group(group_id), screen_kbps).await
+}
+
+async fn set_screen_limit(
+    server: &Server,
+    user: User,
+    subject: Subject,
+    screen_kbps: Option<u32>,
+) -> Result<StatusCode> {
+    if server.hub.max_screen_kbps() == 0 {
+        let message = "screens were turned off when the server started";
+        return Err(Refusal { code: ErrorCode::InvalidRequest, message: message.into() });
+    }
+    user.change(server, Change::SetScreenLimit { subject, screen_kbps }).await
+}
+
+#[derive(Deserialize)]
 struct Name {
     name: String,
 }
 
 async fn groups(State(server): Shared, user: User) -> Result<Json<Value>> {
     let needed = [Permission::ManageAccounts, Permission::ManagePermissions];
-    let info = |(id, name): (&GroupId, &String)| json!({ "id": id, "name": name });
-    user.read(&server, &needed, |access| Json(access.groups.iter().map(info).collect()))
+    user.read(&server, &needed, |access| {
+        let info = |(id, name): (&GroupId, &String)| {
+            json!({ "id": id, "name": name, "screen_kbps": access.group_screen_kbps.get(id) })
+        };
+        Json(access.groups.iter().map(info).collect())
+    })
 }
 
 async fn create_group(

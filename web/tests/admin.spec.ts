@@ -152,6 +152,27 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await expect(row(page, "Anna")).toContainText("Friends");
   await picture(page, "4-accounts");
 
+  // Shared screens of a person or a group may use more or less than the server allows.
+  await expect(row(page, "Anna")).toContainText("Default");
+  await row(page, "Anna").getByRole("button", { name: "Screen limit" }).click();
+  await dialog.getByLabel("Most a shared screen may use (Mbit/s)").fill("100");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeVisible(); // The browser refuses more than 50.
+  await dialog.getByLabel("Most a shared screen may use (Mbit/s)").fill("4");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Anna")).toContainText("4 Mbit/s");
+  await open(page, "Groups");
+  await row(page, "Friends").getByRole("button", { name: "Screen limit" }).click();
+  await dialog.getByLabel("Most a shared screen may use (Mbit/s)").fill("25");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Friends")).toContainText("25 Mbit/s");
+  await open(page, "Accounts");
+  await row(page, "Anna").getByRole("button", { name: "Screen limit" }).click();
+  await expect(dialog.getByLabel("Most a shared screen may use (Mbit/s)")).toHaveValue("4");
+  await dialog.getByLabel("Most a shared screen may use (Mbit/s)").fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Anna")).toContainText("Default");
+
   // The last administrator cannot lock everybody out.
   await row(page, "Chef").getByRole("button", { name: "Disable" }).click();
   await expect(page.getByRole("alert")).toContainText("nobody could manage permissions");

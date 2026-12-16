@@ -3,6 +3,7 @@ import { type AuditEntry, type Permission, call, useData } from "../api";
 import { type Text, dateText, durationText, t } from "../i18n";
 import { ErrorNote, Loaded, Page, useAction } from "../ui";
 import { permissionTexts } from "./rules";
+import { screenLimitText } from "./screen_limit";
 
 const PAGE = 50;
 
@@ -36,6 +37,7 @@ function title({ action, details }: AuditEntry): string {
     mute: details.muted ? "Muted" : "Allowed to speak again",
     set_max_users: "Most people at once changed",
     set_max_screen_kbps: "Most a shared screen may use changed",
+    set_screen_limit: "Limit for shared screens changed",
     restore: "Backup restored",
   };
   const text = simple[action];
@@ -62,6 +64,8 @@ function more({ action, details }: AuditEntry): string {
       return String(details.max_users);
     case "set_max_screen_kbps":
       return `${Number(details.max_screen_kbps) / 1000} Mbit/s`;
+    case "set_screen_limit":
+      return screenLimitText(details.screen_kbps as number | null);
     default:
       return "";
   }

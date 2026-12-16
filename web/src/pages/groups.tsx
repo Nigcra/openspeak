@@ -1,11 +1,25 @@
-import { type Account, type Group, call, useData } from "../api";
+import { type Account, type Group, type Me, call, useData } from "../api";
 import { t } from "../i18n";
 import { Dialog, ErrorNote, Loaded, NameField, Page, textOf, useDialog } from "../ui";
+import { ScreenLimitDialog, screenLimitText } from "./screen_limit";
 
-export function Groups() {
+export function Groups({ me }: { me: Me }) {
   const groups = useData<Group[]>("/groups");
   const accounts = useData<Account[]>("/accounts");
   const { open, show, close } = useDialog();
+  const mayLimit = me.permissions.includes("manage_server");
+
+  const limitScreens = (group: Group) =>
+    show(
+      <ScreenLimitDialog
+        title={t("Screens of {name}", { name: group.name })}
+        explanation={t("What the screens of members may use instead of the server's limit. With several groups the highest counts, and a person's own limit comes first.")}
+        path={`/groups/${group.id}/screen-limit`}
+        kbps={group.screen_kbps}
+        onClose={close}
+        onChanged={groups.reload}
+      />,
+    );
 
   const edit = (group?: Group) =>
     show(
@@ -61,6 +75,7 @@ export function Groups() {
                 <tr>
                   <th>{t("Name")}</th>
                   <th>{t("Members")}</th>
+                  <th>{t("Screen")}</th>
                   <th>{t("Actions")}</th>
                 </tr>
               </thead>
@@ -74,11 +89,15 @@ export function Groups() {
                         .map((a) => a.name)
                         .join(", ")}
                     </td>
+                    <td>{screenLimitText(group.screen_kbps)}</td>
                     <td className="actions">
                       <a className="button" href="#permissions"
                         onClick={() => sessionStorage.setItem("subject", `group:${group.id}`)}>
                         {t("Permissions")}
                       </a>
+                      {mayLimit && (
+                        <button onClick={() => limitScreens(group)}>{t("Screen limit")}</button>
+                      )}
                       <button onClick={() => edit(group)}>{t("Rename")}</button>
                       <button onClick={() => remove(group)}>{t("Delete")}</button>
                     </td>

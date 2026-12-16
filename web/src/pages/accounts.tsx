@@ -2,6 +2,7 @@ import { useState } from "react";
 import { type Account, type Group, type Me, call, useData } from "../api";
 import { t } from "../i18n";
 import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { ScreenLimitDialog, screenLimitText } from "./screen_limit";
 
 export function Durations(attributes: { id: string }) {
   return (
@@ -71,7 +72,20 @@ export function Accounts({ me }: { me: Me }) {
   const mayManage = me.permissions.includes("manage_accounts");
   const mayGroup = me.permissions.includes("manage_permissions");
   const mayBan = me.permissions.includes("ban");
+  const mayLimit = me.permissions.includes("manage_server");
   const { reload } = accounts;
+
+  const limitScreens = (account: Account) =>
+    show(
+      <ScreenLimitDialog
+        title={t("Screens of {name}", { name: account.name })}
+        explanation={t("What the screens of this person may use, whatever their groups or the server allow.")}
+        path={`/accounts/${account.id}/screen-limit`}
+        kbps={account.screen_kbps}
+        onClose={close}
+        onChanged={reload}
+      />,
+    );
 
   const create = () =>
     show(
@@ -244,6 +258,7 @@ export function Accounts({ me }: { me: Me }) {
                       <th>{t("Profile")}</th>
                       <th>{t("Groups")}</th>
                       <th>{t("Last seen")}</th>
+                      <th>{t("Screen")}</th>
                       <th>{t("Status")}</th>
                       <th>{t("Actions")}</th>
                     </tr>
@@ -255,10 +270,14 @@ export function Accounts({ me }: { me: Me }) {
                         <td>{account.fingerprint ? <code>{account.fingerprint}</code> : t("Password account")}</td>
                         <td>{account.groups.map((id) => names.get(id)).join(", ")}</td>
                         <td>{seen(account.last_seen)}</td>
+                        <td>{screenLimitText(account.screen_kbps)}</td>
                         <td>{account.disabled ? t("Disabled") : t("Active")}</td>
                         <td className="actions">
                           {mayGroup && (
                             <button onClick={() => changeGroups(account)}>{t("Change groups")}</button>
+                          )}
+                          {mayLimit && (
+                            <button onClick={() => limitScreens(account)}>{t("Screen limit")}</button>
                           )}
                           {mayManage && (
                             <>

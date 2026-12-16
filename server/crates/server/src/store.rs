@@ -19,7 +19,10 @@ use sqlx::postgres::{PgListener, PgPool, PgPoolOptions};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use sqlx::types::Json;
 
-use crate::access::{Access, Account, Ban, GroupId, Rule, StoredChannel, Subject, ip_key};
+use crate::access::{
+    Access, Account, Ban, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, Rule, StoredChannel, Subject,
+    ip_key,
+};
 use crate::refusal::{DENIED, NOT_FOUND, Refusal, refuse};
 use crate::text::valid_name;
 
@@ -274,6 +277,12 @@ pub enum Change {
     },
     SetMaxScreenKbps {
         max_screen_kbps: u32,
+    },
+    /// What the screens of one group or account may use instead of the server's limit.
+    /// `None` removes it.
+    SetScreenLimit {
+        subject: Subject,
+        screen_kbps: Option<u32>,
     },
     /// Only for the audit log of what was restored, see [`Store::restore`].
     Restore {
@@ -718,6 +727,21 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
             invalid("users arrive in the first channel, so it cannot be deleted")
         }
         Change::CreateChannel { parent_id: Some(parent), .. } => nest(access, *parent, 1),
+        Change::SetScreenLimit { subject, screen_kbps } => {
+            let known = match subject {
+                Subject::Group(id) => access.groups.contains_key(id),
+                Subject::Account(id) => access.accounts.contains_key(id),
+                Subject::Everyone => return invalid("the limit for everyone is the server's"),
+            };
+            if !known {
+                Err(NOT_FOUND)
+            } else if screen_kbps.is_some_and(|k| !(MIN_SCREEN_KBPS..=MAX_SCREEN_KBPS).contains(&k))
+            {
+                invalid("a screen may use between 500 and 50000 kbit/s")
+            } else {
+                Ok(())
+            }
+        }
         Change::SetAfk { channel_id, afk: true }
             if access.channels.keys().next() == Some(channel_id) =>
         {
@@ -819,9 +843,10 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Unban { .. } => can(Ban),
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
         Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
-        Change::SetMaxUsers { .. } | Change::SetMaxScreenKbps { .. } | Change::Restore { .. } => {
-            can(ManageServer)
-        }
+        Change::SetMaxUsers { .. }
+        | Change::SetMaxScreenKbps { .. }
+        | Change::SetScreenLimit { .. }
+        | Change::Restore { .. } => can(ManageServer),
     }
 }
 
@@ -841,6 +866,9 @@ fn target(change: &Change, access: &Access) -> String {
         Change::SetMaxUsers { .. } | Change::SetMaxScreenKbps { .. } | Change::Restore { .. } => {
             String::new()
         }
+        Change::SetScreenLimit { subject: Subject::Group(id), .. } => group(id),
+        Change::SetScreenLimit { subject: Subject::Account(id), .. } => account_name(access, *id),
+        Change::SetScreenLimit { subject: Subject::Everyone, .. } => String::new(),
         Change::SetPassword { account_id, .. }
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }

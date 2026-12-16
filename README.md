@@ -128,7 +128,8 @@ openspeak-server --listen 0.0.0.0:9870 --password <secret> --tls-cert cert.pem -
 - A shared screen uses up to 12 Mbit/s, enough for 1440p at 60 frames per second, and the
   server sends that to every watcher. The "Server" page of the web interface changes the limit
   while people are connected; `--max-screen-kbps` sets it at the first start, or without a
-  database, and 0 turns screen sharing off.
+  database, and 0 turns screen sharing off. With a database, groups and single people can get
+  a limit of their own on the "Groups" and "Accounts" pages.
 - People who are away are moved to the channel called AFK. `--afk-channel` chooses another one,
   and `--afk-channel ""` none. With a database it is chosen in the web interface instead.
 - The server can hear and see everything it forwards; there is no end-to-end encryption.

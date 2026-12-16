@@ -70,7 +70,7 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard) |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (the receiver's own limit for its screen; 0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard) |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
@@ -78,7 +78,7 @@ unique regardless of case.
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
 | `user_sharing` | `session_id`, `sharing` |
-| `screen_limit` | `max_screen_kbps`: the new limit for shared screens, never 0. Whether screens can be shared at all stays as `welcome` said |
+| `screen_limit` | `max_screen_kbps`: the new limit for the receiver's own shared screen, never 0; it may differ between people. Whether screens can be shared at all stays as `welcome` said |
 | `watchers` | `session_ids`: who is watching the screen of the receiver, after every change |
 | `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`, `folder`; `token` only for the sender |
 | `file_cancelled` | `offer_id`: it can no longer be accepted |

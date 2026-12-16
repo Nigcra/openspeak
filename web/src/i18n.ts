@@ -326,6 +326,21 @@ const de = {
   "Everyone watching needs this much from the server. 12 is enough for 1440p at 60 frames per second.":
     "So viel braucht jeder Zuschauer vom Server. 12 reichen für 1440p mit 60 Bildern pro Sekunde.",
   "Most a shared screen may use changed": "Höchstwert für geteilte Bildschirme geändert",
+  // Screen limits of groups and accounts
+  Default: "Standard",
+  "{count} Mbit/s": "{count} Mbit/s",
+  Screen: "Bildschirm",
+  "Screen limit": "Bildschirm-Grenze",
+  "Screens of {name}": "Bildschirme von {name}",
+  "What the screens of members may use instead of the server's limit. With several groups the highest counts, and a person's own limit comes first.":
+    "So viel dürfen die Bildschirme der Mitglieder statt der Grenze des Servers nutzen. Bei mehreren Gruppen gilt die höchste, und eine eigene Grenze der Person geht vor.",
+  "What the screens of this person may use, whatever their groups or the server allow.":
+    "So viel dürfen die Bildschirme dieser Person nutzen, egal was ihre Gruppen oder der Server erlauben.",
+  "Empty for the limit of the groups or the server. Applies at once, also to screens being shared.":
+    "Leer für die Grenze der Gruppen oder des Servers. Gilt sofort, auch für Bildschirme, die gerade geteilt werden.",
+  "Limit for shared screens changed": "Grenze für geteilte Bildschirme geändert",
+  "a screen may use between 500 and 50000 kbit/s":
+    "ein Bildschirm darf zwischen 0,5 und 50 Mbit/s nutzen",
 } as const;
 
 export type Text = keyof typeof de;

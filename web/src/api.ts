@@ -51,10 +51,14 @@ export interface Account {
   fingerprint: string | null;
   /// When the profile last came, in seconds since 1970.
   last_seen: number | null;
+  /// What its screens may use in kbit/s, instead of what its groups or the server allow.
+  screen_kbps: number | null;
 }
 export interface Group {
   id: number;
   name: string;
+  /// What the screens of its members may use in kbit/s, instead of the server's limit.
+  screen_kbps: number | null;
 }
 export interface Channel {
   id: number;

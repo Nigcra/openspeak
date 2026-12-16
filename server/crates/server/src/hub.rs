@@ -135,10 +135,6 @@ impl Hub {
             last_offer: 0,
             offers: BTreeMap::new(),
         };
-        let limit = state.max_screen_kbps(max_screen_kbps);
-        if limit != max_screen_kbps {
-            media.set_max_screen_kbps(limit);
-        }
         Self { server_name, max_users, max_screen_kbps, media, relay, state: Mutex::new(state) }
     }
 
@@ -251,7 +247,8 @@ impl Hub {
             messages_until: Instant::now(),
             outbox: outbox.clone(),
         };
-        self.media.set_route(id, state.route(&session));
+        self.media.set_route(id, state.route(&session, self.max_screen_kbps));
+        let max_screen_kbps = state.screen_kbps_of(account_id, self.max_screen_kbps);
         state.sessions.insert(id, session);
 
         let mut users: Vec<_> = state.sessions.values().map(|s| s.user.clone()).collect();
@@ -261,7 +258,7 @@ impl Hub {
             server_name: self.server_name.clone(),
             channels: state.channels(),
             users,
-            max_screen_kbps: state.max_screen_kbps(self.max_screen_kbps),
+            max_screen_kbps,
             files: self.relay.is_some(),
             max_watched: MAX_WATCHED as u32,
             screen_sound: true,
@@ -795,11 +792,27 @@ impl Hub {
         let old = std::mem::replace(&mut state.access, new);
         let access = state.access.clone();
 
-        let limit = state.max_screen_kbps(self.max_screen_kbps);
-        let old_limit = old.max_screen_kbps.unwrap_or(self.max_screen_kbps);
-        if self.max_screen_kbps > 0 && limit != old_limit {
-            self.media.set_max_screen_kbps(limit);
-            self.broadcast(&mut state, &ServerMessage::ScreenLimit { max_screen_kbps: limit });
+        // Each is told their own limit if it changed. The media engine learns it with the routes
+        // below.
+        let configured = self.max_screen_kbps;
+        let old_server = match configured {
+            0 => 0,
+            _ => old.max_screen_kbps.filter(|&k| k > 0).unwrap_or(configured),
+        };
+        let new_server = state.max_screen_kbps(configured);
+        let changed: Vec<_> = state
+            .sessions
+            .iter()
+            .filter_map(|(id, s)| {
+                let account = s.user.account_id;
+                let before = old.screen_kbps(account, old_server);
+                let now = access.screen_kbps(account, new_server);
+                (before != now).then_some((*id, now))
+            })
+            .collect();
+        for (id, max_screen_kbps) in changed {
+            let message = ServerMessage::ScreenLimit { max_screen_kbps };
+            self.send(&mut state, &message, |u| u.session_id == id);
         }
 
         for (id, channel) in &access.channels {
@@ -863,7 +876,7 @@ impl Hub {
 
     fn update_route(&self, state: &State, id: SessionId) {
         if let Some(session) = state.sessions.get(&id) {
-            self.media.set_route(id, state.route(session));
+            self.media.set_route(id, state.route(session, self.max_screen_kbps));
         }
     }
 
@@ -1086,7 +1099,12 @@ impl State {
             .is_some_and(|s| self.access.can(s.user.account_id, permission, place))
     }
 
-    fn route(&self, session: &Session) -> Route {
+    /// What a screen of this account may use; 0 if screens are turned off.
+    fn screen_kbps_of(&self, account: Option<AccountId>, configured: u32) -> u32 {
+        self.access.screen_kbps(account, self.max_screen_kbps(configured))
+    }
+
+    fn route(&self, session: &Session, configured_screen_kbps: u32) -> Route {
         let user = &session.user;
         let can = |permission, channel: Option<ChannelId>| {
             let place = channel.and_then(|id| place_of(&self.temporary, id));
@@ -1108,6 +1126,7 @@ impl State {
             screen_sound: user.sharing && !user.silenced,
             watching: session.watching.clone(),
             hear_screens: session.watch_sound && !user.deafened,
+            screen_kbps: self.screen_kbps_of(user.account_id, configured_screen_kbps),
         }
     }
 }
