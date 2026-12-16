@@ -9,6 +9,7 @@
 #include <vector>
 
 class QHBoxLayout;
+class QLabel;
 class QTimer;
 class QToolButton;
 
@@ -40,6 +41,8 @@ public:
     /// How the screen comes, shown in the bar, such as "VP9 (processor)".
     void setCodec(std::uint32_t sharer, const QString& codec);
     QString codec(std::uint32_t sharer) const;
+    /// What the bar says about the pictures of a screen, such as "2560 × 1440 · 60 FPS".
+    QString pictureInfo(std::uint32_t sharer) const;
     int volume(std::uint32_t sharer) const;
     bool muted(std::uint32_t sharer) const;
     /// The screen shown large with the others small below it, or nothing while all are the same size.
@@ -95,6 +98,16 @@ private:
     /// Back to all the same size; shown on the large screen for a while after the mouse moved.
     QToolButton* back_;
     QTimer* backTimer_;
+    /// Size and pictures a second of each screen, as shown in the bar.
+    struct Rate {
+        QSize size;
+        int pictures = 0;  ///< Since the last count.
+        int perSecond = 0;
+    };
+    std::map<std::uint32_t, Rate> rates_;
+    std::map<std::uint32_t, QLabel*> infoLabels_;
+    QTimer* rateTimer_;
+    void showRates();
     bool sized_ = false;
 };
 

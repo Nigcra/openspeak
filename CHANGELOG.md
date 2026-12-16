@@ -3,6 +3,12 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.9
+
+- **Auflösung und FPS:** Wer zuschaut, sieht in der Leiste unter dem Bild, wie groß die Bilder
+  ankommen und wie viele pro Sekunde, zum Beispiel „2560 × 1440 · 60 FPS“.
+- **Behoben:** Mit einem zweiten Stream verschwand die Leiste mit Lautstärke und Ton-aus-Knopf.
+
 ## 0.1.8
 
 - **Zurück-Knopf:** In der Ansicht mit einem großen Stream gibt es oben links „← Alle anzeigen“.

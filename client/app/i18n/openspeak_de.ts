@@ -687,6 +687,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Wie die Bilder dieses Bildschirms kodiert werden</translation>
     </message>
     <message>
+        <source>Size of the pictures as they arrive, and how many come each second</source>
+        <translation>Größe der Bilder, wie sie ankommen, und wie viele pro Sekunde kommen</translation>
+    </message>
+    <message>
+        <source>%1 × %2 · %3 FPS</source>
+        <translation>%1 × %2 · %3 FPS</translation>
+    </message>
+    <message>
         <source>Screen of %1 (F11: full screen)</source>
         <translation>Bildschirm von %1 (F11: Vollbild)</translation>
     </message>

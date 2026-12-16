@@ -49,6 +49,14 @@ ScreenWindow::ScreenWindow() {
         "QToolButton:hover { background: rgba(60, 60, 60, 220); }"));
     back_->hide();
     connect(back_, &QToolButton::clicked, this, [this] { showLarge(std::nullopt); });
+    rateTimer_ = new QTimer{this};
+    rateTimer_->setInterval(1000);
+    connect(rateTimer_, &QTimer::timeout, this, [this] {
+        for (auto& [sharer, rate] : rates_)
+            rate.perSecond = std::exchange(rate.pictures, 0);
+        showRates();
+    });
+    rateTimer_->start();
     backTimer_ = new QTimer{this};
     backTimer_->setSingleShot(true);
     backTimer_->setInterval(2000);
@@ -88,6 +96,7 @@ QRect ScreenWindow::area() const {
 }
 
 void ScreenWindow::buildBar() {
+    infoLabels_.clear();
     while (auto* item = barLayout_->takeAt(0)) {
         delete item->widget();
         delete item;
@@ -140,11 +149,35 @@ void ScreenWindow::buildBar() {
             label->setToolTip(tr("How the pictures of this screen are encoded"));
             barLayout_->addWidget(label);
         }
+        auto* info = new QLabel;
+        info->setObjectName("screenInfo");
+        info->setToolTip(tr("Size of the pictures as they arrive, and how many come each second"));
+        infoLabels_[sharer] = info;
+        barLayout_->addWidget(info);
         barLayout_->addSpacing(12);
     }
     barLayout_->addStretch();
-    bar_->adjustSize();
-    bar_->setGeometry(0, height() - bar_->sizeHint().height(), width(), bar_->sizeHint().height());
+    // Shown now, not later: hidden ones do not count for the height, and the window may already be
+    // open, without a resize to come that would fix it.
+    for (int i = 0; i < barLayout_->count(); ++i)
+        if (auto* widget = barLayout_->itemAt(i)->widget())
+            widget->show();
+    barLayout_->activate();
+    const int barHeight = bar_->sizeHint().height();
+    bar_->setGeometry(0, height() - barHeight, width(), barHeight);
+    update();
+}
+
+QString ScreenWindow::pictureInfo(std::uint32_t sharer) const {
+    const auto it = rates_.find(sharer);
+    if (it == rates_.end() || it->second.size.isEmpty())
+        return {};
+    return tr("%1 × %2 · %3 FPS").arg(it->second.size.width()).arg(it->second.size.height()).arg(it->second.perSecond);
+}
+
+void ScreenWindow::showRates() {
+    for (const auto& [sharer, label] : infoLabels_)
+        label->setText(pictureInfo(sharer));
 }
 
 void ScreenWindow::setCodec(std::uint32_t sharer, const QString& codec) {
@@ -193,6 +226,7 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
     }
     const bool wasEmpty = screens_.empty();
     screens_ = screens;
+    std::erase_if(rates_, [this](const auto& rate) { return !shows(rate.first); });
     pictures_ = std::move(pictures);
     together_ = together;
     if (large_ && (!shows(*large_) || screens_.size() < 2)) {
@@ -223,6 +257,12 @@ void ScreenWindow::setPicture(std::uint32_t sharer, const QImage& picture) {
     if (it == screens_.end())
         return;
     pictures_[it - screens_.begin()] = picture;
+    auto& rate = rates_[sharer];
+    ++rate.pictures;
+    if (rate.size != picture.size()) {
+        rate.size = picture.size();
+        showRates();
+    }
     if (!sized_ && screens_.size() == 1 && !isFullScreen() && !isMaximized()) {
         sized_ = true;
         // As large as the picture, if there is room.

@@ -1220,6 +1220,12 @@ private Q_SLOTS:
         QTRY_COMPARE(a.get<QLabel>("shareCodec")->text(), vp9);
         auto* codec = b.screenWindow().findChild<QLabel*>(QStringLiteral("screenCodec"));
         QVERIFY(codec);
+        // Next to it, how large the pictures are and how many come each second.
+        auto* info = b.screenWindow().findChild<QLabel*>(QStringLiteral("screenInfo"));
+        QVERIFY(info);
+        QTRY_VERIFY_WITH_TIMEOUT((present(), info->text().startsWith(QStringLiteral("1280 × 720 · ")) &&
+                                             !info->text().endsWith(QStringLiteral(" 0 FPS"))),
+                                 5000);
         QCOMPARE(codec->text(), QCoreApplication::translate("openspeak::app::MainWindow", "VP9 (processor)"));
         picture(a, QStringLiteral("23-sharing"));
         picture(b.screenWindow(), QStringLiteral("24-screen"));
@@ -1311,6 +1317,15 @@ private Q_SLOTS:
                                  15000);
         const auto tiles = c.screenWindow().tiles();
         QVERIFY(!tiles[0].intersects(tiles[1]));
+        // The sound of both can be set, below the pictures, also when the window was open already.
+        const auto mutes = c.screenWindow().findChildren<QToolButton*>(QStringLiteral("screenMute"));
+        QCOMPARE(mutes.size(), 2);
+        auto* bar = c.screenWindow().findChild<QWidget*>(QStringLiteral("volumeBar"));
+        for (auto* mute : mutes) {
+            QVERIFY(mute->isVisible());
+            QVERIFY(bar->height() >= mute->height());
+        }
+        QVERIFY(tiles[0].bottom() < bar->y());
         QTRY_VERIFY(a.connection().watchers().contains(c.connection().self()->sessionId) &&
                     b.connection().watchers().contains(c.connection().self()->sessionId));
         picture(c.screenWindow(), QStringLiteral("27-two-screens"));
