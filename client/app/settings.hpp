@@ -62,6 +62,7 @@ struct Settings {
     int uploads = 3;       ///< Files that go out at once; the others wait.
     int downloads = 3;     ///< Files that come in at once.
     bool checkUpdates = true;
+    bool installUpdates = false;  ///< Downloaded updates are installed on quitting, unasked.
     QString skippedVersion;  ///< Not offered again.
 
     /// Short sounds for what happens, at this share of the output volume; 0 for none.

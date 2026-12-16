@@ -263,7 +263,7 @@ async fn moderators_throw_out_guests_but_not_admins(kind: Kind) {
 
     moderator.ws.send(&kick(guest.id)).await;
     let kicked = |m| match m {
-        ServerMessage::Error { code, message } => Some((code, message)),
+        ServerMessage::Error { code, message, .. } => Some((code, message)),
         _ => None,
     };
     assert_eq!(guest.ws.recv_until(kicked).await, (ErrorCode::Kicked, "tooloud".into()));

@@ -944,6 +944,7 @@ impl Hub {
             let _ = session.outbox.try_send(ServerMessage::Error {
                 code: reason.code,
                 message: reason.message.into_owned(),
+                client: None,
             });
         }
         self.drop_session(state, id);

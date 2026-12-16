@@ -30,6 +30,7 @@ namespace {
 constexpr auto kSource = "https://api.github.com/repos/bonkersGER/openspeak/releases/latest";
 constexpr qint64 kMaxAnswer = 1024 * 1024;
 constexpr qint64 kMaxInstaller = 512 * 1024 * 1024;
+constexpr qsizetype kMaxNotes = 20000;
 constexpr int kTimeoutMs = 30000;
 
 QDir downloads() {
@@ -88,6 +89,7 @@ std::optional<Release> parseRelease(const QByteArray& json) {
     const QUrl page{object.value(QLatin1StringView{"html_url"}).toString()};
     if (page.scheme() == QLatin1StringView{"https"})
         release.page = page;
+    release.notes = object.value(QLatin1StringView{"body"}).toString().left(kMaxNotes).trimmed();
     static const QRegularExpression installer{QStringLiteral(R"(^OpenSpeak-Setup-[0-9.]+\.exe$)")};
     static const QRegularExpression digest{QStringLiteral(R"(^sha256:([0-9a-fA-F]{64})$)")};
     for (const auto& value : object.value(QLatin1StringView{"assets"}).toArray()) {

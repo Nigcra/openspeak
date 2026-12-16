@@ -118,6 +118,7 @@ private:
     QSpinBox* downloads_;
     QComboBox* encoding_;
     QCheckBox* checkUpdates_;
+    QCheckBox* installUpdates_;
     QLabel* updateStatus_;
     QLabel* profile_;
     QPushButton* exportProfile_;

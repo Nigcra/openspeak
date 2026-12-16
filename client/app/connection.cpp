@@ -1,6 +1,7 @@
 #include "app/connection.hpp"
 
 #include "app/chat.hpp"
+#include "app/updates.hpp"
 
 #include <QSettings>
 #include <QDir>
@@ -913,9 +914,20 @@ void Connection::onClosed(const Closed& closed) {
     stop();
     setState(State::Offline);
     Q_EMIT this->closed(reason);
+    const auto client = QString::fromStdString(closed.client);
+    if (isNewer(client, QStringLiteral(OPENSPEAK_VERSION)))
+        Q_EMIT updateNeeded(client);
 }
 
 QString Connection::explain(const Closed& closed) const {
+    // Servers that turn away a client of another version say which one they need.
+    const auto client = QString::fromStdString(closed.client);
+    if (!client.isEmpty() && (closed.reason == CloseReason::ProtocolMismatch || closed.code == "unsupported_version" ||
+                              closed.code == "profile_required")) {
+        if (isNewer(client, QStringLiteral(OPENSPEAK_VERSION)))
+            return tr("This server needs OpenSpeak %1 or newer. You have %2.").arg(client, QStringLiteral(OPENSPEAK_VERSION));
+        return tr("This server is older than your OpenSpeak. Whoever runs it has to update it.");
+    }
     switch (closed.reason) {
     case CloseReason::Refused:
         return describe(closed.code, closed.message);

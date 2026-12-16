@@ -19,9 +19,9 @@ AppVerName=OpenSpeak {#Version}
 AppPublisher=OpenSpeak
 VersionInfoVersion={#Version}.0
 VersionInfoProductName=OpenSpeak
-; For all users by default, which needs administrator rights and allows the firewall rule.
-; "Only for me" needs neither.
-PrivilegesRequired=admin
+; Only for the current user by default, so that updates need no administrator rights. "For all
+; users" needs them and adds the firewall rule. Updates keep what the first installation chose.
+PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
 DefaultDirName={autopf}\OpenSpeak
 DisableProgramGroupPage=yes

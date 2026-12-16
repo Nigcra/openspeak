@@ -106,6 +106,7 @@ Settings Settings::load() {
     s.uploads = number("files/uploads", s.uploads, 1, 10);
     s.downloads = number("files/downloads", s.downloads, 1, 10);
     s.checkUpdates = flag("updates/check", true);
+    s.installUpdates = flag("updates/install", false);
     s.skippedVersion = text("updates/skipped", QString{});
     s.muteCode = number("keys/muteCode", 0, 0, 0xffff);
     s.muteName = text("keys/muteName");
@@ -168,6 +169,7 @@ void Settings::save() const {
     set("files/uploads", uploads);
     set("files/downloads", downloads);
     set("updates/check", checkUpdates);
+    set("updates/install", installUpdates);
     set("updates/skipped", skippedVersion);
     set("keys/muteCode", muteCode);
     set("keys/muteName", muteName);

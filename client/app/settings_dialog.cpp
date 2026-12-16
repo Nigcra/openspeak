@@ -332,6 +332,11 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     checkUpdates_->setChecked(settings.checkUpdates);
     checkUpdates_->setToolTip(tr("Asks GitHub once a day whether there is a new version. Nothing else is sent."));
     connect(checkUpdates_, &QCheckBox::toggled, this, &SettingsDialog::collect);
+    installUpdates_ = new QCheckBox{tr("Install updates when OpenSpeak is closed, without asking")};
+    installUpdates_->setObjectName("installUpdates");
+    installUpdates_->setChecked(settings.installUpdates);
+    installUpdates_->setToolTip(tr("New versions are downloaded in the background either way."));
+    connect(installUpdates_, &QCheckBox::toggled, this, &SettingsDialog::collect);
     auto* checkNow = new QPushButton{tr("Check now")};
     checkNow->setObjectName("checkNow");
     connect(checkNow, &QPushButton::clicked, this, [this] {
@@ -345,10 +350,12 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     checkRow->addWidget(checkNow);
     checkRow->addWidget(updateStatus_, 1);
     updatesLayout->addWidget(checkUpdates_);
+    updatesLayout->addWidget(installUpdates_);
     updatesLayout->addLayout(checkRow);
     if (updatesForbidden()) {
         checkUpdates_->setEnabled(false);
         checkUpdates_->setChecked(false);
+        installUpdates_->setEnabled(false);
         checkNow->setEnabled(false);
         updateStatus_->setText(tr("Turned off for this computer at installation."));
     }
@@ -445,6 +452,8 @@ void SettingsDialog::collect() {
     settings_.screenHardware = encoding_->currentData().toBool();
     if (checkUpdates_->isEnabled())
         settings_.checkUpdates = checkUpdates_->isChecked();
+    if (installUpdates_->isEnabled())
+        settings_.installUpdates = installUpdates_->isChecked();
     updateMode();
     Q_EMIT changed(settings_);
 }

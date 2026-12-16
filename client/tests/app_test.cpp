@@ -148,7 +148,8 @@ struct FakeWeb : QTcpServer {
         const auto hash =
             announced.isEmpty() ? QCryptographicHash::hash(installer, QCryptographicHash::Sha256) : announced;
         const auto release = QString::fromUtf8(json(
-            "{'tag_name': 'v%1', 'html_url': 'https://example.org/v%1', 'assets': [{'name': '%2', "
+            "{'tag_name': 'v%1', 'html_url': 'https://example.org/v%1', 'body': '- **Schneller** als vorher', "
+            "'assets': [{'name': '%2', "
             "'size': %3, 'browser_download_url': '%4', 'digest': 'sha256:%5'}]}"));
         files[QStringLiteral("/latest")] = {
             200, release.arg(version, name)
@@ -733,12 +734,13 @@ private Q_SLOTS:
         const auto release = [](const QByteArray& text) { return parseRelease(text); };
         const auto full = release(json(
             "{'tag_name': 'v0.2.0', 'html_url': 'https://github.com/x/y/releases/tag/v0.2.0', "
-            "'assets': [{'name': 'notes.txt'}, {'name': 'OpenSpeak-Setup-0.2.0.exe', 'size': 100, "
+            "'body': '\\n- Neu\\n', 'assets': [{'name': 'notes.txt'}, {'name': 'OpenSpeak-Setup-0.2.0.exe', 'size': 100, "
             "'browser_download_url': 'https://github.com/x/y/releases/download/v0.2.0/OpenSpeak-Setup-0.2.0.exe', "
             "'digest': 'sha256:a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'}]}"));
         QVERIFY(full);
         QCOMPARE(full->version, QStringLiteral("0.2.0"));
         QCOMPARE(full->size, 100);
+        QCOMPARE(full->notes, QStringLiteral("- Neu"));
         QCOMPARE(full->sha256.toHex(), QByteArray{"a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"});
         QVERIFY(full->installer.toString().endsWith(QStringLiteral("OpenSpeak-Setup-0.2.0.exe")));
         // Without a checksum, or from an unencrypted address elsewhere, only the page is offered.
@@ -774,10 +776,13 @@ private Q_SLOTS:
         auto* bar = w.get<QWidget>("updateBar");
         QVERIFY(!bar->isVisible());
 
+        // Fetched in the background, and offered once it is here and checked.
         w.checkForUpdates(false);
         QTRY_VERIFY(bar->isVisible());
         QCOMPARE(web.userAgent, QByteArray{"OpenSpeak/" OPENSPEAK_VERSION});
-        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("OpenSpeak 9.0.0")));
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("OpenSpeak 9.0.0 is ready")));
+        QVERIFY(w.get<QPushButton>("updateOnQuit")->isVisible());
+        QVERIFY(w.get<QPushButton>("updateNotes")->isVisible());
         picture(w, QStringLiteral("27-update"));
 
         // A skipped version comes back only when asked for.
@@ -792,26 +797,67 @@ private Q_SLOTS:
         w.checkForUpdates(true);
         QTRY_VERIFY(bar->isVisible());
 
-        // Downloaded, checked and started.
+        // Started at once, and OpenSpeak comes back afterwards.
         QString started;
-        w.setInstaller([&](const QString& path) {
+        bool restart = false;
+        w.setInstaller([&](const QString& path, bool again) {
             started = path;
+            restart = again;
             return true;
         });
         w.get<QPushButton>("updateNow")->click();
         QTRY_VERIFY(!started.isEmpty());
+        QVERIFY(restart);
         QVERIFY(started.endsWith(QStringLiteral("OpenSpeak-Setup-9.0.0.exe")));
         QFile file{started};
         QVERIFY(file.open(QIODevice::ReadOnly));
         QVERIFY(file.readAll() == installer);
         file.close();
+
+        // Or when OpenSpeak is closed, quietly. Nothing happens on quitting unless asked for.
+        started.clear();
+        w.installOnQuit();
+        QVERIFY(started.isEmpty());
+        w.get<QPushButton>("updateOnQuit")->click();
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("when you close")));
+        QVERIFY(!w.get<QPushButton>("updateOnQuit")->isVisible());
+        w.installOnQuit();
+        QVERIFY(started.endsWith(QStringLiteral("OpenSpeak-Setup-9.0.0.exe")));
+        QVERIFY(!restart);
         QFile::remove(started);
 
         // An installer that cannot be started stays offered.
-        w.setInstaller([](const QString&) { return false; });
+        w.setInstaller([](const QString&, bool) { return false; });
         w.get<QPushButton>("updateNow")->click();
         QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("could not be installed")));
         QVERIFY(bar->isVisible());
+    }
+
+    void serversAskForUpdates() {
+        if (!updatesSupported())
+            QSKIP("only the Windows client updates itself");
+        FakeWeb web;
+        web.publish(QStringLiteral("9.0.0"), QByteArray(1024, 'x'));
+        qputenv("OPENSPEAK_UPDATE_URL", web.url(QStringLiteral("/latest")).toUtf8());
+        Window w;
+        qunsetenv("OPENSPEAK_UPDATE_URL");
+        QSettings{}.setValue(QStringLiteral("updates/skipped"), QStringLiteral("9.0.0"));
+
+        // A server that needs a newer client says which; the update comes even if it was skipped.
+        auto& connection = w.connection();
+        QSignalSpy closed{&connection, &Connection::closed};
+        QSignalSpy needed{&connection, &Connection::updateNeeded};
+        connection.closeForTest({CloseReason::ProtocolMismatch, {}, {}, "9.0.0"});
+        QCOMPARE(closed.size(), 1);
+        QVERIFY(closed.first().first().toString().contains(QStringLiteral("needs OpenSpeak 9.0.0 or newer")));
+        QCOMPARE(needed.size(), 1);
+        QTRY_VERIFY(w.get<QWidget>("updateBar")->isVisible());
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("9.0.0")));
+
+        // A server older than the client cannot be helped by an update here.
+        connection.closeForTest({CloseReason::Refused, "unsupported_version", {}, "0.0.1"});
+        QVERIFY(closed.last().first().toString().contains(QStringLiteral("older than your OpenSpeak")));
+        QCOMPARE(needed.size(), 1);
     }
 
     void changedInstallersAreRefused() {

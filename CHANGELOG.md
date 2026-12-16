@@ -3,6 +3,18 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.5
+
+- **Einfachere Updates:** Neue Versionen kommen im Hintergrund. Du installierst sie sofort oder
+  mit „Beim Beenden installieren“, wenn du OpenSpeak schließt. Wer will, lässt das in den
+  Einstellungen immer ohne Nachfrage geschehen.
+- **Ohne Adminrechte:** Neue Installationen sind standardmäßig nur für dich, dann fragt Windows
+  bei Updates nicht mehr nach. „Für alle Benutzer“ geht weiterhin.
+- **Zu alter Client:** Braucht ein Server eine neuere Version, sagt OpenSpeak das und bietet das
+  Update gleich an.
+- **„Was ist neu?“** zeigt diese Liste direkt in OpenSpeak.
+- Der Channelbaum ist weniger eingerückt.
+
 ## 0.1.4
 
 - **Beitreten per Link:** Ein Link wie `openspeak://chat.example.org` öffnet OpenSpeak und

@@ -112,6 +112,11 @@ the user stays where they are), `kicked`, `banned`,
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
 their own. Their `message` is the reason given by the moderator and may be empty.
 
+With `unsupported_version` and `profile_required`, `error` also carries `client`: the oldest
+OpenSpeak client that speaks this server's protocol, like `"0.1.1"`. A client reads it even when
+`v` is not its own, so it can say "this server needs OpenSpeak 0.1.1 or newer" and offer an update,
+or, if it is newer than that, that the server is the old one.
+
 ## Text messages
 
 Senders receive their own messages as well, which confirms the delivery. The text is plain: clients

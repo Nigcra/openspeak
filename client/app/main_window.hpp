@@ -53,8 +53,11 @@ public:
     /// Asks whether there is a newer version. Only a check that was `asked` for reports failures
     /// and offers a version that was skipped.
     void checkForUpdates(bool asked);
-    /// What starts a downloaded installer and ends the program; tests replace it. True if it started.
-    void setInstaller(std::function<bool(const QString& path)> install) { install_ = std::move(install); }
+    /// What starts a downloaded installer; tests replace it. True if it started. With `restart`,
+    /// it also ends the program, and the installer starts it again afterwards.
+    void setInstaller(std::function<bool(const QString& path, bool restart)> install) { install_ = std::move(install); }
+    /// When the program ends: installs an update that is waiting for that.
+    void installOnQuit();
     /// After a crash: offers to open the folder with the `reports`, if there are any.
     void askAboutCrashes(const QStringList& reports);
     /// Who we are on servers. Tests give every window one of its own.
@@ -102,12 +105,15 @@ private:
     Updates updates_;
     QTimer updateTimer_;
     std::optional<Release> offered_;
-    QString installer_;  ///< Downloaded and checked.
-    std::function<bool(const QString&)> install_;
+    QString installer_;    ///< Downloaded and checked.
+    bool installNow_ = false;    ///< Installs as soon as the download is done.
+    bool installOnQuit_ = false;
+    std::function<bool(const QString&, bool)> install_;
     QWidget* updateBar_;
     QLabel* updateText_;
     QProgressBar* updateProgress_;
     QPushButton* updateNow_;
+    QPushButton* updateOnQuit_;
     QPushButton* updateNotes_;
     QPushButton* updateLater_;
     QPushButton* updateSkip_;

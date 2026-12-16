@@ -47,6 +47,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       updateText_{new QLabel},
       updateProgress_{new QProgressBar},
       updateNow_{new QPushButton},
+      updateOnQuit_{new QPushButton{tr("Install when closing")}},
       updateNotes_{new QPushButton{tr("What is new?")}},
       updateLater_{new QPushButton},
       updateSkip_{new QPushButton{tr("Skip this version")}} {
@@ -59,6 +60,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     updateText_->setWordWrap(true);
     updateProgress_->setTextVisible(false);
     updateNow_->setObjectName("updateNow");
+    updateOnQuit_->setObjectName("updateOnQuit");
     updateNotes_->setObjectName("updateNotes");
     updateLater_->setObjectName("updateLater");
     updateSkip_->setObjectName("updateSkip");
@@ -66,7 +68,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     barLayout->addWidget(updateText_);
     barLayout->addWidget(updateProgress_);
     auto* barButtons = new QHBoxLayout;
-    for (auto* button : {updateNow_, updateNotes_, updateLater_, updateSkip_})
+    for (auto* button : {updateNow_, updateOnQuit_, updateNotes_, updateLater_, updateSkip_})
         barButtons->addWidget(button);
     barButtons->addStretch();
     barLayout->addLayout(barButtons);
@@ -161,16 +163,25 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         checkForUpdates(false);
     });
     connect(&updates_, &Updates::available, this, &MainWindow::offerUpdate);
+    // A server that needs a newer version: fetch it right away, even if it was skipped.
+    connect(&connection_, &Connection::updateNeeded, this, [this] { checkForUpdates(true); });
     connect(&updates_, &Updates::progress, this, [this](qint64 bytes, qint64 total) {
         updateProgress_->setRange(0, 1000);
         updateProgress_->setValue(total > 0 ? static_cast<int>(bytes * 1000 / total) : 0);
     });
     connect(&updates_, &Updates::downloaded, this, [this](const QString& path) {
         installer_ = path;
-        installUpdate();
+        if (settings_.installUpdates)
+            installOnQuit_ = true;
+        if (std::exchange(installNow_, false))
+            installUpdate();
+        else
+            showUpdate(UpdateStep::Ready);
     });
-    connect(&updates_, &Updates::downloadFailed, this,
-            [this](const QString& reason) { showUpdate(UpdateStep::Failed, reason); });
+    connect(&updates_, &Updates::downloadFailed, this, [this](const QString& reason) {
+        installNow_ = false;
+        showUpdate(UpdateStep::Failed, reason);
+    });
     connect(updateNow_, &QPushButton::clicked, this, [this] {
         if (!offered_)
             return;
@@ -179,16 +190,35 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         } else if (offered_->installer.isEmpty()) {
             QDesktopServices::openUrl(offered_->page);
         } else {
+            installNow_ = true;
             showUpdate(UpdateStep::Downloading);
-            updates_.download(*offered_);
+            if (!updates_.downloading())
+                updates_.download(*offered_);
         }
     });
+    connect(updateOnQuit_, &QPushButton::clicked, this, [this] {
+        installOnQuit_ = true;
+        showUpdate(UpdateStep::Ready);
+    });
     connect(updateNotes_, &QPushButton::clicked, this, [this] {
-        if (offered_)
+        if (!offered_)
+            return;
+        if (offered_->notes.isEmpty()) {
             QDesktopServices::openUrl(offered_->page);
+            return;
+        }
+        QMessageBox box{QMessageBox::Information, tr("New in OpenSpeak %1").arg(offered_->version),
+                        offered_->notes, QMessageBox::Close, this};
+        box.setObjectName("updateNotesBox");
+        box.setTextFormat(Qt::MarkdownText);
+        box.exec();
     });
     connect(updateLater_, &QPushButton::clicked, this, [this] {
-        updates_.cancelDownload();
+        // A download that runs on its own may finish; one that was asked for stops.
+        if (installer_.isEmpty()) {
+            updates_.cancelDownload();
+            installNow_ = false;
+        }
         showUpdate(UpdateStep::Hidden);
     });
     connect(updateSkip_, &QPushButton::clicked, this, [this] {
@@ -198,16 +228,21 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         }
         showUpdate(UpdateStep::Hidden);
     });
-    install_ = [](const QString& path) {
+    install_ = [](const QString& path, bool restart) {
         // The installer remembers whether it was for everybody and asks for the rights it needs,
-        // closes what is still running, and starts OpenSpeak again.
-        if (!QProcess::startDetached(path, {QStringLiteral("/SILENT"), QStringLiteral("/SUPPRESSMSGBOXES"),
-                                            QStringLiteral("/NORESTART"), QStringLiteral("/CLOSEAPPLICATIONS"),
-                                            QStringLiteral("/RESTARTAPP")}))
+        // and closes what is still running. Started on quitting, it shows nothing.
+        QStringList arguments{restart ? QStringLiteral("/SILENT") : QStringLiteral("/VERYSILENT"),
+                              QStringLiteral("/SUPPRESSMSGBOXES"), QStringLiteral("/NORESTART"),
+                              QStringLiteral("/CLOSEAPPLICATIONS")};
+        if (restart)
+            arguments << QStringLiteral("/RESTARTAPP");
+        if (!QProcess::startDetached(path, arguments))
             return false;
-        QTimer::singleShot(0, qApp, &QApplication::quit);
+        if (restart)
+            QTimer::singleShot(0, qApp, &QApplication::quit);
         return true;
     };
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::installOnQuit);
     applySettings(settings_);
     showState();
 }
@@ -459,14 +494,36 @@ void MainWindow::offerUpdate(const Release& release, bool asked) {
         return;
     // What is already on its way stays.
     if (offered_ && offered_->version == release.version) {
-        if (!installer_.isEmpty())
+        if (!installer_.isEmpty()) {
             showUpdate(UpdateStep::Ready);
-        if (updates_.downloading() || !installer_.isEmpty())
             return;
+        }
+        if (updates_.downloading()) {
+            if (asked)
+                showUpdate(UpdateStep::Downloading);
+            return;
+        }
     }
     offered_ = release;
     installer_.clear();
-    showUpdate(UpdateStep::Offered);
+    installNow_ = false;
+    installOnQuit_ = false;
+    if (release.installer.isEmpty()) {
+        showUpdate(UpdateStep::Offered);
+        return;
+    }
+    // Comes in the background, and is offered once it is here. Asked for, it shows how far it is.
+    if (asked)
+        showUpdate(UpdateStep::Downloading);
+    updates_.download(release);
+}
+
+void MainWindow::installOnQuit() {
+    if (!installOnQuit_ || installer_.isEmpty() || !offered_)
+        return;
+    installOnQuit_ = false;
+    log::info("installing OpenSpeak " + offered_->version.toStdString() + " on quitting");
+    install_(installer_, false);
 }
 
 void MainWindow::installUpdate() {
@@ -481,7 +538,7 @@ void MainWindow::installUpdate() {
         }
     }
     log::info("starting the installer of OpenSpeak " + offered_->version.toStdString());
-    if (!install_(installer_))
+    if (!install_(installer_, true))
         showUpdate(UpdateStep::Failed, tr("the installer could not be started"));
 }
 
@@ -492,8 +549,9 @@ void MainWindow::showUpdate(UpdateStep step, const QString& reason) {
     const auto version = offered_->version;
     updateProgress_->setVisible(step == UpdateStep::Downloading);
     updateNow_->setVisible(step != UpdateStep::Downloading);
-    updateNotes_->setVisible(!offered_->page.isEmpty());
-    updateSkip_->setVisible(step == UpdateStep::Offered);
+    updateOnQuit_->setVisible(step == UpdateStep::Ready && !installOnQuit_);
+    updateNotes_->setVisible(!offered_->page.isEmpty() || !offered_->notes.isEmpty());
+    updateSkip_->setVisible((step == UpdateStep::Offered || step == UpdateStep::Ready) && !installOnQuit_);
     updateLater_->setText(step == UpdateStep::Downloading ? tr("Cancel") : tr("Later"));
     switch (step) {
     case UpdateStep::Hidden:
@@ -507,7 +565,9 @@ void MainWindow::showUpdate(UpdateStep step, const QString& reason) {
         updateProgress_->setRange(0, 0);
         break;
     case UpdateStep::Ready:
-        updateText_->setText(tr("OpenSpeak %1 is ready to be installed.").arg(version));
+        updateText_->setText(installOnQuit_ ? tr("OpenSpeak %1 is installed when you close OpenSpeak.").arg(version)
+                                            : tr("OpenSpeak %1 is ready to be installed. You have %2.")
+                                                  .arg(version, QStringLiteral(OPENSPEAK_VERSION)));
         updateNow_->setText(tr("Install now"));
         break;
     case UpdateStep::Failed:

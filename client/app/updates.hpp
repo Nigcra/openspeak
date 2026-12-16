@@ -20,6 +20,7 @@ namespace openspeak::app {
 struct Release {
     QString version;     ///< "1.2.3"
     QUrl page;           ///< What is new, for the browser.
+    QString notes;       ///< What is new, in Markdown. May be empty.
     QUrl installer;      ///< Empty if there is none that can be checked.
     QByteArray sha256;   ///< Of the installer.
     qint64 size = 0;     ///< Of the installer.

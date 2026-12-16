@@ -430,6 +430,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Die Versionen von Server und Programm passen nicht zusammen.</translation>
     </message>
     <message>
+        <source>This server needs OpenSpeak %1 or newer. You have %2.</source>
+        <translation>Dieser Server braucht OpenSpeak %1 oder neuer. Du hast %2.</translation>
+    </message>
+    <message>
+        <source>This server is older than your OpenSpeak. Whoever runs it has to update it.</source>
+        <translation>Dieser Server ist älter als dein OpenSpeak. Wer ihn betreibt, muss ihn aktualisieren.</translation>
+    </message>
+    <message>
         <source>The server cannot be reached. Check the address, and whether the server is running.</source>
         <translation>Der Server ist nicht erreichbar. Prüfe die Adresse und ob der Server läuft.</translation>
     </message>
@@ -479,6 +487,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 <context>
     <name>openspeak::app::MainWindow</name>
     <message>
+        <source>Install when closing</source>
+        <translation>Beim Beenden installieren</translation>
+    </message>
+    <message>
         <source>What is new?</source>
         <translation>Was ist neu?</translation>
     </message>
@@ -509,6 +521,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>You are back</source>
         <translation>Du bist wieder da</translation>
+    </message>
+    <message>
+        <source>New in OpenSpeak %1</source>
+        <translation>Neu in OpenSpeak %1</translation>
     </message>
     <message>
         <source>OpenSpeak crashed</source>
@@ -613,8 +629,12 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>OpenSpeak %1 wird heruntergeladen…</translation>
     </message>
     <message>
-        <source>OpenSpeak %1 is ready to be installed.</source>
-        <translation>OpenSpeak %1 ist bereit zur Installation.</translation>
+        <source>OpenSpeak %1 is installed when you close OpenSpeak.</source>
+        <translation>OpenSpeak %1 wird installiert, wenn du OpenSpeak beendest.</translation>
+    </message>
+    <message>
+        <source>OpenSpeak %1 is ready to be installed. You have %2.</source>
+        <translation>OpenSpeak %1 ist bereit zur Installation. Du hast %2.</translation>
     </message>
     <message>
         <source>Install now</source>
@@ -1298,6 +1318,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Asks GitHub once a day whether there is a new version. Nothing else is sent.</source>
         <translation>Fragt einmal am Tag bei GitHub nach, ob es eine neue Version gibt. Sonst wird nichts gesendet.</translation>
+    </message>
+    <message>
+        <source>Install updates when OpenSpeak is closed, without asking</source>
+        <translation>Updates beim Beenden ohne Nachfrage installieren</translation>
+    </message>
+    <message>
+        <source>New versions are downloaded in the background either way.</source>
+        <translation>Neue Versionen werden in jedem Fall im Hintergrund heruntergeladen.</translation>
     </message>
     <message>
         <source>Check now</source>

@@ -117,6 +117,11 @@ impl Signaling {
         self.ws.send(Message::text(encode(message))).await.unwrap();
     }
 
+    /// Text as it is, for messages a current client would not send.
+    pub async fn send_raw(&mut self, text: &str) {
+        self.ws.send(Message::text(text.to_owned())).await.unwrap();
+    }
+
     /// A packet of Opus, the way bots send sound.
     pub async fn send_sound(&mut self, packet: &[u8]) {
         self.ws.send(Message::binary(packet.to_vec())).await.unwrap();

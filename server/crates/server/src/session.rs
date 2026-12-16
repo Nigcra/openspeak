@@ -8,7 +8,7 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, DecodeError, ErrorCode, ServerMessage, SessionId, decode, encode,
+    ClientMessage, DecodeError, ErrorCode, OLDEST_CLIENT, ServerMessage, SessionId, decode, encode,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
@@ -256,11 +256,14 @@ async fn write(
 }
 
 fn refused(refusal: Refusal) -> ServerMessage {
-    ServerMessage::Error { code: refusal.code, message: refusal.message.into_owned() }
+    ServerMessage::Error { code: refusal.code, message: refusal.message.into_owned(), client: None }
 }
 
 fn error(code: ErrorCode, message: &str) -> ServerMessage {
-    ServerMessage::Error { code, message: message.to_owned() }
+    // Tells a client that is too old which version would do.
+    let client = matches!(code, ErrorCode::UnsupportedVersion | ErrorCode::ProfileRequired)
+        .then(|| OLDEST_CLIENT.to_owned());
+    ServerMessage::Error { code, message: message.to_owned(), client }
 }
 
 fn decode_error(e: &DecodeError) -> ServerMessage {

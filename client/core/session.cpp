@@ -204,8 +204,17 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         try {
             const auto message = json::parse(text);
             if (message.at("v") != kProtocolVersion) {
-                finish(CloseReason::ProtocolMismatch,
-                       "the server speaks a different protocol version");
+                // Servers say in their refusal which client version they need.
+                std::string client;
+                if (message.value("type", "") == "error" && message.contains("data") &&
+                    message.at("data").is_object())
+                    client = message.at("data").value("client", "");
+                {
+                    const std::lock_guard lock{listenerMutex};
+                    refusal = Closed{CloseReason::ProtocolMismatch, {},
+                                     "the server speaks a different protocol version", client};
+                }
+                finish(CloseReason::ProtocolMismatch, {});
                 return;
             }
             handle(message.at("type"), message.at("data"));
@@ -361,7 +370,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 notify([&](auto& l) { l.onError(code, text); });
             else {  // The server closes the connection next; report this as the reason.
                 const std::lock_guard lock{listenerMutex};
-                refusal = Closed{CloseReason::Refused, code, text};
+                refusal = Closed{CloseReason::Refused, code, text, data.value("client", "")};
             }
         }
         // Unknown types are additions of a newer server and safe to ignore.

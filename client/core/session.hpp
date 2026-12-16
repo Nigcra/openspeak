@@ -130,6 +130,7 @@ struct Closed {
     CloseReason reason = CloseReason::ServerClosed;
     std::string code;     ///< Error code of the protocol if refused.
     std::string message;  ///< English description.
+    std::string client;   ///< The oldest client version the server takes, if it said so.
 };
 
 /// Called on network threads, one call at a time. Implementations must not block

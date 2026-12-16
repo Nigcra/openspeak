@@ -162,6 +162,9 @@ public:
     int volumeOf(const User& user) const;
     void setVolumeOf(const User& user, int percent);
 
+    /// Ends as if the server had ended it like that. For tests of what the window makes of it.
+    void closeForTest(const Closed& closed) { onClosed(closed); }
+
 Q_SIGNALS:
     void stateChanged();
     /// Users or channels are different from before.
@@ -184,6 +187,8 @@ Q_SIGNALS:
     void problem(const QString& message);
     /// The connection ended for good. `reason` is empty if the user wanted it.
     void closed(const QString& reason);
+    /// The server needs at least this version of OpenSpeak.
+    void updateNeeded(const QString& version);
 
 private:
     struct Listener;

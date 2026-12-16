@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 /// Bumped on every incompatible change to a message.
 pub const PROTOCOL_VERSION: u32 = 2;
 
+/// The oldest OpenSpeak client that speaks [`PROTOCOL_VERSION`]. Raised with it, so that a
+/// client that is too old can say which version to update to.
+pub const OLDEST_CLIENT: &str = "0.1.1";
+
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 /// The same for shared screens in VP9, which every client can show.
@@ -394,6 +398,10 @@ pub enum ServerMessage {
     Error {
         code: ErrorCode,
         message: String,
+        /// With `unsupported_version` and `profile_required`: [`OLDEST_CLIENT`]. Clients that do
+        /// not speak this protocol still read it, to offer an update.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
     },
 }
 
