@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -171,6 +172,7 @@ struct H264Encoder::Impl {
         api.Reset();
         width = height = 0;
         inputsWanted = 0;
+        ready.clear();
     }
 
     void start(int frameWidth, int frameHeight) {
@@ -278,8 +280,15 @@ struct H264Encoder::Impl {
         }
     }
 
+    /// One finished picture, as the encoder gave it.
+    struct Output {
+        std::vector<std::uint8_t> data;
+        bool key = false;
+        std::int64_t ms = 0;
+    };
+
     /// Returns false if there was nothing.
-    bool takeOutput(std::vector<std::uint8_t>& data, bool& key) {
+    bool takeOutput() {
         auto sample = outputSample(transform.Get());
         MFT_OUTPUT_DATA_BUFFER output{};
         output.pSample = sample.Get();
@@ -296,23 +305,29 @@ struct H264Encoder::Impl {
             check(transform->GetOutputAvailableType(0, 0, &type), "the encoder changed its output");
             check(transform->SetOutputType(0, type.Get(), 0), "the encoder changed its output");
             readParameterSets(type.Get());
-            return takeOutput(data, key);
+            return takeOutput();
         }
         check(result, "the encoder failed");
         IMFSample* done = sample ? sample.Get() : produced.Get();
-        const auto bytes = sampleBytes(done);
-        data.insert(data.end(), bytes.begin(), bytes.end());
+        // Each picture by itself, with the time of its own: one late picture glued to the next
+        // would show only one of them.
+        Output out{sampleBytes(done), false, lastInputMs};
+        LONGLONG time = 0;
+        if (SUCCEEDED(done->GetSampleTime(&time)))
+            out.ms = time / 10'000;
         UINT32 clean = 0;
         if (SUCCEEDED(done->GetUINT32(MFSampleExtension_CleanPoint, &clean)) && clean)
-            key = true;
+            out.key = true;
+        if (!out.data.empty())
+            ready.push_back(std::move(out));
         return true;
     }
 
     /// Hands the picture over and collects what comes out for it.
-    void run(IMFSample* input, std::vector<std::uint8_t>& data, bool& key) {
+    void run(IMFSample* input) {
         if (!events) {
             check(transform->ProcessInput(0, input, 0), "the encoder refused the picture");
-            while (takeOutput(data, key)) {
+            while (takeOutput()) {
             }
             return;
         }
@@ -320,22 +335,24 @@ struct H264Encoder::Impl {
         // when it has something.
         MediaEventType type = MEUnknown;
         while (inputsWanted == 0) {
-            if (!nextEvent(type, 500ms))
+            if (!nextEvent(type, 2000ms))
                 throw std::runtime_error("the encoder wants no pictures");
             if (type == METransformNeedInput)
                 ++inputsWanted;
             else if (type == METransformHaveOutput)
-                takeOutput(data, key);
+                takeOutput();
         }
+        const auto before = ready.size();
         check(transform->ProcessInput(0, input, 0), "the encoder refused the picture");
         --inputsWanted;
-        // With low latency the frame follows soon. Whatever comes later goes with the next one.
+        // With low latency the picture follows soon. One that comes later goes out on its own
+        // with the next call, before the picture of that one.
         auto patience = 100ms;
-        while (nextEvent(type, data.empty() ? patience : 0ms)) {
+        while (nextEvent(type, ready.size() == before ? patience : 0ms)) {
             if (type == METransformNeedInput)
                 ++inputsWanted;
             else if (type == METransformHaveOutput)
-                takeOutput(data, key);
+                takeOutput();
             patience = 20ms;
         }
     }
@@ -370,7 +387,20 @@ struct H264Encoder::Impl {
     int width = 0, height = 0;
     int kbps = 2000, fps = 15, startedFps = 15;
     int inputsWanted = 0;
+    std::int64_t lastInputMs = 0;
+    std::deque<Output> ready;
     std::vector<std::uint8_t> parameterSets;
+
+    std::optional<EncodedFrame> next() {
+        if (ready.empty())
+            return std::nullopt;
+        auto out = std::move(ready.front());
+        ready.pop_front();
+        const auto units = nalUnits(out.data);
+        const bool key =
+            out.key || std::any_of(units.begin(), units.end(), [](auto u) { return !u.empty() && (u[0] & 0x1f) == 5; });
+        return EncodedFrame{tidy(out.data, key), key, static_cast<std::uint32_t>(out.ms * 90), VideoCodec::H264};
+    }
 };
 
 H264Encoder::H264Encoder(std::unique_ptr<Impl> impl) : impl_{std::move(impl)} {}
@@ -420,21 +450,18 @@ std::optional<EncodedFrame> H264Encoder::encode(const VideoFrame& frame, std::in
         if (!s.api || FAILED(s.api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant)))
             s.start(frame.width, frame.height);
     }
-    std::vector<std::uint8_t> data;
-    bool isKey = false;
     try {
+        s.lastInputMs = ms;
         const auto input = s.inputSample(frame, ms);
-        s.run(input.Get(), data, isKey);
+        s.run(input.Get());
     } catch (...) {
         s.close();
         throw;
     }
-    if (data.empty())
-        return std::nullopt;
-    const auto units = nalUnits(data);
-    isKey = isKey || std::any_of(units.begin(), units.end(), [](auto u) { return !u.empty() && (u[0] & 0x1f) == 5; });
-    return EncodedFrame{s.tidy(data, isKey), isKey, static_cast<std::uint32_t>(ms * 90), VideoCodec::H264};
+    return s.next();
 }
+
+std::optional<EncodedFrame> H264Encoder::more() { return impl_->next(); }
 
 const std::string& H264Encoder::name() const { return impl_->name; }
 

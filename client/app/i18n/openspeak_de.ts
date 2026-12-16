@@ -813,12 +813,20 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>%1 flüstert dir zu</translation>
     </message>
     <message>
-        <source>You are sharing your screen. Nobody is watching.</source>
-        <translation>Du teilst deinen Bildschirm. Niemand schaut zu.</translation>
+        <source>the window “%1”</source>
+        <translation>das Fenster „%1“</translation>
     </message>
     <message>
-        <source>You are sharing your screen. Watching: %1</source>
-        <translation>Du teilst deinen Bildschirm. Es schauen zu: %1</translation>
+        <source>your screen</source>
+        <translation>deinen Bildschirm</translation>
+    </message>
+    <message>
+        <source>You are sharing %1. Nobody is watching.</source>
+        <translation>Du teilst %1. Niemand schaut zu.</translation>
+    </message>
+    <message>
+        <source>You are sharing %1. Watching: %2</source>
+        <translation>Du teilst %1. Es schauen zu: %2</translation>
     </message>
     <message>
         <source>Show your screen to the others in this channel</source>

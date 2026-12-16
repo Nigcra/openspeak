@@ -350,6 +350,7 @@ void MainWindow::askWhatToShare() {
     // The connection may have ended while the window was open.
     if (connection_.sharing()) {
         capture_.start(dialog.source(), dialog.quality().fps);
+        serverPage_->setSharedSource(dialog.source().name, !dialog.source().screen);
         if (dialog.sound())
             soundCapture_.start(dialog.source());
     }

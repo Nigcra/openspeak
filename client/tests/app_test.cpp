@@ -1206,6 +1206,13 @@ private Q_SLOTS:
         paint({200, 220, 250});
         QTRY_VERIFY(sees({200, 220, 250}));
         QTRY_VERIFY(a.get<QLabel>("shareText")->text().contains(QStringLiteral("Ben")));
+        // Whoever shares sees what: a screen, or a window by its title.
+        auto* page = a.findChild<ServerPage*>();
+        page->setSharedSource(QStringLiteral("Screen 2 (1920 × 1080)"), false);
+        QVERIFY(a.get<QLabel>("shareText")->text().contains(QStringLiteral("Screen 2 (1920 × 1080)")));
+        page->setSharedSource(QStringLiteral("Game ") + QString(80, u'x'), true);
+        const auto told = a.get<QLabel>("shareText")->text();
+        QVERIFY(told.contains(QStringLiteral("window “Game ")) && told.contains(QStringLiteral("…")) && told.contains(QStringLiteral("Ben")));
         QTest::qWait(1200);
         // Both see how the pictures are encoded: here on the processor, as the computers
         // running tests have no graphics card to encode with.
@@ -2014,6 +2021,50 @@ private Q_SLOTS:
         dialog.findChild<QCheckBox*>(QStringLiteral("checkUpdates"))->click();
         QVERIFY(!changed.last().first().value<Settings>().checkUpdates);
         QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("openLogs")));
+    }
+
+    void encoderFollowsTheSettings() {
+        // Windows' own H.264 encoder stands in for a graphics card.
+        _putenv_s("OPENSPEAK_H264_SOFTWARE", "1");
+        struct Reset {
+            ~Reset() { _putenv_s("OPENSPEAK_H264_SOFTWARE", ""); }
+        } reset;
+        if (!ScreenEngine::canShowH264())
+            QSKIP("no H.264 here");
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        for (auto* w : {&a, &b})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        a.connection().startSharing({});
+        const auto anna = a.connection().self()->sessionId;
+        QTRY_VERIFY(b.connection().mayWatch(*a.connection().self()));
+        b.connection().watch(anna);
+        QImage desk{640, 360, QImage::Format_RGB32};
+        desk.fill(Qt::gray);
+        const auto shown = [&](const char* text) {
+            a.connection().screen().submit(desk.constBits(), static_cast<std::size_t>(desk.bytesPerLine()), desk.width(),
+                                           desk.height());
+            return a.get<QLabel>("shareCodec")->text() ==
+                   QCoreApplication::translate("openspeak::app::ServerPage", text);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(shown("H.264 (graphics card)"), 15000);
+
+        // Changed in the settings while sharing, it counts from the next picture on, both ways.
+        const auto choose = [&](int index) {
+            QTimer::singleShot(0, &a, [index] {
+                auto* dialog = qobject_cast<SettingsDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->findChild<QComboBox*>(QStringLiteral("encoding"))->setCurrentIndex(index);
+                dialog->accept();
+            });
+            Q_EMIT a.findChild<ServerPage*>()->settingsRequested();
+        };
+        choose(1);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("VP9 (processor)"), 15000);
+        choose(0);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("H.264 (graphics card)"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().screen().codecOf(anna) == VideoCodec::H264, 15000);
     }
 
     void settingsBeforeConnecting() {

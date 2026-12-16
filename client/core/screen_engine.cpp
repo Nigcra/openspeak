@@ -112,14 +112,22 @@ struct ScreenEngine::Impl {
                 // Receivers can only begin with a key frame of the other one.
                 codec = use;
                 key = true;
+                // The graphics card's encoder starts afresh when it is wanted again: pictures it still
+                // held would come before that key frame, and it holds the card meanwhile.
+                if (codec == VideoCodec::Vp9)
+                    h264.reset();
             }
             lastFrame = Clock::now();
             lastMs = std::max(lastMs + 1, static_cast<std::int64_t>(milliseconds(lastFrame - started)));
             std::optional<EncodedFrame> encoded;
+            // Pictures the graphics card finished late, each to be sent by itself after the first.
+            std::vector<EncodedFrame> later;
             try {
                 if (codec == VideoCodec::H264) {
                     h264->setTarget(kbps, fps);
                     encoded = h264->encode(frame, lastMs, key);
+                    while (auto another = h264->more())
+                        later.push_back(std::move(*another));
                 } else {
                     vp9.setTarget(kbps, fps);
                     encoded = vp9.encode(frame, lastMs, key);
@@ -146,7 +154,12 @@ struct ScreenEngine::Impl {
                     continue;
                 }
                 packets = packetizer.split(*encoded);
-                ++stats.framesSent;
+                for (const auto& another : later) {
+                    auto more = packetizer.split(another);
+                    packets.insert(packets.end(), std::make_move_iterator(more.begin()),
+                                   std::make_move_iterator(more.end()));
+                }
+                stats.framesSent += 1 + later.size();
                 stats.codec = encoded->codec;
                 stats.encoder = encoded->codec == VideoCodec::H264 && h264 ? h264->name() : "VP9";
                 stats.encodeMs += (took - stats.encodeMs) /
@@ -253,7 +266,7 @@ struct ScreenEngine::Impl {
     bool keyWanted = true;
     bool h264Watchers = false;
     bool hardware = true;
-    bool h264Failed = false;  ///< Until sharing starts again.
+    bool h264Failed = false;  ///< Until sharing starts again, or the setting is changed.
     int maxKbps = 4000;
     int targetKbps = 4000;
     Stats stats;
@@ -361,6 +374,9 @@ void ScreenEngine::setH264Watchers(bool all) {
 
 void ScreenEngine::setHardware(bool allowed) {
     const std::lock_guard lock{impl_->mutex};
+    // Chosen again, the graphics card gets another try, even if it failed before.
+    if (allowed != impl_->hardware)
+        impl_->h264Failed = false;
     impl_->hardware = allowed;
 }
 

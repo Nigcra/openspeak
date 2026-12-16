@@ -32,6 +32,8 @@ public:
     void setWhisperKey(const QString& name);
     void log(const QString& text);
     void clear();
+    /// What is being shared, such as "Screen 1 (2560 × 1440)" or a window's title; shown while sharing.
+    void setSharedSource(const QString& what, bool window);
     /// Adds what can be done with a channel, a person or, without item, the server.
     void fillMenu(QMenu& menu, const QTreeWidgetItem* item);
 
@@ -87,6 +89,8 @@ private:
     QElapsedTimer whisperedAt_;
     QWidget* shareBar_;
     QLabel* shareText_;
+    /// What is being shared, said as in a sentence; empty if not known.
+    QString shared_;
     QLabel* shareCodec_;
     QTimer shareTimer_;
     QPushButton* shareStop_;

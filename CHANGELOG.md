@@ -7,6 +7,14 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
 - **Zurück-Knopf:** In der Ansicht mit einem großen Stream gibt es oben links „← Alle anzeigen“.
   Der Knopf erscheint, wenn du die Maus bewegst, und blendet sich nach zwei Sekunden wieder aus.
+- **Was du teilst:** Unter dem Chat steht jetzt, welchen Bildschirm oder welches Fenster du
+  gerade teilst, zum Beispiel „Du teilst das Fenster „Spiel“. Es schauen zu: Anna“.
+- **Grafikkarte oder Prozessor** lässt sich in den Einstellungen während des Teilens umstellen
+  und gilt sofort. Ist die Grafikkarte einmal ausgefallen, versucht OpenSpeak es nach dem
+  Umstellen wieder, statt erst nach einem Neustart.
+- **Ruckler mit der Grafikkarte:** Bilder, die die Grafikkarte verspätet fertig hatte, wurden mit
+  dem nächsten Bild zusammen verschickt, und die Zuschauer sahen nur eines davon. Jetzt geht
+  jedes Bild für sich und mit seiner eigenen Zeit hinaus.
 
 ## 0.1.7
 

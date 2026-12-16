@@ -433,16 +433,26 @@ void ServerPage::updateHint() {
     hint_->setPalette(colors);
 }
 
+void ServerPage::setSharedSource(const QString& what, bool window) {
+    // Titles of windows may be long; the start is what tells them apart.
+    const auto name = what.size() > 60 ? what.left(57) + QStringLiteral("…") : what;
+    shared_ = name.isEmpty() ? QString{} : window ? tr("the window “%1”").arg(name) : name;
+    updateSharing();
+}
+
 void ServerPage::updateSharing() {
     const bool sharing = connection_.sharing();
+    if (!sharing)
+        shared_.clear();
     const auto& users = connection_.server().users;
     QStringList names;
     for (const auto id : connection_.watchers())
         if (const auto user = users.find(id); user != users.end())
             names << QString::fromStdString(user->second.nickname);
-    shareText_->setText(
-        names.isEmpty() ? tr("You are sharing your screen. Nobody is watching.")
-                        : tr("You are sharing your screen. Watching: %1").arg(names.join(QStringLiteral(", "))));
+    const auto what = shared_.isEmpty() ? tr("your screen") : shared_;
+    shareText_->setText(names.isEmpty()
+                            ? tr("You are sharing %1. Nobody is watching.").arg(what)
+                            : tr("You are sharing %1. Watching: %2").arg(what, names.join(QStringLiteral(", "))));
     auto colors = palette();
     colors.setColor(QPalette::WindowText, warningColor());
     shareText_->setPalette(colors);
