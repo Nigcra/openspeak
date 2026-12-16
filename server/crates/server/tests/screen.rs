@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{Client, LOBBY, TALK, start_server};
-use openspeak_protocol::{ClientMessage, ErrorCode, ServerMessage};
+use openspeak_protocol::{CAMERA, ClientMessage, ErrorCode, ServerMessage};
 
 const MOMENT: Duration = Duration::from_millis(150);
 
@@ -66,7 +66,7 @@ async fn watchers(client: &mut Client) -> Vec<u32> {
 /// Who watches, and whether all of them can show H.264.
 async fn watchers_h264(client: &mut Client) -> (Vec<u32>, bool) {
     let watchers = |m| match m {
-        ServerMessage::Watchers { session_ids, h264 } => Some((session_ids, h264)),
+        ServerMessage::Watchers { session_ids, h264, .. } => Some((session_ids, h264)),
         _ => None,
     };
     client.ws.recv_until(watchers).await
@@ -325,4 +325,124 @@ async fn screens_go_in_h264_while_all_who_watch_can_show_it() {
     a.run_for(Duration::from_millis(20)).await;
     b.run_for(MOMENT).await;
     assert_eq!(b.seen_h264.len(), 1);
+}
+
+async fn camera(client: &mut Client, camera: bool) {
+    client.ws.send(&ClientMessage::SetCamera { camera }).await;
+    while next_camera(client).await != (client.id, camera) {}
+}
+
+async fn next_camera(client: &mut Client) -> (u32, bool) {
+    let camera = |m| match m {
+        ServerMessage::UserCamera { session_id, camera } => Some((session_id, camera)),
+        ServerMessage::Error { message, .. } => panic!("{message}"),
+        _ => None,
+    };
+    client.ws.recv_until(camera).await
+}
+
+/// Who watches the screen, and who the webcam.
+async fn all_watchers(client: &mut Client) -> (Vec<u32>, Vec<u32>) {
+    let watchers = |m| match m {
+        ServerMessage::Watchers { session_ids, camera_ids, .. } => Some((session_ids, camera_ids)),
+        _ => None,
+    };
+    client.ws.recv_until(watchers).await
+}
+
+/// Shows one picture of the webcam and returns what each of the others gets to see.
+async fn show_camera<const N: usize>(
+    sharer: &mut Client,
+    keyframe: bool,
+    content: &[u8],
+    viewers: [&mut Client; N],
+) -> [Vec<(u32, u64, Vec<u8>)>; N] {
+    sharer.show_camera(keyframe, content);
+    sharer.run_for(Duration::from_millis(20)).await;
+    let mut result = [const { Vec::new() }; N];
+    for (i, viewer) in viewers.into_iter().enumerate() {
+        viewer.run_for(MOMENT).await;
+        result[i] = std::mem::take(&mut viewer.seen);
+    }
+    sharer.run_for(Duration::from_millis(20)).await;
+    result
+}
+
+#[tokio::test]
+async fn webcams_are_seen_apart_from_screens() {
+    let server = start_server(None).await;
+    let mut a = Client::connect(server, "a").await;
+    let mut b = Client::connect(server, "b").await;
+    let mut c = Client::connect(server, "c").await;
+    let face = a.id | CAMERA;
+
+    // Not before it is on.
+    watch_all(&mut b, &[face]).await;
+    assert_eq!(b.ws.error().await, ErrorCode::NotFound);
+    camera(&mut a, true).await;
+    assert_eq!(next_camera(&mut b).await, (a.id, true));
+    assert_eq!(show_camera(&mut a, true, b"hidden", [&mut b]).await, [vec![]]);
+
+    // Watched, it goes only to who wants it, as the webcam and not as the screen.
+    watch_all(&mut b, &[face]).await;
+    assert_eq!(all_watchers(&mut a).await, (vec![], vec![b.id]));
+    a.run_for(MOMENT).await;
+    assert_eq!((a.camera_keyframes_wanted, a.keyframes_wanted), (1, 0));
+    let [b_seen, c_seen] = show_camera(&mut a, true, b"face", [&mut b, &mut c]).await;
+    assert_eq!((b_seen, c_seen), (vec![(face, 1, b"face".to_vec())], vec![]));
+
+    // Screen and webcam at once, each in a stream of its own.
+    share(&mut a, true).await;
+    watch_all(&mut b, &[a.id, face]).await;
+    assert_eq!(all_watchers(&mut a).await, (vec![b.id], vec![b.id]));
+    let [screen] = show(&mut a, true, b"desk", [&mut b]).await;
+    assert_eq!(screen.iter().map(|s| s.0).collect::<Vec<_>>(), [a.id]);
+    let streams_before = b.seen_in.clone();
+    let [webcam] = show_camera(&mut a, false, b"smile", [&mut b]).await;
+    assert_eq!(
+        webcam.iter().map(|s| (s.0, s.2.clone())).collect::<Vec<_>>(),
+        [(face, b"smile".to_vec())]
+    );
+    assert_ne!(b.seen_in.last(), streams_before.last(), "another stream than the screen");
+
+    // Going elsewhere turns it off, for those who stayed as well.
+    a.join(TALK).await;
+    assert_eq!(next_camera(&mut b).await, (a.id, false));
+    assert_eq!(show_camera(&mut a, true, b"gone", [&mut b]).await, [vec![]]);
+}
+
+#[tokio::test]
+async fn more_webcams_than_screens_can_be_watched() {
+    let server = start_server(None).await;
+    let mut viewer = Client::connect(server, "viewer").await;
+    let mut others = Vec::new();
+    for i in 0..6 {
+        let mut other = Client::connect(server, &format!("cam{i}")).await;
+        camera(&mut other, true).await;
+        share(&mut other, true).await;
+        others.push(other);
+    }
+    // Six webcams: more than four screens, fewer than all views.
+    let faces: Vec<_> = others.iter().map(|o| o.id | CAMERA).collect();
+    watch_all(&mut viewer, &faces).await;
+    for other in &mut others {
+        assert_eq!(all_watchers(other).await.1, [viewer.id]);
+    }
+    for other in &mut others {
+        other.show_camera(true, b"hi");
+        other.run_for(Duration::from_millis(20)).await;
+    }
+    viewer.run_for(MOMENT * 2).await;
+    let mut seen: Vec<_> = viewer.seen.iter().map(|s| s.0).collect();
+    seen.sort_unstable();
+    assert_eq!(seen, faces);
+    let mut streams = viewer.seen_in.clone();
+    streams.sort_unstable();
+    streams.dedup();
+    assert_eq!(streams.len(), 6);
+
+    // Five screens are still too many.
+    let screens: Vec<_> = others.iter().take(5).map(|o| o.id).collect();
+    watch_all(&mut viewer, &screens).await;
+    assert_eq!(viewer.ws.error().await, ErrorCode::InvalidRequest);
 }

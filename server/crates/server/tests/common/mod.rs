@@ -227,6 +227,7 @@ pub struct Client {
     mic: Mid,
     sound: Mid,
     screen: Mid,
+    camera: Mid,
     connected: bool,
     pub heard: Vec<Heard>,
     /// The sound of screens: whose and what.
@@ -243,9 +244,11 @@ pub struct Client {
     pub seen_in: Vec<u32>,
     /// Packets of H.264 received, like `seen` but with the whole payload.
     pub seen_h264: Vec<(SessionId, u64, Vec<u8>)>,
-    /// How often the server asked for a keyframe.
+    /// How often the server asked for a keyframe of the screen, and of the webcam.
     pub keyframes_wanted: usize,
+    pub camera_keyframes_wanted: usize,
     next_frame: u64,
+    next_camera_frame: u64,
 }
 
 impl Client {
@@ -285,7 +288,8 @@ impl Client {
             sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         }
         let screen = sdp.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
-        for _ in 0..openspeak_protocol::MAX_WATCHED {
+        let camera = sdp.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        for _ in 0..openspeak_protocol::MAX_VIEWS {
             sdp.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
         }
         let (offer, pending) = sdp.apply().unwrap();
@@ -310,6 +314,7 @@ impl Client {
             mic,
             sound,
             screen,
+            camera,
             connected: false,
             heard: vec![],
             screen_heard: vec![],
@@ -321,7 +326,9 @@ impl Client {
             seen_in: vec![],
             seen_h264: vec![],
             keyframes_wanted: 0,
+            camera_keyframes_wanted: 0,
             next_frame: 100,
+            next_camera_frame: 7000,
         };
         let deadline = Instant::now() + WAIT;
         while !client.connected {
@@ -417,6 +424,23 @@ impl Client {
         self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
     }
 
+    /// Like `show`, for the webcam.
+    pub fn show_camera(&mut self, keyframe: bool, content: &[u8]) {
+        let seq = self.next_camera_frame;
+        self.next_camera_frame += 1;
+        let mut payload = vec![if keyframe { 0x0c } else { 0x4c }];
+        payload.extend(content);
+        let mut api = self.rtc.direct_api();
+        api.stream_tx_by_mid(self.camera, None).unwrap().write_rtp(RtpWrite::new(
+            VP9_PAYLOAD_TYPE.into(),
+            seq.into(),
+            (seq * 3000) as u32,
+            Instant::now(),
+            payload,
+        ));
+        self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+    }
+
     /// Sends one packet of H.264: a whole NAL unit, which begins a keyframe if it is a
     /// sequence parameter set (type 7).
     pub fn show_h264(&mut self, nal: &[u8]) {
@@ -447,8 +471,12 @@ impl Client {
                     continue;
                 }
                 Output::Event(Event::KeyframeRequest(r)) => {
-                    assert_eq!(r.mid, self.screen);
-                    self.keyframes_wanted += 1;
+                    if r.mid == self.camera {
+                        self.camera_keyframes_wanted += 1;
+                    } else {
+                        assert_eq!(r.mid, self.screen);
+                        self.keyframes_wanted += 1;
+                    }
                     continue;
                 }
                 Output::Event(Event::RtpPacket(p))

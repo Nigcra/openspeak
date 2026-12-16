@@ -22,6 +22,7 @@ export const permissionTexts: Record<Permission, Text> = {
   whisper: "Whisper to people and channels",
   write: "Write messages",
   share_screen: "Share the screen",
+  webcam: "Show the webcam",
   send_files: "Send files",
   manage_channels: "Create, rename and delete channels",
   move_users: "Move people",

@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use openspeak_protocol::{
-    H264_PAYLOAD_TYPE, MAX_WATCHED, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId, VP9_PAYLOAD_TYPE,
-    WHISPERED,
+    CAMERA, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId,
+    VP9_PAYLOAD_TYPE, WHISPERED,
 };
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
@@ -36,6 +36,8 @@ const PACKET_OVERHEAD: usize = 50;
 /// Keyframes are expensive, and one is enough for all who need it.
 const KEYFRAME_INTERVAL: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Webcams need less than screens; this is their limit unless the screen's is lower.
+const MAX_CAMERA_KBPS: u32 = 2500;
 
 pub struct Engine {
     socket: UdpSocket,
@@ -63,6 +65,10 @@ struct Peer {
     screen_mid: Option<Mid>,
     screen_limiter: RateLimiter,
     keyframe_requested: Option<Instant>,
+    /// Where the webcam of this client arrives.
+    camera_mid: Option<Mid>,
+    camera_limiter: RateLimiter,
+    camera_keyframe_requested: Option<Instant>,
     /// Where this client receives the screens of others, one in each.
     views: Vec<ViewSlot>,
     /// Where the voice of this client arrives, and the sound of its screen.
@@ -73,6 +79,13 @@ struct Peer {
 }
 
 impl Peer {
+    /// Whether this packet is a picture of the webcam rather than of the screen.
+    fn is_camera(&mut self, packet: &RtpPacket) -> bool {
+        let Some(camera) = self.camera_mid else { return false };
+        let mut api = self.rtc.direct_api();
+        api.stream_rx(&packet.header.ssrc).is_some_and(|s| s.mid() == camera)
+    }
+
     /// Whether this packet is the sound of the screen rather than voice.
     fn is_screen_sound(&mut self, packet: &RtpPacket) -> bool {
         let Some(sound) = self.sound_mid else { return false };
@@ -229,6 +242,7 @@ impl Engine {
                     && let Some(peer) = self.peers.get_mut(&session)
                 {
                     peer.screen_limiter = RateLimiter::video(limit, Instant::now());
+                    peer.camera_limiter = RateLimiter::video(camera_kbps(limit), Instant::now());
                 }
                 if watching != before {
                     if let Some(peer) = self.peers.get_mut(&session) {
@@ -292,6 +306,8 @@ impl Engine {
         rtc.add_local_candidate(candidate);
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| invalid(&e))?;
 
+        let limit =
+            self.routes.get(&session).map_or(self.max_screen_kbps, |r| self.screen_kbps_of(r));
         self.peers.insert(
             session,
             Peer {
@@ -304,13 +320,11 @@ impl Engine {
                 limiter: RateLimiter::packets(now),
                 stretches: Stretches::default(),
                 screen_mid: None,
-                screen_limiter: RateLimiter::video(
-                    self.routes
-                        .get(&session)
-                        .map_or(self.max_screen_kbps, |r| self.screen_kbps_of(r)),
-                    now,
-                ),
+                screen_limiter: RateLimiter::video(limit, now),
                 keyframe_requested: None,
+                camera_mid: None,
+                camera_limiter: RateLimiter::video(camera_kbps(limit), now),
+                camera_keyframe_requested: None,
                 views: Vec::new(),
                 mic_mid: None,
                 sound_mid: None,
@@ -364,10 +378,12 @@ impl Engine {
             self.lose(session);
             return;
         };
-        let packets: Vec<_> = voice.into_iter().map(|p| (peer.is_screen_sound(&p), p)).collect();
-        for (screen_sound, packet) in packets {
+        let packets: Vec<_> =
+            voice.into_iter().map(|p| (peer.is_screen_sound(&p), peer.is_camera(&p), p)).collect();
+        for (screen_sound, camera, packet) in packets {
             if is_video(*packet.header.payload_type) {
-                self.forward_video(session, &packet, now).await;
+                let source = if camera { session | CAMERA } else { session };
+                self.forward_video(source, &packet, now).await;
             } else if screen_sound {
                 self.forward_screen_sound(session, &packet, now).await;
             } else {
@@ -562,25 +578,29 @@ impl Engine {
         sent
     }
 
+    /// `sharer` is the session, or with [`CAMERA`] its webcam.
     async fn forward_video(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
         let size = packet.payload.len();
         self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
-        let Some(peer) = self.peers.get_mut(&sharer) else { return };
+        let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
+        let Some(peer) = self.peers.get_mut(&owner) else { return };
+        let limiter = if camera { &mut peer.camera_limiter } else { &mut peer.screen_limiter };
         if size == 0
             || size > MAX_VIDEO_PAYLOAD
-            || !peer.screen_limiter.allow((size + PACKET_OVERHEAD) as f64, received)
+            || !limiter.allow((size + PACKET_OVERHEAD) as f64, received)
         {
             self.stats.screen_packets_rejected.fetch_add(1, Relaxed);
             return;
         }
-        let Some(from) = self.routes.get(&sharer).filter(|r| r.sharing) else { return };
+        let shown = |r: &&Route| if camera { r.camera } else { r.sharing };
+        let Some(from) = self.routes.get(&owner).filter(shown) else { return };
 
         let payload_type = *packet.header.payload_type;
         let keyframe_start = starts_keyframe(payload_type, &packet.payload);
         let (mut lost, mut waiting) = (Vec::new(), false);
         for (&viewer, peer) in &mut self.peers {
             let Some(route) = self.routes.get(&viewer).filter(|r| {
-                viewer != sharer && r.watching.contains(&sharer) && r.channel == from.channel
+                viewer != owner && r.watching.contains(&sharer) && r.channel == from.channel
             }) else {
                 continue;
             };
@@ -628,21 +648,24 @@ impl Engine {
     /// Does nothing if one was requested recently. Whoever still needs one asks again with
     /// the next packet.
     async fn request_keyframe(&mut self, sharer: SessionId, now: Instant) {
-        let Some(peer) = self.peers.get_mut(&sharer) else { return };
-        let Some(mid) = peer.screen_mid else { return };
+        let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
+        let Some(peer) = self.peers.get_mut(&owner) else { return };
+        let Some(mid) = (if camera { peer.camera_mid } else { peer.screen_mid }) else { return };
         let recently = |at| now.saturating_duration_since(at) < KEYFRAME_INTERVAL;
-        if peer.keyframe_requested.is_some_and(recently) {
+        let requested =
+            if camera { &mut peer.camera_keyframe_requested } else { &mut peer.keyframe_requested };
+        if requested.is_some_and(recently) {
             return;
         }
+        *requested = Some(now);
         let mut api = peer.rtc.direct_api();
         // Missing until the first packet has arrived, and that will be a keyframe.
         let Some(stream) = api.stream_rx_by_mid(mid, None) else { return };
         stream.request_keyframe(KeyframeRequestKind::Pli);
-        peer.keyframe_requested = Some(now);
         let failed = peer.rtc.handle_input(Input::Timeout(now)).is_err()
             || drive_listener(peer, &self.socket, now).await.is_err();
         if failed {
-            self.lose(sharer);
+            self.lose(owner);
         }
     }
 
@@ -656,6 +679,10 @@ impl Engine {
 
 /// Payload type of retransmitted H.264 packets (RFC 4588).
 const H264_REPAIR_PAYLOAD_TYPE: u8 = 103;
+
+fn camera_kbps(screen_kbps: u32) -> u32 {
+    screen_kbps.min(MAX_CAMERA_KBPS)
+}
 
 fn is_video(payload_type: u8) -> bool {
     payload_type == VP9_PAYLOAD_TYPE || payload_type == H264_PAYLOAD_TYPE
@@ -733,16 +760,21 @@ async fn drive_peer(
                         peer.sound_mid = Some(m.mid);
                     }
                 }
+                // The first video the client sends is its screen, a second its webcam.
                 Event::MediaAdded(m) if m.kind == MediaKind::Video => match m.direction {
-                    Direction::RecvOnly if peer.screen_mid.is_none() => {
-                        peer.screen_mid = Some(m.mid);
+                    Direction::RecvOnly if peer.camera_mid.is_none() => {
+                        if peer.screen_mid.is_none() {
+                            peer.screen_mid = Some(m.mid);
+                        } else {
+                            peer.camera_mid = Some(m.mid);
+                        }
                         // Off by default unless the offer announces a separate stream for
                         // repairs. Clients may just send the same packet again.
                         if let Some(s) = peer.rtc.direct_api().stream_rx_by_mid(m.mid, None) {
                             s.suppress_nack(false);
                         }
                     }
-                    Direction::SendOnly if peer.views.len() < MAX_WATCHED => {
+                    Direction::SendOnly if peer.views.len() < MAX_VIEWS => {
                         peer.views.push(ViewSlot {
                             mid: m.mid,
                             view: View::default(),

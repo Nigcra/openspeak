@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use openspeak_media::{MediaHandle, Route, Whisper};
 use openspeak_protocol::{
-    AccountId, Channel, ChannelId, ErrorCode, MAX_WATCHED, Permission, ServerMessage, SessionId,
-    User,
+    AccountId, CAMERA, Channel, ChannelId, ErrorCode, MAX_VIEWS, MAX_WATCHED, Permission,
+    ServerMessage, SessionId, User,
 };
 use tokio::sync::mpsc;
 
@@ -89,7 +89,8 @@ struct Session {
     permissions: Option<ServerMessage>,
     /// What the user asked for; `State::route` leaves out whatever is not allowed.
     whisper: Option<Whisper>,
-    /// Whose screen they see. Always somebody who is sharing in the same channel.
+    /// Whose screen they see. Always somebody who is sharing in the same channel. Webcams are
+    /// ids with [`CAMERA`].
     /// In the order asked for, at most [`MAX_WATCHED`].
     watching: Vec<SessionId>,
     /// Whether they want the sound of the screens they watch. Older clients do not.
@@ -98,6 +99,7 @@ struct Session {
     back_to: Option<ChannelId>,
     /// The last `Watchers` message, to send only changes.
     watchers: Vec<SessionId>,
+    camera_watchers: Vec<SessionId>,
     watchers_h264: bool,
     /// Whether the client can show screens in H.264.
     h264: bool,
@@ -236,6 +238,7 @@ impl Hub {
             muted: false,
             deafened: false,
             sharing: false,
+            camera: false,
             away: false,
             bot,
             silenced: false,
@@ -249,6 +252,7 @@ impl Hub {
             watch_sound: false,
             back_to: None,
             watchers: Vec::new(),
+            camera_watchers: Vec::new(),
             watchers_h264: true,
             h264: false,
             permissions: None,
@@ -271,6 +275,7 @@ impl Hub {
             files: self.relay.is_some(),
             max_watched: MAX_WATCHED as u32,
             screen_sound: true,
+            max_views: if self.max_screen_kbps == 0 { 0 } else { MAX_VIEWS as u32 },
         });
         self.settle(&mut state);
         Ok(id)
@@ -441,7 +446,7 @@ impl Hub {
     fn send_away(&self, state: &mut State, id: SessionId) {
         let Some(afk) = state.access.afk_channel() else { return };
         let Some(user) = state.sessions.get(&id).map(|s| &s.user) else { return };
-        if user.channel_id == afk || user.sharing {
+        if user.channel_id == afk || user.sharing || user.camera {
             return;
         }
         let from = user.channel_id;
@@ -503,9 +508,25 @@ impl Hub {
         Ok(())
     }
 
+    pub fn set_camera(&self, id: SessionId, camera: bool) -> Result<(), Refusal> {
+        let mut state = self.lock();
+        let Some(user) = state.sessions.get(&id).map(|s| &s.user) else { return Ok(()) };
+        if camera
+            && (self.max_screen_kbps == 0
+                || user.bot
+                || !state.can(id, Permission::Webcam, Some(user.channel_id)))
+        {
+            return Err(DENIED);
+        }
+        self.change_camera(&mut state, id, camera);
+        self.settle(&mut state);
+        Ok(())
+    }
+
     /// Those that cannot be watched are left out, which is refused afterwards.
     pub fn watch(&self, id: SessionId, sharers: &[SessionId], sound: bool) -> Result<(), Refusal> {
-        if sharers.len() > MAX_WATCHED {
+        let screens = sharers.iter().filter(|s| *s & CAMERA == 0).count();
+        if screens > MAX_WATCHED || sharers.len() > MAX_VIEWS {
             return Err(refuse(ErrorCode::InvalidRequest, "too many screens at once"));
         }
         let mut state = self.lock();
@@ -514,10 +535,12 @@ impl Hub {
         };
         let mut possible: Vec<SessionId> = Vec::new();
         for sharer in sharers {
-            let user = state.sessions.get(sharer).map(|s| &s.user);
-            if *sharer != id
+            let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
+            let user = state.sessions.get(&owner).map(|s| &s.user);
+            let shown = |u: &User| if camera { u.camera } else { u.sharing };
+            if owner != id
                 && !possible.contains(sharer)
-                && user.is_some_and(|u| u.sharing && u.channel_id == channel)
+                && user.is_some_and(|u| shown(u) && u.channel_id == channel)
             {
                 possible.push(*sharer);
             }
@@ -545,6 +568,18 @@ impl Hub {
             self.forget_screen_of(state, id);
         }
         self.broadcast(state, &ServerMessage::UserSharing { session_id: id, sharing });
+    }
+
+    fn change_camera(&self, state: &mut State, id: SessionId, camera: bool) {
+        let Some(session) = state.sessions.get_mut(&id) else { return };
+        if std::mem::replace(&mut session.user.camera, camera) == camera {
+            return;
+        }
+        self.update_route(state, id);
+        if !camera {
+            self.forget_screen_of(state, id | CAMERA);
+        }
+        self.broadcast(state, &ServerMessage::UserCamera { session_id: id, camera });
     }
 
     fn forget_offers_of(&self, state: &mut State, sender: SessionId) {
@@ -932,6 +967,7 @@ impl Hub {
         // A screen is meant for those who were there when it was shared.
         session.watching.clear();
         self.change_sharing(state, id, false);
+        self.change_camera(state, id, false);
         let Some(session) = state.sessions.get_mut(&id) else { return };
         session.user.channel_id = channel_id;
         session.back_to = None;
@@ -954,6 +990,7 @@ impl Hub {
         if state.sessions.remove(&id).is_some() {
             self.media.disconnect(id);
             self.forget_screen_of(state, id);
+            self.forget_screen_of(state, id | CAMERA);
             self.forget_offers_of(state, id);
             self.broadcast(state, &ServerMessage::UserLeft { session_id: id });
         }
@@ -975,6 +1012,17 @@ impl Hub {
         for id in forbidden {
             self.change_sharing(state, id, false);
         }
+        let forbidden: Vec<_> = state
+            .sessions
+            .iter()
+            .filter(|(id, s)| {
+                s.user.camera && !state.can(**id, Permission::Webcam, Some(s.user.channel_id))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in forbidden {
+            self.change_camera(state, id, false);
+        }
         // Removing one can drop a stuck client and thereby empty another.
         while let Some(id) = state
             .temporary
@@ -985,17 +1033,35 @@ impl Hub {
             state.temporary.remove(&id);
             self.broadcast(state, &ServerMessage::ChannelRemoved { channel_id: id });
         }
-        let shown = |s: &Session| s.user.sharing || !s.watchers.is_empty();
+        let shown = |s: &Session| {
+            s.user.sharing
+                || s.user.camera
+                || !s.watchers.is_empty()
+                || !s.camera_watchers.is_empty()
+        };
         let ids: Vec<_> =
             state.sessions.iter().filter(|(_, s)| shown(s)).map(|(id, _)| *id).collect();
         for id in ids {
             let watchers = state.watchers_of(id);
-            let h264 = watchers.iter().all(|w| state.sessions.get(w).is_some_and(|s| s.h264));
+            let camera_watchers = state.watchers_of(id | CAMERA);
+            // One encoder each, but receivers have one kind of decoder: either works for both.
+            let h264 = watchers
+                .iter()
+                .chain(&camera_watchers)
+                .all(|w| state.sessions.get(w).is_some_and(|s| s.h264));
             let Some(session) = state.sessions.get_mut(&id) else { continue };
-            if session.watchers != watchers || session.watchers_h264 != h264 {
+            if session.watchers != watchers
+                || session.camera_watchers != camera_watchers
+                || session.watchers_h264 != h264
+            {
                 session.watchers.clone_from(&watchers);
+                session.camera_watchers.clone_from(&camera_watchers);
                 session.watchers_h264 = h264;
-                let message = ServerMessage::Watchers { session_ids: watchers, h264 };
+                let message = ServerMessage::Watchers {
+                    session_ids: watchers,
+                    camera_ids: camera_watchers,
+                    h264,
+                };
                 let _ = session.outbox.try_send(message);
             }
         }
@@ -1163,6 +1229,7 @@ impl State {
             may_hear: !user.deafened,
             whisper,
             sharing: user.sharing,
+            camera: user.camera,
             screen_sound: user.sharing && !user.silenced,
             watching: session.watching.clone(),
             hear_screens: session.watch_sound && !user.deafened,

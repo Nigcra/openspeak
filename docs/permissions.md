@@ -37,6 +37,7 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | `whisper` | yes | Whisper to everyone in a channel. Server-wide it also covers single people |
 | `write` | yes | Write to everyone in a channel. Server-wide it also covers private messages |
 | `share_screen` | yes | Show the own screen to those in the same channel who want to see it |
+| `webcam` | yes | Show the own webcam to those in the same channel who want to see it |
 | `send_files` | yes | Offer files to the own channel. Server-wide it also covers single people |
 | `manage_channels` | yes | Create, rename and delete channels |
 | `move_users` | yes | Move others; needed in both channels |
@@ -91,13 +92,14 @@ Example: members only in a channel, but Bob may not speak anywhere:
 
 `speak` and `whisper` are separate: somebody who may not speak in a channel can still whisper from
 there. To silence somebody completely, deny both. When whispering was added, existing rules for
-`speak` were copied to `whisper`, and later to `share_screen` in the same way. Rules for `write`
-were copied to `send_files` when files were added. Watching a screen needs
+`speak` were copied to `whisper`, and later to `share_screen` in the same way; rules for
+`share_screen` were copied to `webcam` when webcams were added. Rules for `write`
+were copied to `send_files` when files were added. Watching a screen or a webcam needs
 no permission of its own: whoever is in the channel may.
 
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
 first channel, losing `speak` silences them in the middle of a sentence, and
-losing `share_screen` ends what they are sharing. Users who were
+losing `share_screen` or `webcam` ends what they are sharing or showing. Users who were
 moved somewhere by others may stay without having `join`. That includes the AFK channel, where
 the server moves people who are away; it moves them back only if they may still join their
 previous channel.

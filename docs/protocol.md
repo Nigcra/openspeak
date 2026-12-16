@@ -40,7 +40,8 @@ Losing the media connection ends the session as well.
 | `media_offer` | `sdp` | Once per connection |
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
-| `watch` | `session_ids` (at most `max_watched`), or from older clients `session_id` (null for nobody); `sound` (whether to hear them too) | Whose screens to receive |
+| `set_camera` | `camera` | Turn the own webcam on or off, see [Webcams](#webcams) |
+| `watch` | `session_ids` (at most `max_watched` screens and `max_views` in all; webcams with the highest bit set), or from older clients `session_id` (null for nobody); `sound` (whether to hear them too) | Whose screens to receive |
 | `offer_file` | `channel_id` or `session_id`, `name`, `size`, `token`, optional `folder` | See [Files](#files) |
 | `accept_file` | `offer_id` | Asks the server to connect to the sender |
 | `cancel_file` | `offer_id` | Takes back an own offer |
@@ -81,7 +82,7 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (the receiver's own limit for its screen; 0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard) |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (the receiver's own limit for its screen; 0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard), `max_views` (how many screens and webcams one may watch at once; 0 without webcams) |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
@@ -89,9 +90,10 @@ unique regardless of case.
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
 | `user_sharing` | `session_id`, `sharing` |
+| `user_camera` | `session_id`, `camera` |
 | `server_renamed` | `name`: what the server is called from now on, after an administrator renamed it |
 | `screen_limit` | `max_screen_kbps`: the new limit for the receiver's own shared screen, never 0; it may differ between people. Whether screens can be shared at all stays as `welcome` said |
-| `watchers` | `session_ids`: who is watching the screen of the receiver, after every change; `h264`: whether all of them can show H.264 (true while nobody watches) |
+| `watchers` | `session_ids`: who is watching the screen of the receiver, after every change; `h264`: whether all of them can show H.264 (true while nobody watches); `camera_ids`: who is watching the webcam of the receiver |
 | `file_offered` | `offer_id`, `from`, `channel_id` or `to`, `name`, `size`, `folder`; `token` only for the sender |
 | `file_cancelled` | `offer_id`: it can no longer be accepted |
 | `file_peer` | `offer_id`, `session_id` of the other side, `sending`, `ice` [{`address`, `username`, `credential`}] |
@@ -187,6 +189,18 @@ Sharing ends when the sharer changes the channel, is moved, or loses the permiss
 when the sharing does, or when the watcher goes elsewhere. The server announces the end of sharing but does
 not confirm the end of watching, as it follows from `user_sharing`, `user_moved` and `user_left`.
 
+## Webcams
+
+Whoever has `webcam` in their channel turns their camera on and off with `set_camera`; everybody
+sees it in `user_camera` and in `camera` of the user. Bots cannot. A webcam is watched like a screen:
+its id in `watch` is the session id with the highest bit set (`0x80000000`), and its packets carry
+that id as CSRC. Screens and webcams together may not be more than `max_views` (from `welcome`),
+screens alone not more than `max_watched`. Clients that support webcams offer a second video send
+section for the camera after the one for the screen, and `max_views` receive sections. The camera
+owner learns in `camera_ids` of `watchers` who watches the camera. A camera is limited to the
+screen limit of its owner, at most 2.5 Mbit/s. It is turned off when its owner changes the channel,
+is moved, or loses the permission.
+
 ## Away
 
 Only the client knows whether somebody uses the computer. It sends `away` with `set_state` when
@@ -252,7 +266,8 @@ The client offers one `sendonly` audio section for the microphone and up to 32 `
 - Clients announce their SSRC in the offer, the server those of all slots in the answer
 
 For screens, the client adds one `sendonly` video section for its own and one `recvonly` section for
-each screen it can watch at once, up to `max_watched`, if `max_screen_kbps` is not 0. Each watched
+each screen it can watch at once, up to `max_watched`, if `max_screen_kbps` is not 0. Clients with
+webcams add a second `sendonly` section for the camera and `max_views` `recvonly` sections instead. Each watched
 screen goes to a section of its own and stays there while it is watched; the first CSRC tells whose it
 is:
 

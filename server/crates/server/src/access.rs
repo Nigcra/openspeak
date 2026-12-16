@@ -162,6 +162,7 @@ impl Access {
             Permission::Whisper,
             Permission::Write,
             Permission::ShareScreen,
+            Permission::Webcam,
             Permission::SendFiles,
             Permission::CreateTemporaryChannels,
         ];

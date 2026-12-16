@@ -21,6 +21,11 @@ pub const VP9_PAYLOAD_TYPE: u8 = 98;
 pub const H264_PAYLOAD_TYPE: u8 = 102;
 /// Screens a client can watch at once, each in a video section of its own.
 pub const MAX_WATCHED: usize = 4;
+/// Video sections a client may receive in, screens and webcams together.
+pub const MAX_VIEWS: usize = 10;
+/// Marks the webcam of a session: in `Watch`, `Watchers` and as the CSRC of its pictures,
+/// the session id with this bit set stands for its webcam rather than its screen.
+pub const CAMERA: u32 = 0x8000_0000;
 
 /// Second CSRC of packets that are whispered to the receiver.
 pub const WHISPERED: u32 = 1;
@@ -46,6 +51,8 @@ pub enum Permission {
     /// Text messages: in a channel, or to single people if it is server-wide.
     Write,
     ShareScreen,
+    /// Showing one's webcam: in a channel, or everywhere if it is server-wide.
+    Webcam,
     /// Offering files: in a channel, or to single people if it is server-wide.
     SendFiles,
     CreateTemporaryChannels,
@@ -63,12 +70,13 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Join,
         Self::Speak,
         Self::Whisper,
         Self::Write,
         Self::ShareScreen,
+        Self::Webcam,
         Self::SendFiles,
         Self::CreateTemporaryChannels,
         Self::ManageChannels,
@@ -91,6 +99,7 @@ impl Permission {
                 | Self::Whisper
                 | Self::Write
                 | Self::ShareScreen
+                | Self::Webcam
                 | Self::SendFiles
                 | Self::ManageChannels
                 | Self::MoveUsers
@@ -150,9 +159,13 @@ pub enum ClientMessage {
     SetSharing {
         sharing: bool,
     },
+    /// Shows the own webcam to whoever wants to see it in the channel, like the screen.
+    SetCamera {
+        camera: bool,
+    },
     /// Whose screens to receive: `session_ids`, at most [`MAX_WATCHED`] of them, or with older
     /// clients `session_id` for one. Neither for none. With `sound`, their sound as well, if
-    /// they share it.
+    /// they share it. Webcams are ids with [`CAMERA`]; with them, at most [`MAX_VIEWS`] in all.
     Watch {
         #[serde(default)]
         session_id: Option<SessionId>,
@@ -282,6 +295,10 @@ pub enum ServerMessage {
         /// screen. Older servers would take it for voice.
         #[serde(default)]
         screen_sound: bool,
+        /// How many screens and webcams a client can receive at once, if it offers that many
+        /// video sections; 0 from servers without webcams.
+        #[serde(default)]
+        max_views: u32,
     },
     MediaAnswer {
         sdp: String,
@@ -307,6 +324,10 @@ pub enum ServerMessage {
         session_id: SessionId,
         sharing: bool,
     },
+    UserCamera {
+        session_id: SessionId,
+        camera: bool,
+    },
     /// Muted by a moderator: not heard, whatever the user does.
     UserSilenced {
         session_id: SessionId,
@@ -324,6 +345,9 @@ pub enum ServerMessage {
     /// Who is watching the screen of the receiver, after every change.
     Watchers {
         session_ids: Vec<SessionId>,
+        /// Who is watching the webcam of the receiver.
+        #[serde(default)]
+        camera_ids: Vec<SessionId>,
         /// Whether all of them can show H.264, which then may be sent instead of VP9. True if
         /// nobody watches, false from servers that cannot forward it.
         #[serde(default)]
@@ -455,6 +479,9 @@ pub struct User {
     pub deafened: bool,
     #[serde(default)]
     pub sharing: bool,
+    /// Shows the webcam.
+    #[serde(default)]
+    pub camera: bool,
     #[serde(default)]
     pub away: bool,
     /// A program, logged in with a key.

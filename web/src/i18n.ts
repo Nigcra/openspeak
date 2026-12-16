@@ -194,6 +194,7 @@ const de = {
   "Whisper to people and channels": "Personen und Channels anflüstern",
   "Write messages": "Nachrichten schreiben",
   "Share the screen": "Bildschirm teilen",
+  "Show the webcam": "Webcam zeigen",
   "Send files": "Dateien senden",
   "Create, rename and delete channels": "Channels erstellen, umbenennen und löschen",
   "Move people": "Personen verschieben",

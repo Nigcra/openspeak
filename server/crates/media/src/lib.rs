@@ -28,12 +28,14 @@ pub struct Route {
     pub may_speak: bool,
     pub may_hear: bool,
     pub whisper: Option<Whisper>,
-    /// Whether video is passed on.
+    /// Whether video of the screen is passed on.
     pub sharing: bool,
+    /// Whether video of the webcam is passed on.
+    pub camera: bool,
     /// Whether the sound of the screen is passed on as well.
     pub screen_sound: bool,
     /// Whose video to receive, if they share it in the same channel, each in a video
-    /// section of its own.
+    /// section of its own. Webcams are session ids with `CAMERA`.
     pub watching: Vec<SessionId>,
     /// Whether to receive the sound of the screens in `watching`, among the voices.
     pub hear_screens: bool,
