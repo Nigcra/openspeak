@@ -188,6 +188,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree_->setExpandsOnDoubleClick(false);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
     tree_->setIconSize({18, 18});
+    // Qt's usual step is wide; deep channel trees would move far to the right.
+    tree_->setIndentation(12);
     tree_->setUniformRowHeights(true);
 
     chat_ = new Chat{connection_};
