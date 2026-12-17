@@ -112,7 +112,10 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     connect(host_, &QLineEdit::textEdited, this, [this] {
         encrypted_ = true;
         fingerprint_.clear();
+        forgetPasswordOfOthers();
     });
+    // A password belongs to the server it was entered for, and never goes to another.
+    connect(password_, &QLineEdit::textChanged, this, [this] { passwordFor_ = server(); });
     connect(list_, &QListWidget::currentRowChanged, this, [this](int row) {
         choose(row);
         updateServerButtons();
@@ -165,15 +168,18 @@ void ConnectPage::setServer(const ServerAddress& address) {
     host_->setText(address.host);
     encrypted_ = address.encrypted;
     fingerprint_ = address.fingerprint;
+    forgetPasswordOfOthers();
+}
+
+void ConnectPage::forgetPasswordOfOthers() {
+    if (!password_->text().isEmpty() && !server().sameServer(passwordFor_))
+        password_->clear();
 }
 
 void ConnectPage::choose(int row) {
     if (row < 0 || row >= servers_.size())
         return;
-    const auto& address = servers_[row].address;
-    host_->setText(address.host);
-    encrypted_ = address.encrypted;
-    fingerprint_ = address.fingerprint;
+    setServer(servers_[row].address);
 }
 
 void ConnectPage::toggleFavorite() {

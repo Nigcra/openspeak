@@ -35,6 +35,21 @@ const std::string kManifest = "manifest ";
 const std::string kChecksum = "sha256 ";
 /// The kind of data channel of clients that send these. Older ones send the bare file.
 const std::string kProtocol = "openspeak-file/2";
+/// Of what the other side gives as its reason, which ends up on the screen.
+constexpr std::size_t kMaxReason = 200;
+
+/// The reason of the other side: without control characters, and cut after about kMaxReason
+/// bytes, between whole characters of UTF-8.
+std::string peerText(const std::string& text) {
+    std::string result;
+    for (const unsigned char c : text) {
+        if (result.size() >= kMaxReason && (c & 0xC0) != 0x80)
+            break;
+        if (c >= 0x20 && c != 0x7F)
+            result += static_cast<char>(c);
+    }
+    return result;
+}
 
 /// SHA-256 of everything that is sent, one piece after the other.
 class Checksum {
@@ -266,7 +281,7 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     /// What the other side says in words.
     void text(const std::string& text) {
         if (text.starts_with(kFailed)) {
-            finish("the other side stopped: " + text.substr(kFailed.size()));
+            finish("the other side stopped: " + peerText(text.substr(kFailed.size())));
             return;
         }
         if (direction == Direction::Send) {

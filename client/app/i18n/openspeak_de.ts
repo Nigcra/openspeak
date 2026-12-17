@@ -564,6 +564,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Gib den Namen ein, den andere sehen sollen.</translation>
     </message>
     <message>
+        <source>Another key</source>
+        <translation>Anderer Schlüssel</translation>
+    </message>
+    <message>
+        <source>This link brings another key for %1 than the one trusted so far. That is right if whoever runs the server made a new certificate. It may also be somebody trying to listen in. Trust the new key only if whoever runs the server told you so.</source>
+        <translation>Dieser Link bringt für %1 einen anderen Schlüssel mit als den, dem bisher vertraut wurde. Das ist richtig, wenn die Person, die den Server betreibt, ein neues Zertifikat erstellt hat. Vielleicht versucht aber auch jemand mitzuhören. Vertraue dem neuen Schlüssel nur, wenn sie es dir gesagt hat.</translation>
+    </message>
+    <message>
+        <source>Trust the new key</source>
+        <translation>Neuem Schlüssel vertrauen</translation>
+    </message>
+    <message>
         <source>Trust this server?</source>
         <translation>Diesem Server vertrauen?</translation>
     </message>
@@ -574,18 +586,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Trust and connect</source>
         <translation>Vertrauen und verbinden</translation>
-    </message>
-    <message>
-        <source>Import profile</source>
-        <translation>Profil importieren</translation>
-    </message>
-    <message>
-        <source>The profile on this computer is replaced, together with the rights it has on servers. Export it first if you might need it again. Continue?</source>
-        <translation>Das Profil auf diesem Computer wird ersetzt, zusammen mit seinen Rechten auf Servern. Exportiere es vorher, falls du es noch brauchst. Fortfahren?</translation>
-    </message>
-    <message>
-        <source>You have the newest version.</source>
-        <translation>Du hast die neueste Version.</translation>
     </message>
     <message>
         <source>Turn to the right</source>
@@ -606,6 +606,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Show the cameras</source>
         <translation>Kameras anzeigen</translation>
+    </message>
+    <message>
+        <source>Import profile</source>
+        <translation>Profil importieren</translation>
+    </message>
+    <message>
+        <source>The profile on this computer is replaced, together with the rights it has on servers. Export it first if you might need it again. Continue?</source>
+        <translation>Das Profil auf diesem Computer wird ersetzt, zusammen mit seinen Rechten auf Servern. Exportiere es vorher, falls du es noch brauchst. Fortfahren?</translation>
+    </message>
+    <message>
+        <source>You have the newest version.</source>
+        <translation>Du hast die neueste Version.</translation>
     </message>
     <message>
         <source>Could not check: %1</source>
@@ -834,18 +846,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <source>Close</source>
         <translation>Schließen</translation>
     </message>
-    <message>
-        <source>you are here</source>
-        <translation>du bist hier</translation>
-    </message>
-    <message>
-        <source>Cancel</source>
-        <translation>Abbrechen</translation>
-    </message>
-    <message>
-        <source>Channels and people</source>
-        <translation>Channels und Personen</translation>
-    </message>
     <message numerus="yes">
         <source>Turn your camera off. %n watching.
 Right click to turn or mirror the picture.</source>
@@ -861,6 +861,18 @@ Rechtsklick, um das Bild zu drehen oder zu spiegeln.</numerusform>
 Right click to turn or mirror the picture.</source>
         <translation>Den anderen in diesem Channel deine Kamera zeigen.
 Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
+    </message>
+    <message>
+        <source>you are here</source>
+        <translation>du bist hier</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Channels and people</source>
+        <translation>Channels und Personen</translation>
     </message>
     <message>
         <source>Hold to whisper</source>
@@ -1493,18 +1505,6 @@ Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
         <translation>Kamera</translation>
     </message>
     <message>
-        <source>Updates</source>
-        <translation>Updates</translation>
-    </message>
-    <message>
-        <source>Check for new versions automatically</source>
-        <translation>Automatisch nach neuen Versionen suchen</translation>
-    </message>
-    <message>
-        <source>Asks GitHub once a day whether there is a new version. Nothing else is sent.</source>
-        <translation>Fragt einmal am Tag bei GitHub nach, ob es eine neue Version gibt. Sonst wird nichts gesendet.</translation>
-    </message>
-    <message>
         <source>Not turned</source>
         <translation>Nicht gedreht</translation>
     </message>
@@ -1535,6 +1535,18 @@ Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
     <message>
         <source>Left and right swap places, for you and for everybody watching.</source>
         <translation>Links und rechts werden vertauscht, für dich und für alle, die zuschauen.</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Updates</translation>
+    </message>
+    <message>
+        <source>Check for new versions automatically</source>
+        <translation>Automatisch nach neuen Versionen suchen</translation>
+    </message>
+    <message>
+        <source>Asks GitHub once a day whether there is a new version. Nothing else is sent.</source>
+        <translation>Fragt einmal am Tag bei GitHub nach, ob es eine neue Version gibt. Sonst wird nichts gesendet.</translation>
     </message>
     <message>
         <source>Install updates when OpenSpeak is closed, without asking</source>

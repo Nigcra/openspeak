@@ -203,8 +203,11 @@ void Connection::open(const ServerAddress& server, const QString& nickname,
                       const QString& password, const Profile& profile) {
     stop();
     address_ = server;
-    // A link brings the key of the certificate the server made for itself, which counts.
-    trustCertificate(server, server.fingerprint);
+    // A link brings the key of the certificate the server made for itself, which counts for a
+    // server not met before. Another than the one trusted must have been confirmed, see
+    // MainWindow::askToTrustLink().
+    if (trustedCertificate(server).isEmpty())
+        trustCertificate(server, server.fingerprint);
     config_.url = server.url().toStdString();
     config_.nickname = nickname.trimmed().toStdString();
     config_.password = password.toStdString();

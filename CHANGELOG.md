@@ -14,6 +14,11 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
   oder links oder spiegelt es, auch während die Kamera läuft. Alle sehen es so, wie du es
   einstellst. Dasselbe gibt es in den Einstellungen; OpenSpeak merkt es sich.
 - **Für Admins:** Ein Server ohne Passwort ist jetzt erlaubt; dann kommen Gäste immer herein.
+- **Sicherheit:** Namen von Dateien und Leuten zeigt OpenSpeak überall als reinen Text. Das
+  Serverpasswort geht nur noch an den Server, für den du es eingegeben hast. Bringt ein Link für
+  einen bekannten Server einen anderen Schlüssel mit, fragt OpenSpeak jetzt nach, statt ihn
+  einfach zu übernehmen. Dateinamen mit versteckten Steuerzeichen, die etwa aus einer EXE
+  scheinbar eine PDF machen, werden beim Speichern bereinigt.
 
 ## 0.1.9
 

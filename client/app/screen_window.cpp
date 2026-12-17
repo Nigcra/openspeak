@@ -107,6 +107,7 @@ void ScreenWindow::buildBar() {
         const auto volume = volumes_[sharer];
         if (screens_.size() > 1) {
             auto* name = new QLabel{screen.nickname};
+            name->setTextFormat(Qt::PlainText);
             name->setMaximumWidth(140);
             barLayout_->addWidget(name);
         }
@@ -145,6 +146,7 @@ void ScreenWindow::buildBar() {
         barLayout_->addWidget(slider);
         if (const auto codec = codecs_.find(sharer); codec != codecs_.end()) {
             auto* label = new QLabel{codec->second};
+            label->setTextFormat(Qt::PlainText);
             label->setObjectName("screenCodec");
             label->setToolTip(tr("How the pictures of this screen are encoded"));
             barLayout_->addWidget(label);

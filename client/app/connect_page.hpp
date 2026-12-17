@@ -46,6 +46,8 @@ private:
     void updateHints();
     /// Puts the address of the chosen server into the fields.
     void choose(int row);
+    /// Empties the password if it was entered for another server than the one now chosen.
+    void forgetPasswordOfOthers();
     void toggleFavorite();
     void removeServer();
     void updateServerButtons();
@@ -53,6 +55,8 @@ private:
     QLineEdit* host_;
     QLineEdit* nickname_;
     QLineEdit* password_;
+    /// The server the password was entered for.
+    ServerAddress passwordFor_;
     QLabel* error_;
     QPushButton* button_;
     QWidget* form_;

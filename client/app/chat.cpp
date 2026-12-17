@@ -83,14 +83,20 @@ QString durationText(double seconds) {
 
 QString safeFileName(const QString& name) {
     QString safe;
-    for (const auto c : name)
+    for (const auto c : name) {
+        // Invisible marks such as right to left make "x\u202Efdp.exe" look like a PDF: gone.
+        if (c.category() == QChar::Other_Format)
+            continue;
         safe += c.category() == QChar::Other_Control || QStringLiteral("<>:\"/\\|?*").contains(c) ? u'_' : c;
+    }
     // Windows drops dots and spaces at the end, and some names are devices.
     while (safe.endsWith(u'.') || safe.endsWith(u' '))
         safe.chop(1);
     safe = safe.trimmed();
-    static const QRegularExpression device{QStringLiteral(R"(^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$)"),
-                                           QRegularExpression::CaseInsensitiveOption};
+    // Also COM¹ to COM³ and LPT¹ to LPT³ with superscript digits, and the consoles.
+    static const QRegularExpression device{
+        QStringLiteral(R"(^(con|prn|aux|nul|(com|lpt)[\d\x{B9}\x{B2}\x{B3}]|conin\$|conout\$)(\..*)?$)"),
+        QRegularExpression::CaseInsensitiveOption};
     if (device.match(safe).hasMatch())
         safe.prepend(u'_');
     return safe.isEmpty() || safe.startsWith(u'.') ? QStringLiteral("file") + safe : safe;
@@ -523,6 +529,9 @@ void Chat::updateTransfers() {
         auto row = std::find_if(rows_.begin(), rows_.end(), [&](const Row& r) { return r.id == transfer.id; });
         if (row == rows_.end()) {
             Row created{transfer.id, new QWidget, new QLabel, new QProgressBar, new QPushButton};
+            // Names of files and people come from others: never read as HTML, which could load
+            // pictures from anywhere, on Windows from shares that ask for the password hash.
+            created.label->setTextFormat(Qt::PlainText);
             auto* layout = new QHBoxLayout{created.widget};
             layout->setContentsMargins({});
             layout->addWidget(created.label, 1);
@@ -575,7 +584,7 @@ void Chat::updateTransfers() {
                              transfer.status == Transfer::Status::Connecting || transfer.status == Transfer::Status::Running;
         finished = finished || !running;
         row->label->setText(name.arg(transfer.name, transfer.peerName) + QStringLiteral(" – ") + status);
-        row->label->setToolTip(transfer.error.isEmpty() ? transfer.path : transfer.error);
+        row->label->setToolTip(Qt::convertFromPlainText(transfer.error.isEmpty() ? transfer.path : transfer.error));
         row->progress->setRange(0, 1000);
         row->progress->setValue(transfer.size ? static_cast<int>(transfer.bytes * 1000 / transfer.size) : 0);
         row->progress->setVisible(running);

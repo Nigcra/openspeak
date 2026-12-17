@@ -437,6 +437,33 @@ private Q_SLOTS:
         QCOMPARE(Settings::load().servers[1].title(), QStringLiteral("Keller (host19)"));
     }
 
+    void passwordsStayWithTheirServer() {
+        Window w;
+        auto* page = w.findChild<ConnectPage*>();
+        auto* password = w.get<QLineEdit>("password");
+        const ServerAddress first{QStringLiteral("first.example:9870"), true, {}};
+        page->setServer(first);
+        password->setText(QStringLiteral("geheim"));
+        // The same server, spelled otherwise, keeps it.
+        page->setServer({QStringLiteral("FIRST.example:9870"), true, {}});
+        QCOMPARE(password->text(), QStringLiteral("geheim"));
+        QCOMPARE(page->password(), QStringLiteral("geheim"));
+        // Another one, from a link or the list, never gets it.
+        page->setServer({QStringLiteral("second.example"), true, {}});
+        QVERIFY(page->password().isEmpty());
+        // Neither does one typed in.
+        page->setServer(first);
+        password->setText(QStringLiteral("geheim"));
+        auto* host = w.get<QLineEdit>("host");
+        host->setFocus();
+        host->end(false);
+        QTest::keyClicks(host, QStringLiteral("0"));
+        QVERIFY(page->password().isEmpty());
+        // A password typed after the address belongs to it.
+        password->setText(QStringLiteral("neu"));
+        QCOMPARE(page->password(), QStringLiteral("neu"));
+    }
+
     void mistakesAreExplained() {
         Window w;
         picture(w, QStringLiteral("1-connect"));
@@ -471,12 +498,18 @@ private Q_SLOTS:
     void certificatesAreTrustedOnce() {
         Window a;
         // Answers questions as a person would, and counts those about certificates.
-        int asked = 0;
+        int asked = 0, declined = 0;
+        bool decline = false;
         QTimer answer;
         connect(&answer, &QTimer::timeout, &a, [&] {
             for (auto* box : a.findChildren<QMessageBox*>()) {
                 if (!box->isVisible())
                     continue;
+                if (decline && box->objectName() == QStringLiteral("linkKeyBox")) {
+                    ++declined;
+                    box->button(QMessageBox::Cancel)->click();
+                    return;
+                }
                 for (auto* button : box->buttons())
                     if (box->buttonRole(button) == QMessageBox::AcceptRole) {
                         ++asked;
@@ -519,11 +552,32 @@ private Q_SLOTS:
         QCOMPARE(a.connection().state(), Connection::State::Offline);
         QCOMPARE(asked, 1);
 
-        // A link with the key settles it, without asking.
-        QVERIFY(a.openLink(QStringLiteral("openspeak://127.0.0.1:%1#%2").arg(port_).arg(key)));
+        // A link with another key than the one trusted is a warning first, which can be declined.
+        const auto link = QStringLiteral("openspeak://127.0.0.1:%1#%2").arg(port_).arg(key);
+        decline = true;
+        QVERIFY(!a.openLink(link));
+        QCOMPARE(declined, 1);
+        QCOMPARE(trustedCertificate(address), QString(43, u'A'));
+        QCOMPARE(a.connection().state(), Connection::State::Offline);
+        // Confirmed, it settles it.
+        decline = false;
+        QVERIFY(a.openLink(link));
         QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
-        QCOMPARE(asked, 1);
+        QCOMPARE(asked, 2);
         QCOMPARE(trustedCertificate(address), key);
+        // The key trusted already: no question.
+        leave();
+        QVERIFY(a.openLink(link));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(asked, 2);
+
+        // Connecting no longer replaces the key trusted with the one of an earlier link.
+        leave();
+        trustCertificate(address, QString(43, u'B'));
+        a.findChild<ConnectPage*>()->setServer({address.host, true, key});
+        a.get<QPushButton>("connect")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(a.error().contains(QStringLiteral("changed")), 10000);
+        QCOMPARE(trustedCertificate(address), QString(43, u'B'));
     }
 
     void peopleMeetInChannels() {
@@ -668,6 +722,14 @@ private Q_SLOTS:
         QCOMPARE(safeFileName(QStringLiteral("console.txt")), QStringLiteral("console.txt"));
         QCOMPARE(safeFileName(QStringLiteral("tab\there")), QStringLiteral("tab_here"));
         QCOMPARE(safeFileName(QString{}), QStringLiteral("file"));
+        // Marks that turn the direction of text would make this look like a PDF.
+        QCOMPARE(safeFileName(QStringLiteral("rechnung\u202Efdp.exe")), QStringLiteral("rechnungfdp.exe"));
+        QCOMPARE(safeFileName(QStringLiteral("a\u200Bb\uFEFF.txt")), QStringLiteral("ab.txt"));
+        QCOMPARE(safeFileName(QStringLiteral("COM\u00B9.txt")), QStringLiteral("_COM\u00B9.txt"));
+        QCOMPARE(safeFileName(QStringLiteral("lpt\u00B3")), QStringLiteral("_lpt\u00B3"));
+        QCOMPARE(safeFileName(QStringLiteral("CONIN$")), QStringLiteral("_CONIN$"));
+        QCOMPARE(safeFileName(QStringLiteral("conout$.log")), QStringLiteral("_conout$.log"));
+        QCOMPARE(safeFileName(QStringLiteral("coninx.txt")), QStringLiteral("coninx.txt"));
     }
 
     void peopleSendFiles() {
@@ -725,6 +787,11 @@ private Q_SLOTS:
             QVERIFY(file.open(QIODevice::ReadOnly));
             QVERIFY(file.readAll() == content);
             QVERIFY(!QFile::exists(target + QStringLiteral(".part")));
+            // Names come from others, and are shown as they are, never as HTML.
+            const auto labels = b.get<QWidget>("transfers")->findChildren<QLabel*>();
+            QVERIFY(!labels.isEmpty());
+            for (const auto* label : labels)
+                QCOMPARE(label->textFormat(), Qt::PlainText);
         };
         transfer(false, folder.filePath(QStringLiteral("direkt.bin")));
         picture(b, QStringLiteral("26-files"));

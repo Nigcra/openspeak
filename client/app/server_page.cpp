@@ -29,6 +29,7 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QStyle>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -252,6 +253,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     status_ = new QLabel;
     status_->setObjectName("status");
     status_->setWordWrap(true);
+    status_->setTextFormat(Qt::PlainText);
 
     auto* tree = new ChannelTree;
     tree->mayMove = [this](std::uint32_t session, std::uint32_t channel) {
@@ -787,7 +789,8 @@ void ServerPage::rebuildTree() {
             updateUserItem(item, user, Voice::Silent);
             // Names can repeat; the fingerprint of the profile tells people apart.
             if (!user.fingerprint.empty())
-                item->setToolTip(0, tr("Profile %1").arg(QString::fromStdString(user.fingerprint)));
+                item->setToolTip(0, Qt::convertFromPlainText(
+                    tr("Profile %1").arg(QString::fromStdString(user.fingerprint))));
             if (user.sharing) {
                 const bool button = !nativeLook() && connection_.mayWatch(user);
                 item->setData(0, kWatchRole, button);

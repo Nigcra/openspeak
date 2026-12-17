@@ -31,6 +31,18 @@
 
 namespace openspeak::app {
 
+namespace {
+
+/// A message that may hold what others chose, such as names: never read as HTML.
+QMessageBox::StandardButton showPlain(QWidget* parent, QMessageBox::Icon icon, const QString& title,
+                                      const QString& text, QMessageBox::StandardButtons buttons) {
+    QMessageBox box{icon, title, text, buttons, parent};
+    box.setTextFormat(Qt::PlainText);
+    return static_cast<QMessageBox::StandardButton>(box.exec());
+}
+
+}  // namespace
+
 MainWindow::MainWindow(bool useDevices, QWidget* parent)
     : QMainWindow{parent},
       useDevices_{useDevices},
@@ -61,6 +73,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     static_cast<QFrame*>(updateBar_)->setFrameShape(QFrame::StyledPanel);
     updateText_->setObjectName("updateText");
     updateText_->setWordWrap(true);
+    updateText_->setTextFormat(Qt::PlainText);
     updateProgress_->setTextVisible(false);
     updateNow_->setObjectName("updateNow");
     updateOnQuit_->setObjectName("updateOnQuit");
@@ -326,7 +339,8 @@ bool MainWindow::openLink(const QString& link) {
     activateWindow();
     const auto address = serverOfLink(link, settings_.servers);
     if (!address) {
-        QMessageBox::warning(this, tr("Link"), tr("This link does not lead to a server:\n%1").arg(link));
+        showPlain(this, QMessageBox::Warning, tr("Link"), tr("This link does not lead to a server:\n%1").arg(link),
+                  QMessageBox::Ok);
         return false;
     }
     const bool connected = connection_.state() != Connection::State::Offline;
@@ -340,9 +354,15 @@ bool MainWindow::openLink(const QString& link) {
             connected ? tr("Leave %1 and join %2?")
                             .arg(QString::fromStdString(connection_.server().serverName), address->host)
                       : tr("Join the server %1? You have not been there before.").arg(address->host);
-        if (QMessageBox::question(this, tr("Join server"), question) != QMessageBox::Yes)
+        if (showPlain(this, QMessageBox::Question, tr("Join server"), question,
+                      QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes)
             return false;
     }
+    // A link may bring a key, which is trusted on its own only for a server not met before.
+    const auto trusted = trustedCertificate(*address);
+    if (!address->fingerprint.isEmpty() && !trusted.isEmpty() && trusted != address->fingerprint &&
+        !askToTrustLink(*address))
+        return false;
     if (connected)
         connection_.close();
     connectPage_->setServer(*address);
@@ -351,6 +371,25 @@ bool MainWindow::openLink(const QString& link) {
         return false;
     }
     connectToServer();
+    return true;
+}
+
+bool MainWindow::askToTrustLink(const ServerAddress& address) {
+    QMessageBox box{QMessageBox::Warning, tr("Another key"),
+                    tr("This link brings another key for %1 than the one trusted so far. That is right if "
+                       "whoever runs the server made a new certificate. It may also be somebody trying to "
+                       "listen in. Trust the new key only if whoever runs the server told you so.")
+                        .arg(address.host),
+                    QMessageBox::NoButton, this};
+    box.setObjectName("linkKeyBox");
+    box.setTextFormat(Qt::PlainText);
+    auto* trust = box.addButton(tr("Trust the new key"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    if (box.clickedButton() != trust)
+        return false;
+    log::warning("trusting another key for " + address.host.toStdString() + " from a link");
+    trustCertificate(address, address.fingerprint);
     return true;
 }
 
@@ -365,6 +404,7 @@ void MainWindow::askToTrust(const QString& fingerprint) {
                        "on the overview page of its web interface or in its log:")
                         .arg(settings_.server.host),
                     QMessageBox::NoButton, this};
+    box.setTextFormat(Qt::PlainText);
     box.setInformativeText(grouped);
     auto* trust = box.addButton(tr("Trust and connect"), QMessageBox::AcceptRole);
     box.addButton(QMessageBox::Cancel);
