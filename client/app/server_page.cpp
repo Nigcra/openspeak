@@ -658,7 +658,7 @@ void ServerPage::resizeEvent(QResizeEvent* event) {
 void ServerPage::dress() {
     const bool native = nativeLook(), wide = parts_->orientation() == Qt::Horizontal;
     auto font = QApplication::font();
-    font.setPointSizeF(font.pointSizeF() * (native ? 1.4 : 1.35));
+    font.setPointSizeF(font.pointSizeF() * 1.4);
     if (!native)
         font.setWeight(QFont::DemiBold);
     title_->setFont(font);

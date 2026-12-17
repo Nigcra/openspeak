@@ -147,14 +147,13 @@ Theme currentTheme() { return current; }
 bool applyTheme(Theme theme, const QFont& system, int textPercent) {
     static const auto nativeStyle = QApplication::style()->name();
     const bool native = theme == Theme::Native, changed = theme != current;
+    // The same letters in every look: size and shape only follow the setting for text size.
     auto font = system;
-    const double size = textPercent / 100.0 * (native ? 1 : 7.0 / 6);
+    const double size = textPercent / 100.0;
     if (font.pointSizeF() > 0)
         font.setPointSizeF(font.pointSizeF() * size);
     else
         font.setPixelSize(std::max(1, static_cast<int>(font.pixelSize() * size)));
-    if (!native)  // Letters in their true shape, as browsers draw them, not fitted to whole pixels.
-        font.setHintingPreference(QFont::PreferNoHinting);
     if (!changed && font == QApplication::font())
         return false;
     current = theme;
