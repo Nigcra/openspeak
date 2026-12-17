@@ -25,6 +25,9 @@ public:
         int fps = 15;
         int maxWidth = 1920;
         int maxHeight = 1080;
+        /// The most the sharer wants to send in kbit/s; 0 for as much as the server allows.
+        /// Never more than the server allows, see setMaxKbps().
+        int maxKbps = 0;
     };
     using PacketSink = std::function<void(const std::vector<std::byte>&)>;
     /// Called on a background thread. `sharer` is a session id.
@@ -58,6 +61,7 @@ public:
     bool wanted() const;
     /// Without anybody watching, nothing is encoded or sent.
     void setWatched(bool watched);
+    /// What the server allows, which also applies when the quality asks for more.
     void setMaxKbps(int kbps);
     /// Whether everyone watching can show H.264, as the server says.
     void setH264Watchers(bool all);

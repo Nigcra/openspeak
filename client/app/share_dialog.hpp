@@ -6,6 +6,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QListWidget;
 
 namespace openspeak::app {
@@ -15,7 +16,8 @@ class ShareDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* parent = nullptr);
+    /// `serverKbps` is the most the server allows us to send, which is the most to choose.
+    ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent = nullptr);
 
     ScreenCapture::Source source() const;
     ScreenEngine::Quality quality() const;
@@ -27,6 +29,8 @@ private:
     QListWidget* list_;
     QComboBox* quality_;
     QComboBox* resolution_;
+    QDoubleSpinBox* bitrate_;
+    int serverKbps_;
     QCheckBox* sound_;
 };
 

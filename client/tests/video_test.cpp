@@ -382,6 +382,25 @@ void allowSoftwareH264(bool allowed) {
 
 }  // namespace
 
+TEST_CASE("the sharer may send less than the server allows, never more") {
+    ScreenEngine engine;
+    engine.setMaxKbps(8000);
+    ScreenEngine::Quality quality;
+    engine.share(quality);
+    CHECK(engine.stats().targetKbps == 8000);
+    quality.maxKbps = 3000;
+    engine.share(quality);
+    CHECK(engine.stats().targetKbps == 3000);
+    // A new limit of the server while sharing: the lower one counts.
+    engine.setMaxKbps(2000);
+    CHECK(engine.stats().targetKbps == 2000);
+    engine.setMaxKbps(12000);
+    CHECK(engine.stats().targetKbps == 3000);
+    quality.maxKbps = 20000;
+    engine.share(quality);
+    CHECK(engine.stats().targetKbps == 12000);
+}
+
 TEST_CASE("H.264 is split into packets and put together again") {
     VideoPacketizer sender{42};
     VideoAssembler receiver;

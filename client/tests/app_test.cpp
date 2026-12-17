@@ -11,6 +11,7 @@
 #include <QDateTime>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -1672,12 +1673,22 @@ private Q_SLOTS:
         QList<ScreenCapture::Source> sources;
         for (const char* name : {"Screen 1 (2560 × 1440)", "Screen 2 (1920 × 1080)", "Roadmap – Editor", "<b>Mail"})
             sources.append({QString::fromUtf8(name), sources.size() < 2 ? QGuiApplication::primaryScreen() : nullptr, {}});
-        ShareDialog dialog{sources};
+        ShareDialog dialog{sources, 12000};
         dialog.setAttribute(Qt::WA_DontShowOnScreen);
         dialog.show();
         dialog.findChild<QListWidget*>()->setCurrentRow(2);
         QCOMPARE(dialog.quality().fps, 15);
         QCOMPARE(dialog.quality().maxHeight, 1080);
+        // As much as the server allows, and no more.
+        auto* bitrate = dialog.findChild<QDoubleSpinBox*>("bitrate");
+        QCOMPARE(bitrate->value(), 12.0);
+        QCOMPARE(bitrate->maximum(), 12.0);
+        QCOMPARE(dialog.quality().maxKbps, 0);
+        QVERIFY(dialog.findChild<QLabel*>("bitrateLimit")->text().contains(QStringLiteral("12")));
+        bitrate->setValue(20);
+        QCOMPARE(dialog.quality().maxKbps, 0);
+        bitrate->setValue(6.5);
+        QCOMPARE(dialog.quality().maxKbps, 6500);
         // Nobody shares their sound by mistake.
         QVERIFY(!dialog.sound());
         dialog.findChild<QCheckBox*>("shareSound")->click();
@@ -1691,10 +1702,15 @@ private Q_SLOTS:
         picture(dialog, QStringLiteral("25-share"));
         // Offered again the next time.
         dialog.accept();
-        ShareDialog again{sources};
+        ShareDialog again{sources, 12000};
         QCOMPARE(again.quality().fps, 60);
         QCOMPARE(again.quality().maxHeight, 1440);
+        QCOMPARE(again.quality().maxKbps, 6500);
         QVERIFY(again.sound());
+        // A server that allows less than was chosen wins.
+        ShareDialog stricter{sources, 4000};
+        QCOMPARE(stricter.findChild<QDoubleSpinBox*>("bitrate")->value(), 4.0);
+        QCOMPARE(stricter.quality().maxKbps, 0);
         QSettings{}.remove(QStringLiteral("share"));
     }
 

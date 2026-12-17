@@ -1793,6 +1793,22 @@ Klicken für den Verbindungsstatus</translation>
         <source>Sharpness</source>
         <translation>Schärfe</translation>
     </message>
+    <message>
+        <source> Mbit/s</source>
+        <translation> Mbit/s</translation>
+    </message>
+    <message>
+        <source>Bitrate</source>
+        <translation>Bitrate</translation>
+    </message>
+    <message>
+        <source>More gives a sharper picture, but needs a faster upload. Less leaves more of your connection for games and voice.</source>
+        <translation>Mehr ergibt ein schärferes Bild, braucht aber einen schnelleren Upload. Weniger lässt mehr von deiner Verbindung für Spiele und Sprache übrig.</translation>
+    </message>
+    <message>
+        <source>The server allows you at most %1 Mbit/s and enforces this limit; you can only choose less.</source>
+        <translation>Der Server erlaubt dir höchstens %1 Mbit/s und setzt diese Grenze durch; du kannst nur weniger wählen.</translation>
+    </message>
 </context>
 <context>
     <name>openspeak::app::SoundCapture</name>

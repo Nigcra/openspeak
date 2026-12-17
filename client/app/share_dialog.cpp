@@ -1,13 +1,16 @@
 #include "app/share_dialog.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QLocale>
 #include <QSettings>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -16,8 +19,15 @@
 
 namespace openspeak::app {
 
-ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* parent)
-    : QDialog{parent}, sources_{sources} {
+namespace {
+
+/// The least that makes sense to choose, in kbit/s.
+constexpr int kMinKbps = 500;
+
+}  // namespace
+
+ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent)
+    : QDialog{parent}, sources_{sources}, serverKbps_{std::max(kMinKbps, serverKbps)} {
     setWindowTitle(tr("Share screen"));
     resize(420, 420);
 
@@ -52,6 +62,27 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
                           "computer plays except OpenSpeak."));
     sound_->setChecked(settings.value("share/sound", false).toBool());
 
+    // In Mbit/s, which people know from their internet connection.
+    const double serverMbps = serverKbps_ / 1000.0;
+    bitrate_ = new QDoubleSpinBox;
+    bitrate_->setObjectName("bitrate");
+    bitrate_->setDecimals(1);
+    bitrate_->setRange(kMinKbps / 1000.0, serverMbps);
+    bitrate_->setSingleStep(0.5);
+    bitrate_->setSuffix(tr(" Mbit/s"));
+    bitrate_->setAccessibleName(tr("Bitrate"));
+    bitrate_->setToolTip(tr("More gives a sharper picture, but needs a faster upload. Less leaves more of "
+                            "your connection for games and voice."));
+    // 0, or nothing remembered: as much as the server allows.
+    const int remembered = settings.value("share/kbps", 0).toInt();
+    bitrate_->setValue(remembered > 0 ? std::min(remembered, serverKbps_) / 1000.0 : serverMbps);
+    auto* limit = new QLabel{tr("The server allows you at most %1 Mbit/s and enforces this limit; "
+                                "you can only choose less.")
+                                 .arg(QLocale{}.toString(serverMbps, 'f', 1))};
+    limit->setObjectName("bitrateLimit");
+    limit->setWordWrap(true);
+    limit->setEnabled(false);
+
     auto* hint = new QLabel{tr("Everybody in your channel can watch, including whoever joins it later. "
                                "Sharing ends when you change the channel.")};
     hint->setWordWrap(true);
@@ -67,12 +98,16 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, QWidget* p
     auto* form = new QFormLayout;
     form->addRow(tr("Optimize for"), quality_);
     form->addRow(tr("Sharpness"), resolution_);
+    form->addRow(tr("Bitrate"), bitrate_);
+    form->addRow(QString{}, limit);
     form->addRow(QString{}, sound_);
     connect(this, &QDialog::accepted, this, [this] {
         QSettings settings;
         settings.setValue("share/fps", quality_->currentData());
         settings.setValue("share/height", resolution_->currentData());
         settings.setValue("share/sound", sound_->isChecked());
+        // At the limit, a server that later allows more gives more.
+        settings.setValue("share/kbps", quality().maxKbps);
     });
     auto* layout = new QVBoxLayout{this};
     layout->addWidget(list_, 1);
@@ -93,6 +128,8 @@ ScreenEngine::Quality ShareDialog::quality() const {
     // In either orientation, see fromBgra().
     quality.maxHeight = resolution_->currentData().toInt();
     quality.maxWidth = quality.maxHeight * 16 / 9;
+    const int kbps = static_cast<int>(std::lround(bitrate_->value() * 1000));
+    quality.maxKbps = kbps >= serverKbps_ ? 0 : kbps;
     return quality;
 }
 

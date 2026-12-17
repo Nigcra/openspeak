@@ -429,7 +429,7 @@ void MainWindow::connectToServer() {
 }
 
 void MainWindow::askWhatToShare() {
-    ShareDialog dialog{ScreenCapture::sources(), this};
+    ShareDialog dialog{ScreenCapture::sources(), connection_.server().maxScreenKbps, this};
     if (dialog.exec() != QDialog::Accepted)
         return;
     connection_.startSharing(dialog.quality(), dialog.sound());

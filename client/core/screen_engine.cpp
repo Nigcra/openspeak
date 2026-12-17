@@ -65,6 +65,12 @@ struct ScreenEngine::Impl {
         lastSubmitted = {};
     }
 
+    /// The server's limit, or the sharer's own below it; and starting from there. Needs `mutex`.
+    void limit() {
+        const int own = quality.maxKbps;
+        maxKbps = targetKbps = std::max(kMinKbps, own > 0 ? std::min(serverKbps, own) : serverKbps);
+    }
+
     void encodeLoop(const std::stop_token& stop) {
         VideoEncoder vp9;
         std::unique_ptr<H264Encoder> h264;
@@ -267,7 +273,8 @@ struct ScreenEngine::Impl {
     bool h264Watchers = false;
     bool hardware = true;
     bool h264Failed = false;  ///< Until sharing starts again, or the setting is changed.
-    int maxKbps = 4000;
+    int serverKbps = 4000;  ///< What the server allows.
+    int maxKbps = 4000;     ///< That, or less if the quality asks for less.
     int targetKbps = 4000;
     Stats stats;
 
@@ -308,7 +315,7 @@ void ScreenEngine::share(const Quality& quality) {
         impl_->quality = quality;
         impl_->sharing = true;
         impl_->h264Failed = false;
-        impl_->targetKbps = impl_->maxKbps;
+        impl_->limit();
     }
     impl_->wake.notify_all();
 }
@@ -365,7 +372,8 @@ void ScreenEngine::setWatched(bool watched) {
 
 void ScreenEngine::setMaxKbps(int kbps) {
     const std::lock_guard lock{impl_->mutex};
-    impl_->maxKbps = impl_->targetKbps = std::max(kMinKbps, kbps);
+    impl_->serverKbps = kbps;
+    impl_->limit();
 }
 
 void ScreenEngine::setH264Watchers(bool all) {
