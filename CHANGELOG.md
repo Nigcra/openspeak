@@ -12,6 +12,10 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
   Weboberfläche nach dem Passwort zusätzlich den Code vom Handy. Wer sein Handy verliert, dem
   schaltet ein anderer Admin die App unter „Konten“ ab, oder auf dem Server
   `openspeak-server account reset-two-factor <Name>`.
+- **Verbindungsstatus:** Das Signal-Symbol unten neben den Einstellungen zeigt in Grün, Gelb oder
+  Rot, wie gut die Verbindung ist. Ein Klick darauf zeigt Paketverlust in beide Richtungen,
+  Leerlaufzeit, Dateiübertragungen und, wenn sie laufen, Bildschirm und Kamera in kbit/s mit dem
+  verwendeten Encoder, jeweils mit dem Verlauf der letzten Minute.
 
 ## 0.1.10
 

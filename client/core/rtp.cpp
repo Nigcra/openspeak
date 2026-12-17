@@ -94,6 +94,28 @@ std::vector<std::byte> serializeRtp(const RtpPacket& packet) {
     return out;
 }
 
+std::optional<double> reportedLoss(std::span<const std::byte> control, std::uint32_t ssrc) {
+    constexpr unsigned kSenderReport = 200, kReceiverReport = 201;
+    std::optional<double> loss;
+    // Several messages may share one packet.
+    while (control.size() >= 8) {
+        const auto count = read(control, 0, 1) & 0x1f;
+        const auto type = read(control, 1, 1);
+        const auto length = 4 * (std::size_t{read(control, 2, 2)} + 1);
+        if (length > control.size())
+            break;
+        const auto message = control.first(length);
+        control = control.subspan(length);
+        if (type != kSenderReport && type != kReceiverReport)
+            continue;
+        std::size_t at = type == kSenderReport ? 28 : 8;
+        for (unsigned i = 0; i < count && at + 24 <= length; ++i, at += 24)
+            if (read(message, at, 4) == ssrc)
+                loss = read(message, at + 4, 1) / 256.0;
+    }
+    return loss;
+}
+
 std::int64_t SequenceUnwrapper::unwrap(std::uint16_t sequence) {
     if (last_) {
         const auto delta =

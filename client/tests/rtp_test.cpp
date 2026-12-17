@@ -102,3 +102,16 @@ TEST_CASE("sample ring keeps order across the wrap and never reads partially") {
     const std::array<float, 7> tooMuch{};
     CHECK(ring.write(tooMuch) == 5);
 }
+
+TEST_CASE("the loss a receiver reports is found for the right stream") {
+    // A receiver report of 0x11111111 with two blocks, then a picture loss indication.
+    const auto report = bytes({0x82, 201, 0, 13, 0x11, 0x11, 0x11, 0x11,
+                               0x22, 0x22, 0x22, 0x22, 64, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               0x33, 0x33, 0x33, 0x33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               0x81, 206, 0, 2, 0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22});
+    REQUIRE(reportedLoss(report, 0x22222222));
+    CHECK(*reportedLoss(report, 0x22222222) == doctest::Approx(0.25));
+    CHECK(reportedLoss(report, 0x33333333) == 0.0);
+    CHECK_FALSE(reportedLoss(report, 0x44444444));
+    CHECK_FALSE(reportedLoss(bytes({0x82, 201, 0, 40, 1, 2}), 0x22222222));  // Cut off.
+}

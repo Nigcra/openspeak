@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -38,6 +39,19 @@ public:
         JitterBuffer::Stats stats;
     };
 
+    /// Counted since the engine was made, for a display of the connection.
+    struct Traffic {
+        /// Voice packets that arrived, on all receive streams together.
+        std::uint64_t received = 0;
+        /// Those that did not arrive although later ones of the same speaker did. Pauses in
+        /// talking do not count.
+        std::uint64_t lost = 0;
+        std::uint64_t sent = 0;
+        /// Share of our voice lost on the way to the server, as the server last reported it.
+        /// Empty if it has not done so lately.
+        std::optional<double> sentLoss;
+    };
+
     /// Receives finished RTP packets on the encoder thread.
     using PacketSink = std::function<void(std::vector<std::byte>)>;
 
@@ -54,6 +68,8 @@ public:
     void renderStereo(std::span<float> out);
     /// A packet that arrived on receive stream `slot`.
     void receive(std::size_t slot, std::span<const std::byte> rtp);
+    /// RTCP that the server sent about our microphone.
+    void receiveFeedback(std::span<const std::byte> rtcp);
     /// Plays a short sound at 48 kHz in mono on top of the voices, also while the sound is
     /// off for them, at `volume` times the output volume.
     void play(std::vector<float> sound, float volume);
@@ -84,6 +100,7 @@ public:
     float microphoneDb() const;
     /// People heard within the last moments.
     std::vector<Speaker> speakers() const;
+    Traffic traffic() const;
 
 private:
     struct Impl;

@@ -454,6 +454,85 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     </message>
 </context>
 <context>
+    <name>openspeak::app::ConnectionStatus</name>
+    <message>
+        <source>Connection status</source>
+        <translation>Verbindungsstatus</translation>
+    </message>
+    <message>
+        <source>Packet loss (incoming)</source>
+        <translation>Paketverlust (eingehend)</translation>
+    </message>
+    <message>
+        <source>Packet loss (outgoing)</source>
+        <translation>Paketverlust (ausgehend)</translation>
+    </message>
+    <message>
+        <source>Idle time</source>
+        <translation>Leerlaufzeit</translation>
+    </message>
+    <message>
+        <source>File transfer (incoming)</source>
+        <translation>Dateiübertragung (eingehend)</translation>
+    </message>
+    <message>
+        <source>File transfer (outgoing)</source>
+        <translation>Dateiübertragung (ausgehend)</translation>
+    </message>
+    <message>
+        <source>Screen (outgoing)</source>
+        <translation>Bildschirm (ausgehend)</translation>
+    </message>
+    <message>
+        <source>Camera (outgoing)</source>
+        <translation>Kamera (ausgehend)</translation>
+    </message>
+    <message>
+        <source>Screens and cameras (incoming)</source>
+        <translation>Bildschirme und Kameras (eingehend)</translation>
+    </message>
+    <message>
+        <source>Voice of others that did not reach you, over the last seconds in which somebody spoke</source>
+        <translation>Sprache anderer, die dich nicht erreicht hat, in den letzten Sekunden, in denen jemand gesprochen hat</translation>
+    </message>
+    <message>
+        <source>Your voice that did not reach the server, as the server reports it while you speak</source>
+        <translation>Deine Sprache, die den Server nicht erreicht hat, wie der Server es meldet, während du sprichst</translation>
+    </message>
+    <message>
+        <source>Since you last used keyboard or mouse or spoke</source>
+        <translation>Seit du zuletzt Tastatur oder Maus benutzt oder gesprochen hast</translation>
+    </message>
+    <message>
+        <source>H.264, %1</source>
+        <translation>H.264, %1</translation>
+    </message>
+    <message>
+        <source>VP9, processor</source>
+        <translation>VP9, Prozessor</translation>
+    </message>
+    <message>
+        <source>Screen (outgoing): %1</source>
+        <translation>Bildschirm (ausgehend): %1</translation>
+    </message>
+    <message>
+        <source>Camera (outgoing): %1</source>
+        <translation>Kamera (ausgehend): %1</translation>
+    </message>
+    <message>
+        <source>%1 Mbit/s</source>
+        <translation>%1 Mbit/s</translation>
+    </message>
+    <message>
+        <source>%1 kbit/s</source>
+        <translation>%1 kbit/s</translation>
+    </message>
+    <message>
+        <source>%1/s</source>
+        <translation>%1/s</translation>
+    </message>
+</context>
+<context>
     <name>openspeak::app::KeyButton</name>
     <message>
         <source>Choose…</source>
@@ -900,6 +979,10 @@ Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
         <translation>Kamera</translation>
     </message>
     <message>
+        <source>Connection status</source>
+        <translation>Verbindungsstatus</translation>
+    </message>
+    <message>
         <source>Settings</source>
         <translation>Einstellungen</translation>
     </message>
@@ -980,6 +1063,12 @@ Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
     <message>
         <source>Show your screen to the others in this channel</source>
         <translation>Den anderen in diesem Channel deinen Bildschirm zeigen</translation>
+    </message>
+    <message>
+        <source>Packet loss: %1 incoming, %2 outgoing
+Click for the connection status</source>
+        <translation>Paketverlust: %1 eingehend, %2 ausgehend
+Klicken für den Verbindungsstatus</translation>
     </message>
     <message>
         <source>H.264 (graphics card)</source>

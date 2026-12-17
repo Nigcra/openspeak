@@ -12,5 +12,7 @@ QIcon icon(const QString& name, const QColor& color);
 QColor speakingColor();
 QColor whisperColor();
 QColor warningColor();
+/// Between good and bad, as for a connection that loses some packets.
+QColor cautionColor();
 
 }  // namespace openspeak::app

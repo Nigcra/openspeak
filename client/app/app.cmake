@@ -8,6 +8,8 @@ add_library(openspeak_ui STATIC
     app/chat.cpp app/chat.hpp
     app/connect_page.cpp app/connect_page.hpp
     app/connection.cpp app/connection.hpp
+    app/connection_stats.cpp app/connection_stats.hpp
+    app/connection_status.cpp app/connection_status.hpp
     app/icons.cpp app/icons.hpp
     app/log_file.cpp app/log_file.hpp
     app/profile_store.cpp app/profile_store.hpp

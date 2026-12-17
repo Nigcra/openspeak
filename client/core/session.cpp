@@ -561,6 +561,13 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         mic.addOpusCodec(kOpusPayloadType);
         mic.addSSRC(engine.ssrc(), "openspeak");
         built.microphone = pc->addTrack(mic);
+        // The server's reports on what arrived of our voice.
+        built.microphone->onMessage(
+            [weak](const rtc::binary& packet) {
+                if (const auto self = weak.lock())
+                    self->engine.receiveFeedback(packet);
+            },
+            [](const std::string&) {});
 
         for (std::size_t i = 0; i < engine.slots(); ++i) {
             rtc::Description::Audio slot{"slot" + std::to_string(i),

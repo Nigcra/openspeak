@@ -32,6 +32,8 @@ public:
     void setManual(bool away);
     bool manual() const { return manual_; }
     bool away() const { return away_; }
+    /// Since keyboard, mouse or the voice were last used.
+    Clock::duration idle() const;
     /// Something happened in this program.
     void noteActivity();
     void check();

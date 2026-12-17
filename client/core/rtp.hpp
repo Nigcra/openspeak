@@ -46,6 +46,10 @@ std::optional<RtpPacket> parseRtp(std::span<const std::byte> data,
 
 std::vector<std::byte> serializeRtp(const RtpPacket& packet);
 
+/// What the last sender or receiver report in this RTCP says about the stream `ssrc`: the share
+/// of its packets lost since the report before. Empty if no report mentions the stream.
+std::optional<double> reportedLoss(std::span<const std::byte> control, std::uint32_t ssrc);
+
 /// Turns wrapping 16-bit sequence numbers into continuous 64-bit ones.
 class SequenceUnwrapper {
 public:

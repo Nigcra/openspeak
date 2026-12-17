@@ -196,10 +196,8 @@ VideoPacketizer::Feedback VideoPacketizer::feedback(std::span<const std::byte> c
         control = control.subspan(length);
 
         if (type == kSenderReport || type == kReceiverReport) {
-            std::size_t at = type == kSenderReport ? 28 : 8;
-            for (unsigned i = 0; i < count && at + 24 <= length; ++i, at += 24)
-                if (read(message, at, 4) == ssrc_)
-                    result.loss = read(message, at + 4, 1) / 256.0;
+            if (const auto loss = reportedLoss(message, ssrc_))
+                result.loss = loss;
             continue;
         }
         if (length < 12 || count != 1 || read(message, 8, 4) != ssrc_)

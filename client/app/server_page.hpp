@@ -6,6 +6,7 @@
 #include <QWidget>
 
 #include "app/connection.hpp"
+#include "app/connection_stats.hpp"
 
 class QBoxLayout;
 class QLabel;
@@ -18,6 +19,7 @@ class QTreeWidgetItem;
 namespace openspeak::app {
 
 class Chat;
+class ConnectionStatus;
 
 /// Channels, people and what happens on the server we are connected to.
 class ServerPage : public QWidget {
@@ -36,6 +38,9 @@ public:
     void clear();
     /// What is being shared, such as "Screen 1 (2560 × 1440)" or a window's title; shown while sharing.
     void setSharedSource(const QString& what, bool window);
+    /// Where the time since the user last did something comes from, for the connection status.
+    void setIdleSource(std::function<std::chrono::seconds()> idle) { stats_.setIdleSource(std::move(idle)); }
+    const ConnectionStats& connectionStats() const { return stats_; }
     /// Adds what can be done with a channel, a person or, without item, the server.
     void fillMenu(QMenu& menu, const QTreeWidgetItem* item);
 
@@ -69,6 +74,8 @@ private:
     void updateSharing();
     void updateShareCodec();
     void updateCamera();
+    /// Colours the symbol of the connection by how well it works.
+    void updateLink();
     QString whisperTargets() const;
     void fillChannelMenu(QMenu& menu, std::uint32_t id);
     void fillUserMenu(QMenu& menu, const User& user);
@@ -115,8 +122,11 @@ private:
     QPushButton* sound_;
     QPushButton* share_;
     QPushButton* camera_;
+    QPushButton* link_;
     QPushButton* settings_;
     QPushButton* disconnect_;
+    ConnectionStats stats_;
+    ConnectionStatus* linkStatus_;
     QTimer speakingTimer_;
     QHash<std::uint32_t, QTreeWidgetItem*> userItems_;
     QSet<std::uint32_t> collapsed_;  ///< Channels somebody has closed in the tree.

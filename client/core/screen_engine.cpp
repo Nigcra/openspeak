@@ -287,6 +287,7 @@ struct ScreenEngine::Impl {
     std::deque<Arrived> backlog;
     bool resetDecoders = false;  ///< After a new connection, nothing of before goes on.
     std::atomic<std::uint64_t> requests{0};
+    std::atomic<std::uint64_t> bytesReceived{0};
     mutable std::mutex viewerMutex;
     Viewer viewer;
     std::map<std::uint32_t, VideoCodec> codecs;
@@ -437,6 +438,7 @@ void ScreenEngine::receiveFeedback(std::span<const std::byte> packet) {
 }
 
 void ScreenEngine::receiveVideo(std::size_t view, std::span<const std::byte> packet) {
+    impl_->bytesReceived += packet.size();
     VideoAssembler::Result result;
     {
         const std::lock_guard lock{impl_->viewMutex};
@@ -470,6 +472,7 @@ ScreenEngine::Stats ScreenEngine::stats() const {
     stats.targetKbps = impl_->targetKbps;
     stats.framesSeen = impl_->framesSeen;
     stats.requests = impl_->requests;
+    stats.bytesReceived = impl_->bytesReceived;
     return stats;
 }
 

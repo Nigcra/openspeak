@@ -25,6 +25,11 @@ namespace {
 constexpr int kMaxFrameSamples = kSampleRate * 120 / 1000;
 constexpr std::size_t kMaxPacketBytes = 1275;
 constexpr double kSpeakerTimeoutMs = 250;
+/// A longer gap in the numbers of a speaker's packets is a pause, or packets that were not for
+/// us, such as whispers to others; not loss.
+constexpr std::int64_t kMaxCountedGap = 25;
+/// How long a report of the server about our microphone is shown.
+constexpr double kReportValidMs = 10000;
 /// Silence after whispering, before the channel hears us again. Sound cards and above all
 /// Bluetooth headsets deliver late, so the last whispered word may still be on its way.
 constexpr int kWhisperGuardMs = 200;
@@ -83,7 +88,10 @@ public:
             screen_ = packet.screenSound;
             volume_ = volumeOfNewSpeaker;
             decoderStale_ = true;
+            sequences_ = {};
+            highest_.reset();
         }
+        count(packet);
         lastPacketMs_ = now;
         whispering_ = packet.whispered;
         jitter_.push(std::move(packet), now);
@@ -101,6 +109,13 @@ public:
         if (speaker_ == 0 || screen_ || now - lastPacketMs_ > kSpeakerTimeoutMs)
             return std::nullopt;
         return AudioEngine::Speaker{speaker_, whispering_, jitter_.stats()};
+    }
+
+    /// Adds what arrived and what was lost in between to the totals.
+    void addTraffic(AudioEngine::Traffic& traffic) const {
+        const std::lock_guard lock{mutex_};
+        traffic.received += received_;
+        traffic.lost += lost_;
     }
 
     /// Adds to `out`, which has `channels` interleaved channels: one or two.
@@ -123,6 +138,21 @@ public:
     }
 
 private:
+    void count(const RtpPacket& packet) {
+        const auto at = sequences_.unwrap(packet.sequence);
+        ++received_;
+        if (highest_ && at > *highest_) {
+            const auto gap = at - *highest_ - 1;
+            // A new talkspurt follows a pause, in which nothing was sent.
+            if (gap > 0 && gap <= kMaxCountedGap && !packet.marker)
+                lost_ += static_cast<std::uint64_t>(gap);
+        } else if (highest_ && at < *highest_ && *highest_ - at <= kMaxCountedGap && lost_ > 0) {
+            --lost_;  // Late, but there after all.
+        }
+        if (!highest_ || at > *highest_)
+            highest_ = at;
+    }
+
     bool decodeNext(double now) {
         JitterBuffer::Frame frame;
         bool stale = false;
@@ -158,6 +188,10 @@ private:
     }
 
     mutable std::mutex mutex_;  // Held only for moments, never while decoding.
+    SequenceUnwrapper sequences_;
+    std::optional<std::int64_t> highest_;
+    std::uint64_t received_ = 0;
+    std::uint64_t lost_ = 0;
     JitterBuffer jitter_;
     std::uint32_t speaker_ = 0;
     bool screen_ = false;
@@ -329,8 +363,10 @@ struct AudioEngine::Impl {
         packet.marker = starting;
         packet.whisperId = audience;
         const std::lock_guard lock{sinkMutex};
-        if (sink)
+        if (sink) {
             sink(serializeRtp(packet));
+            ++sent;
+        }
     }
 
     Config config;  // Not changed after construction.
@@ -359,6 +395,10 @@ struct AudioEngine::Impl {
     std::counting_semaphore<> captured{0};
 
     std::mutex sinkMutex;
+    std::atomic<std::uint64_t> sent{0};
+    std::mutex reportMutex;
+    std::optional<double> sentLoss;
+    double reportedAt = 0;
     std::mutex soundsMutex;
     std::vector<Sound> sounds;
     PacketSink sink;
@@ -407,6 +447,15 @@ void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
             volume = it->second;
     }
     impl_->streams[slot].push(std::move(*packet), volume, impl_->config.clock());
+}
+
+void AudioEngine::receiveFeedback(std::span<const std::byte> rtcp) {
+    const auto loss = reportedLoss(rtcp, impl_->ssrc);
+    if (!loss)
+        return;
+    const std::lock_guard lock{impl_->reportMutex};
+    impl_->sentLoss = loss;
+    impl_->reportedAt = impl_->config.clock();
 }
 
 void AudioEngine::play(std::vector<float> sound, float volume) {
@@ -461,6 +510,17 @@ std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
 bool AudioEngine::transmitting() const { return impl_->transmitting; }
 bool AudioEngine::whispering() const { return impl_->whispering; }
 float AudioEngine::microphoneDb() const { return impl_->microphoneDb; }
+
+AudioEngine::Traffic AudioEngine::traffic() const {
+    Traffic traffic;
+    for (const auto& stream : impl_->streams)
+        stream.addTraffic(traffic);
+    traffic.sent = impl_->sent;
+    const std::lock_guard lock{impl_->reportMutex};
+    if (impl_->sentLoss && impl_->config.clock() - impl_->reportedAt <= kReportValidMs)
+        traffic.sentLoss = impl_->sentLoss;
+    return traffic;
+}
 
 std::vector<AudioEngine::Speaker> AudioEngine::speakers() const {
     std::vector<Speaker> result;

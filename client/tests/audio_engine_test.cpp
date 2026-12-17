@@ -259,6 +259,53 @@ TEST_CASE("garbage from the network is harmless") {
     CHECK(finite);
 }
 
+TEST_CASE("missing voice packets are counted, pauses and late ones are not") {
+    AudioEngine engine{unprocessed()};
+    const auto send = [&engine](std::size_t slot, std::uint32_t speaker, int sequence, bool marker = false) {
+        RtpPacket p;
+        p.sequence = static_cast<std::uint16_t>(sequence);
+        p.timestamp = static_cast<std::uint32_t>(sequence) * 960;
+        p.speaker = speaker;
+        p.marker = marker;
+        p.payload = {0xf8, 0xff, 0xfe};
+        engine.receive(slot, serializeRtp(p));
+    };
+    for (const int s : {65530, 65531, 65534, 65535, 0, 3})  // 3 missing, across the wrap.
+        send(0, 7, s);
+    CHECK(engine.traffic().received == 6);
+    CHECK(engine.traffic().lost == 4);
+    send(0, 7, 2);  // Late after all.
+    CHECK(engine.traffic().lost == 3);
+    send(0, 7, 200);         // A long pause, or whispers to others.
+    send(0, 7, 205, true);   // A new talkspurt.
+    CHECK(engine.traffic().lost == 3);
+    send(0, 8, 1000);        // Somebody else takes over the stream.
+    send(1, 9, 10);
+    send(1, 9, 12);
+    CHECK(engine.traffic().received == 12);
+    CHECK(engine.traffic().lost == 4);
+}
+
+TEST_CASE("the server's report on our voice is kept for a while") {
+    double now = 0;
+    auto config = unprocessed();
+    config.clock = [&now] { return now; };
+    AudioEngine engine{config};
+    CHECK_FALSE(engine.traffic().sentLoss);
+    std::vector<std::byte> report(32);
+    const std::uint8_t head[] = {0x81, 201, 0, 7, 1, 2, 3, 4};
+    for (std::size_t i = 0; i < sizeof head; ++i)
+        report[i] = std::byte{head[i]};
+    for (int i = 0; i < 4; ++i)
+        report[8 + static_cast<std::size_t>(i)] = std::byte{static_cast<std::uint8_t>(engine.ssrc() >> (24 - 8 * i))};
+    report[12] = std::byte{26};  // About 10 %.
+    engine.receiveFeedback(report);
+    REQUIRE(engine.traffic().sentLoss);
+    CHECK(*engine.traffic().sentLoss == doctest::Approx(26 / 256.0));
+    now = 60000;
+    CHECK_FALSE(engine.traffic().sentLoss);
+}
+
 TEST_CASE("music in stereo keeps its sides, and voice is in the middle") {
     // A bot playing a tone on the left only.
     int error = OPUS_OK;

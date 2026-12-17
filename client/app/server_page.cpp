@@ -35,6 +35,7 @@
 #include <QWidgetAction>
 
 #include "app/chat.hpp"
+#include "app/connection_status.hpp"
 #include "app/icons.hpp"
 
 namespace openspeak::app {
@@ -246,7 +247,7 @@ struct Question : QDialog {
 }  // namespace
 
 ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
-    : QWidget{parent}, connection_{connection}, audio_{audio} {
+    : QWidget{parent}, connection_{connection}, audio_{audio}, stats_{connection, audio} {
     title_ = new QLabel;
     title_->setObjectName("serverTitle");
     title_->setTextFormat(Qt::PlainText);
@@ -347,6 +348,10 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     camera_ = new QPushButton;
     camera_->setObjectName("camera");
     camera_->setAccessibleName(tr("Camera"));
+    link_ = new QPushButton;
+    link_->setObjectName("link");
+    link_->setAccessibleName(tr("Connection status"));
+    linkStatus_ = new ConnectionStatus{stats_, connection_, this};
     settings_ = new QPushButton;
     settings_->setToolTip(tr("Settings"));
     settings_->setAccessibleName(tr("Settings"));
@@ -354,7 +359,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     disconnect_->setToolTip(tr("Disconnect"));
     disconnect_->setAccessibleName(tr("Disconnect"));
 
-    for (auto* button : {share_, camera_, settings_, disconnect_})
+    for (auto* button : {share_, camera_, link_, settings_, disconnect_})
         button->setProperty("quiet", true);  // For the style sheet.
 
     auto* controls = new QHBoxLayout;
@@ -363,6 +368,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     controls->addWidget(share_);
     controls->addWidget(camera_);
     controls->addStretch(1);
+    controls->addWidget(link_);
     controls->addWidget(settings_);
     controls->addWidget(disconnect_);
     auto* who = new QVBoxLayout;
@@ -449,6 +455,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
             connection_.watch(user->first);
     });
     connect(settings_, &QPushButton::clicked, this, &ServerPage::settingsRequested);
+    connect(link_, &QPushButton::clicked, this, [this] { linkStatus_->popUp(link_); });
+    connect(&stats_, &ConnectionStats::updated, this, &ServerPage::updateLink);
     connect(disconnect_, &QPushButton::clicked, &connection_, &Connection::close);
     // Covers double click and the enter key.
     connect(tree_, &QTreeWidget::itemActivated, this, &ServerPage::joinSelected);
@@ -586,6 +594,18 @@ void ServerPage::updateCamera() {
                                 "Right click to turn or mirror the picture."));
 }
 
+void ServerPage::updateLink() {
+    const auto quality = stats_.quality();
+    const auto color = quality == LinkQuality::Poor   ? warningColor()
+                       : quality == LinkQuality::Fair ? cautionColor()
+                       : quality == LinkQuality::Good ? speakingColor()
+                                                      : palette().color(QPalette::ButtonText);
+    link_->setIcon(icon(QStringLiteral("signal"), color));
+    link_->setToolTip(tr("Packet loss: %1 incoming, %2 outgoing\nClick for the connection status")
+                          .arg(ConnectionStatus::lossText(stats_.lossIn()),
+                               ConnectionStatus::lossText(stats_.lossOut())));
+}
+
 void ServerPage::updateShareCodec() {
     const auto stats = connection_.screen().stats();
     if (!connection_.sharing() || stats.encoder.empty()) {
@@ -648,7 +668,7 @@ void ServerPage::dress() {
     bottom_->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     bottom_->setStretch(0, wide ? 1 : 0);
 
-    for (auto* button : {microphone_, sound_, share_, camera_, settings_, disconnect_})
+    for (auto* button : {microphone_, sound_, share_, camera_, link_, settings_, disconnect_})
         button->setIconSize(native ? QSize{16, 16} : QSize{19, 19});
 
     // From edge to edge with lines between, or with the margins of the system.
@@ -710,6 +730,8 @@ void ServerPage::updateState() {
     sound_->setToolTip(tr("Turn all sound on or off (%1)")
                            .arg(sound_->shortcut().toString(QKeySequence::NativeText)));
     settings_->setIcon(icon(QStringLiteral("settings"), normal));
+    link_->setVisible(online);
+    updateLink();
     disconnect_->setIcon(icon(QStringLiteral("disconnect"), nativeLook() ? normal : warningColor()));
 
     whisperButton_->setIcon(icon(QStringLiteral("whisper"), normal));

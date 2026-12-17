@@ -37,6 +37,8 @@ public:
         double encodeMs = 0;  ///< Per frame, on average.
         std::uint64_t framesSeen = 0;
         std::uint64_t requests = 0;  ///< For packets that were lost, and for key frames.
+        /// Of the screens and webcams of others that we receive.
+        std::uint64_t bytesReceived = 0;
         /// What encoded the last frame sent: "VP9", or the name of the graphics card's encoder.
         std::string encoder;
         VideoCodec codec = VideoCodec::Vp9;

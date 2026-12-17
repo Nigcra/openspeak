@@ -200,6 +200,8 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
             serverPage_->log(away ? tr("Others see you as away now") : tr("You are back"));
     });
     connect(serverPage_, &ServerPage::awayRequested, &away_, &AwayDetector::setManual);
+    serverPage_->setIdleSource(
+        [this] { return std::chrono::duration_cast<std::chrono::seconds>(away_.idle()); });
     // The same as the buttons, from any program.
     connect(&audio_, &Audio::muteKeyPressed, this, [this] {
         if (connection_.state() == Connection::State::Online)

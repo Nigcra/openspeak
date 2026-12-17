@@ -69,6 +69,8 @@
 
 #include "app/log_file.hpp"
 #include "app/connect_page.hpp"
+#include "app/connection_stats.hpp"
+#include "app/connection_status.hpp"
 #include "app/main_window.hpp"
 #include "app/meeting_window.hpp"
 #include "app/chat.hpp"
@@ -1834,6 +1836,47 @@ private Q_SLOTS:
         QVERIFY(detector.away());
         detector.setManual(false);
         QVERIFY(!detector.away());
+    }
+
+    void connectionQualityIsJudgedByLoss() {
+        QVERIFY(!lossShare(0, 0));
+        QCOMPARE(*lossShare(90, 10), 0.1);
+        QCOMPARE(judge(std::nullopt, std::nullopt), LinkQuality::Unknown);
+        QCOMPARE(judge(0.0, std::nullopt), LinkQuality::Good);
+        QCOMPARE(judge(0.01, 0.05), LinkQuality::Fair);
+        QCOMPARE(judge(std::nullopt, 0.2), LinkQuality::Poor);
+        QCOMPARE(ConnectionStatus::lossText(std::nullopt), QStringLiteral("–"));
+        QCOMPARE(ConnectionStatus::durationText(std::chrono::seconds{3725}), QStringLiteral("01:02:05"));
+    }
+
+    void connectionStatusOpensFromItsButton() {
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        auto* button = a.findChild<QPushButton*>(QStringLiteral("link"));
+        QVERIFY(button && button->isVisible());
+        QVERIFY(button->toolTip().contains(QStringLiteral("–")));
+        button->click();
+        auto* status = a.findChild<ConnectionStatus*>();
+        QVERIFY(status && status->isVisible());
+        // Rows of what is not happening stay hidden; the minute fills from the right.
+        const auto* stats = &a.findChild<ServerPage*>()->connectionStats();
+        QTRY_VERIFY_WITH_TIMEOUT(stats->history().size() >= 2, 5000);
+        const auto texts = [status] {
+            QStringList result;
+            for (const auto* label : status->findChildren<QLabel*>())
+                if (label->isVisibleTo(status))
+                    result << label->text();
+            return result;
+        };
+        QVERIFY(texts().contains(ConnectionStatus::tr("Idle time")));
+        QVERIFY(!texts().contains(ConnectionStatus::tr("Screen (outgoing)")));
+        QVERIFY(std::ranges::any_of(texts(), [](const QString& t) { return t.startsWith(QStringLiteral("00:")); }));
+        picture(*status, QStringLiteral("connection-status"));
+        status->hide();
+        a.connection().close();
+        QTRY_VERIFY(!button->isVisible());
+        QVERIFY(stats->history().empty());
     }
 
     void awayPeopleGoToTheAfkChannel() {

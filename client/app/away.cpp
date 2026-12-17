@@ -56,6 +56,10 @@ void AwayDetector::setManual(bool away) {
 
 void AwayDetector::noteActivity() { active_ = std::max(active_, now_()); }
 
+AwayDetector::Clock::duration AwayDetector::idle() const {
+    return std::max(Clock::duration::zero(), now_() - std::max(active_, lastInput_()));
+}
+
 void AwayDetector::check() {
     if (speaking_ && speaking_())
         noteActivity();

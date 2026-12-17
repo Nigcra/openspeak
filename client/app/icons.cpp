@@ -42,6 +42,7 @@ QIcon icon(const QString& name, const QColor& color) {
 
 QColor speakingColor() { return darkBackground() ? QColor{0x3d, 0xd6, 0x8c} : QColor{0x0b, 0x7a, 0x4b}; }
 QColor whisperColor() { return darkBackground() ? QColor{0xc4, 0xa7, 0xff} : QColor{0x6d, 0x3f, 0xc4}; }
+QColor cautionColor() { return darkBackground() ? QColor{0xf2, 0xc1, 0x4e} : QColor{0x8a, 0x5a, 0x00}; }
 QColor warningColor() { return darkBackground() ? QColor{0xff, 0x8f, 0x80} : QColor{0xb3, 0x26, 0x1e}; }
 
 }  // namespace openspeak::app

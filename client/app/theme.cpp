@@ -101,6 +101,7 @@ openspeak--app--Chat QToolButton:hover { background: @chosen; }
 #compose QLineEdit { background: transparent; border: none; padding: 7px 4px; }
 #connectTitle { font-weight: 600; }
 #footer { border: none; border-top: 1px solid @line; }
+#connectionStatus { background: @base; border: 1px solid @line; }
 
 QTabWidget::pane { border: none; }
 QTabBar::tab {
