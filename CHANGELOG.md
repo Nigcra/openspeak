@@ -3,6 +3,14 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.14
+
+- **Flüssiger Bildschirm teilen:** Wer einen Bildschirm mit 1440p oder 4K teilt, verschickt jetzt
+  deutlich mehr Bilder pro Sekunde, vor allem neben einem Spiel. Bisher kam der Prozessor mit dem
+  Verkleinern auf 1080p nicht hinterher. Nur wer teilt, braucht dafür die neue Version.
+- **Bilder pro Sekunde im Verbindungsstatus:** Während du teilst, steht neben der Bitrate, wie viele
+  Bilder du gerade wirklich verschickst.
+
 ## 0.1.12
 
 - **Bitrate beim Bildschirm teilen:** Beim Teilen wählst du selbst, mit wie viel Mbit/s dein Bild
