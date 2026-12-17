@@ -10,6 +10,10 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
   Voreingestellt bleibt „Nativ“, das bisherige Aussehen.
 - **Breites Fenster:** Ziehst du das Fenster breit, steht der Chat neben den Channels statt darunter.
 - **Wer spricht**, ist an den Balken aus dem Logo zu erkennen.
+- **Webcam drehen und spiegeln:** Ein Rechtsklick auf den Kamera-Knopf dreht dein Bild nach rechts
+  oder links oder spiegelt es, auch während die Kamera läuft. Alle sehen es so, wie du es
+  einstellst. Dasselbe gibt es in den Einstellungen; OpenSpeak merkt es sich.
+- **Für Admins:** Ein Server ohne Passwort ist jetzt erlaubt; dann kommen Gäste immer herein.
 
 ## 0.1.9
 
