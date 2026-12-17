@@ -3,7 +3,7 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
-## Unveröffentlicht
+## 0.1.11
 
 - **Mehrere Admins:** Weitere Administratoren legst du in der Weboberfläche unter „Konten“ an:
   ein neues Konto mit der Gruppe Admin. Jeder hat dann seine eigene Anmeldung.
@@ -17,6 +17,11 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
   den Ping zum Server mit Schwankung, Leerlaufzeit, Dateiübertragungen und, wenn sie laufen,
   Bildschirm und Kamera in kbit/s mit dem verwendeten Encoder, jeweils mit dem Verlauf der letzten
   Minute. Den Ping beantworten nur Server ab dieser Version.
+- **Eigene Kamera:** Im Kamerafenster siehst du dein Bild jetzt so, wie die anderen es sehen, also
+  auch mit „Spiegeln“ richtig herum.
+- **Sicherheit (Server):** Wer den Server mit Nachrichten überflutet, wird getrennt. Anmeldungen
+  und neue Profile von derselben Adresse sind begrenzt. Eine Sicherung zurückspielen darf nur, wer
+  den Server verwalten darf.
 
 ## 0.1.10
 
