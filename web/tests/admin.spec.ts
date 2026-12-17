@@ -1,11 +1,11 @@
 // Operates the web interface of a real server in a real browser. Needs the server built in
-// release mode after the web interface, and a PostgreSQL in OPENSPEAK_TEST_DATABASE_URL;
-// `scripts/build-web.ps1 -Test` takes care of both. With OPENSPEAK_SCREENSHOTS=<folder>,
+// release mode after the web interface; `scripts/build-web.ps1 -Test` takes care of that. The
+// server keeps its data in an SQLite file of its own. With OPENSPEAK_SCREENSHOTS=<folder>,
 // it also saves pictures.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -15,28 +15,22 @@ const root = resolve(import.meta.dirname, "../..");
 const exe = process.platform === "win32" ? ".exe" : "";
 const program =
   process.env.OPENSPEAK_SERVER ?? join(root, `server/target/release/openspeak-server${exe}`);
-const bundledPsql = join(root, ".tools/postgres/pgsql/bin/psql.exe");
-const psql = existsSync(bundledPsql) ? bundledPsql : "psql";
-const databaseServer = process.env.OPENSPEAK_TEST_DATABASE_URL ?? "";
-const database = `openspeak_test_${randomBytes(8).toString("hex")}`;
-const databaseUrl = databaseServer.replace(/\/[^/]*$/, `/${database}`);
 const password = "correct horse";
 
 let server: ChildProcess;
 let address: string;
-// Where the server keeps the state before a restore.
+// Where the server keeps its database, and the state before a restore next to it.
 let folder: string;
+let databaseUrl: string;
 
-const sql = (url: string, text: string) => execFileSync(psql, [url, "-qc", text]);
 const account = (...args: string[]) =>
   execFileSync(program, ["--database-url", databaseUrl, "account", "add", ...args], {
     input: `${password}\n`,
   });
 
 test.beforeAll(async () => {
-  if (!databaseServer) throw new Error("OPENSPEAK_TEST_DATABASE_URL is not set");
-  sql(databaseServer, `CREATE DATABASE ${database}`);
   folder = mkdtempSync(join(tmpdir(), "openspeak-web-"));
+  databaseUrl = `sqlite://${folder.replaceAll("\\", "/")}/test.db`;
   account("Chef", "--group", "Admin");
   account("Mod", "--group", "Moderator");
   const port = await new Promise<number>((done) => {
@@ -59,7 +53,6 @@ test.afterAll(async () => {
     await exited;
   }
   if (folder) rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
-  if (databaseServer) sql(databaseServer, `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
 });
 
 // Anything the browser complains about is a bug, such as code the security policy refuses.

@@ -16,15 +16,6 @@
 # Use TLS outside of a trusted network: put cert.pem and key.pem, readable for user 65532,
 # into ./tls and remove the # from the lines below.
 #
-# PostgreSQL instead of the SQLite file comes along with
-#
-#   docker compose --profile postgres up -d --build
-#
-# which needs two more settings in .env:
-#
-#   POSTGRES_PASSWORD=<letters and digits only>
-#   OPENSPEAK_DATABASE_URL=postgres://openspeak:<the same password>@db/openspeak
-#
 # Prometheus and Grafana with a ready dashboard come along with
 #
 #   docker compose --profile monitoring up -d --build
@@ -40,18 +31,13 @@ services:
   server:
     build: .
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-        # Only there with the profile postgres.
-        required: false
     ports:
       - "9870:9870/tcp"
       - "9871:9871/udp"
       - "9872:9872/udp"
       - "9880-9979:9880-9979/udp"
     environment:
-      OPENSPEAK_DATABASE_URL: ${OPENSPEAK_DATABASE_URL:-sqlite:///data/openspeak.db}
+      OPENSPEAK_DATABASE_URL: sqlite:///data/openspeak.db
       OPENSPEAK_ADVERTISE_IP: ${OPENSPEAK_ADVERTISE_IP:?is missing in .env}
       OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:?is missing in .env}
       OPENSPEAK_NAME: ${OPENSPEAK_NAME:-OpenSpeak}
@@ -62,20 +48,6 @@ services:
     volumes:
       - data:/data
     #   - ./tls:/tls:ro
-
-  db:
-    image: postgres:18
-    profiles: [postgres]
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: openspeak
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-    volumes:
-      - database:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "openspeak", "-h", "127.0.0.1"]
-      interval: 5s
-      retries: 12
 
   prometheus:
     image: prom/prometheus:v3.17.0
@@ -124,6 +96,5 @@ services:
 
 volumes:
   data:
-  database:
   prometheus:
   grafana:

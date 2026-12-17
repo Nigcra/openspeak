@@ -1,6 +1,6 @@
 """Runs the example bots against a real server, with people played by plain WebSocket clients.
 
-Needs the server built in release mode and a PostgreSQL in OPENSPEAK_TEST_DATABASE_URL:
+Needs the server built in release mode, which keeps its data in an SQLite file of its own:
 
     python -m unittest discover -s tests
 """
@@ -11,7 +11,6 @@ import hashlib
 import importlib
 import json
 import os
-import secrets
 import shutil
 import re
 import socket
@@ -36,9 +35,6 @@ import ed25519  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 PROGRAM = os.environ.get("OPENSPEAK_SERVER") or str(ROOT / f"server/target/release/openspeak-server{EXE}")
-PSQL = str(ROOT / ".tools/postgres/pgsql/bin/psql.exe")
-PSQL = PSQL if Path(PSQL).exists() else shutil.which("psql") or "psql"
-DATABASE_SERVER = os.environ.get("OPENSPEAK_TEST_DATABASE_URL", "")
 # A real client that only listens; see client/tests/e2e.cpp.
 LISTENER = os.environ.get("OPENSPEAK_E2E") or str(ROOT / f"client/build/Release/openspeak-e2e{EXE}")
 if not Path(LISTENER).exists():
@@ -129,13 +125,11 @@ class Person:
         return await asyncio.wait_for(wait(), 10)
 
 
-@unittest.skipUnless(DATABASE_SERVER, "OPENSPEAK_TEST_DATABASE_URL is not set")
 class BotTest(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
-        cls.database = f"openspeak_test_{secrets.token_hex(8)}"
-        cls.database_url = DATABASE_SERVER.rsplit("/", 1)[0] + "/" + cls.database
-        subprocess.run([PSQL, DATABASE_SERVER, "-qc", f"CREATE DATABASE {cls.database}"], check=True)
+        cls.folder = tempfile.mkdtemp(prefix="openspeak-bots-")
+        cls.database_url = "sqlite://" + Path(cls.folder, "test.db").as_posix()
         cls.keys = {name: cls.server_command("account", "bot", name).strip().splitlines()[-1]
                     for name in ("Dice", "Greeter", "Radio", "Music")}
         cls.port = free_port()
@@ -144,7 +138,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def tearDownClass(cls):
         cls.stop_server()
-        subprocess.run([PSQL, DATABASE_SERVER, "-qc", f"DROP DATABASE IF EXISTS {cls.database} WITH (FORCE)"])
+        shutil.rmtree(cls.folder, ignore_errors=True)
 
     @classmethod
     def server_command(cls, *arguments: str) -> str:

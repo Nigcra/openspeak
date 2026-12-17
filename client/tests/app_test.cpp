@@ -1,7 +1,7 @@
 // Drives the real windows against a real server, without showing them or using the
 // sound card. Needs server/target/release/openspeak-server, or its path in
-// OPENSPEAK_SERVER; skipped otherwise. The test of accounts also needs a PostgreSQL in
-// OPENSPEAK_TEST_DATABASE_URL, see scripts/postgres.ps1, and its psql. With OPENSPEAK_SCREENSHOTS=<folder> it also
+// OPENSPEAK_SERVER; skipped otherwise. The test of accounts gives the server an SQLite file of
+// its own. With OPENSPEAK_SCREENSHOTS=<folder> it also
 // saves pictures of what it sees, in OPENSPEAK_LANGUAGE (en, de) and OPENSPEAK_COLORS
 // (light, dark). With OPENSPEAK_CAPTURE set it briefly shows a window and captures that.
 
@@ -48,7 +48,6 @@
 #include <QTreeWidget>
 #include <QMimeData>
 #include <QDropEvent>
-#include <QUuid>
 
 #include <chrono>
 
@@ -1945,17 +1944,9 @@ private Q_SLOTS:
     }
 
     void accountsHaveRights() {
-        const auto url = qEnvironmentVariable("OPENSPEAK_TEST_DATABASE_URL");
-        auto psql = QStandardPaths::findExecutable(
-            QStringLiteral("psql"),
-            {QStringLiteral(OPENSPEAK_SOURCE_DIR "/../.tools/postgres/pgsql/bin")});
-        if (psql.isEmpty())
-            psql = QStandardPaths::findExecutable(QStringLiteral("psql"));
-        if (url.isEmpty() || psql.isEmpty())
-            QSKIP("no database");
-        const auto name = QStringLiteral("openspeak_test_") + QUuid::createUuid().toString(QUuid::Id128);
-        const auto database = url.left(url.lastIndexOf(u'/') + 1) + name;
-        QCOMPARE(QProcess::execute(psql, {url, "-qc", "CREATE DATABASE " + name}), 0);
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto database = QStringLiteral("sqlite://") + folder.filePath(QStringLiteral("test.db"));
         const auto account = [&](const QStringList& arguments) {
             QProcess process;
             process.start(serverProgram(), QStringList{"--database-url", database, "--channel", "Lobby",
@@ -2102,11 +2093,14 @@ private Q_SLOTS:
         QTRY_VERIFY(!anna.tree().contains(QStringLiteral("Schach/Talk")));
 
         // A channel only some may enter, and one where only some may speak.
-        const auto sql = QStringLiteral(
-            "UPDATE channel SET inherit = false WHERE name = 'Spiele';"
-            "INSERT INTO permission_rule (channel_id, permission, allow) VALUES (1, 'speak', false);"
-            "NOTIFY openspeak_changed");
-        QCOMPARE(QProcess::execute(psql, {database, "-qc", sql}), 0);
+        std::uint32_t games = 0;
+        for (const auto& [id, channel] : chef.connection().server().channels)
+            if (channel.name == "Spiele")
+                games = id;
+        QVERIFY(games != 0);
+        api("PATCH", QStringLiteral("/channels/%1").arg(games), json("{'inherit': false}"));
+        api("PUT", QStringLiteral("/rules"),
+            json("{'subject': {'kind': 'everyone'}, 'channel_id': 1, 'permission': 'speak', 'allow': false}"));
         QTRY_VERIFY(!anna.connection().can(permission::kSpeak, 1));
         QVERIFY(!anna.get<QLabel>("status")->text().isEmpty());
         QCOMPARE(anna.menu(QStringLiteral("Spiele")).size(), 1);
@@ -2138,7 +2132,6 @@ private Q_SLOTS:
         QCOMPARE(chef.connection().state(), Connection::State::Online);
 
         stopServer();
-        QCOMPARE(QProcess::execute(psql, {url, "-qc", "DROP DATABASE " + name + " WITH (FORCE)"}), 0);
         startServer();
     }
 

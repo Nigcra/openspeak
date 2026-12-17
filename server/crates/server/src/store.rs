@@ -1,4 +1,5 @@
-//! Accounts, groups, permissions, channels, bans and the audit log, in SQLite or PostgreSQL.
+//! Accounts, groups, permissions, channels, bans and the audit log, in SQLite. PostgreSQL is
+//! there with the feature `postgres`, which is off for now.
 //!
 //! Every change goes through [`Store::change`], which checks whether it is allowed and
 //! writes the audit log in the same transaction. Nothing else writes to these tables.
@@ -15,6 +16,7 @@ use openspeak_protocol::{AccountId, ChannelId, ErrorCode, Permission};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqliteConnection;
+#[cfg(feature = "postgres")]
 use sqlx::postgres::{PgListener, PgPool, PgPoolOptions};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use sqlx::types::Json;
@@ -27,8 +29,10 @@ use crate::refusal::{DENIED, NOT_FOUND, Refusal, refuse};
 use crate::text::valid_name;
 
 /// Sent after every change, so that a running server notices changes by another process.
+#[cfg(feature = "postgres")]
 const CHANGED: &str = "openspeak_changed";
 /// Any constant; makes changes wait for each other.
+#[cfg(feature = "postgres")]
 const CHANGE_LOCK: i64 = 0x6f70_656e_7370_6b31;
 /// How often a running server looks for changes by others in an SQLite file.
 const SQLITE_POLL: Duration = Duration::from_millis(500);
@@ -149,6 +153,7 @@ fn decode_bytes(text: Option<&String>) -> Result<Option<Vec<u8>>, Refusal> {
 
 #[derive(Clone)]
 enum Db {
+    #[cfg(feature = "postgres")]
     Postgres(PgPool),
     Sqlite(SqlitePool),
 }
@@ -314,12 +319,10 @@ pub struct AuditEntry {
 
 /// Tells a running server about changes, also those made by other processes.
 pub enum Changes {
+    #[cfg(feature = "postgres")]
     Postgres(PgListener),
     /// SQLite cannot tell, so it is asked from time to time.
-    Sqlite {
-        db: SqliteConnection,
-        version: i64,
-    },
+    Sqlite { db: SqliteConnection, version: i64 },
 }
 
 impl Changes {
@@ -327,6 +330,7 @@ impl Changes {
     pub async fn next(&mut self) -> Result<(), sqlx::Error> {
         match self {
             // `None` is a lost connection, after which changes may have been missed as well.
+            #[cfg(feature = "postgres")]
             Self::Postgres(listener) => listener.try_recv().await.map(drop),
             Self::Sqlite { db, version } => loop {
                 tokio::time::sleep(SQLITE_POLL).await;
@@ -350,23 +354,7 @@ impl Store {
         afk_channel: Option<&str>,
     ) -> anyhow::Result<Self> {
         if url.starts_with("postgres:") || url.starts_with("postgresql:") {
-            let pool = PgPoolOptions::new()
-                .max_connections(5)
-                .acquire_timeout(Duration::from_secs(5))
-                .connect(url)
-                .await
-                .context("cannot connect to the database")?;
-            sqlx::migrate!("migrations/postgres")
-                .run(&pool)
-                .await
-                .context("cannot update the database tables")?;
-            let mut tx = pool.begin().await?;
-            pg::lock(&mut tx).await?;
-            pg::first_channels(&mut tx, first_channels, afk_channel).await?;
-            let server_id = std::sync::Arc::new(RwLock::new(pg::server_id(&mut tx).await?));
-            tx.commit().await?;
-            let folder = std::env::current_dir().unwrap_or_default();
-            return Ok(Self { db: Db::Postgres(pool), server_id, folder });
+            return Self::open_postgres(url, first_channels, afk_channel).await;
         }
         let options = SqliteConnectOptions::from_str(url)
             .with_context(|| format!("{url} is neither postgres://… nor sqlite://…"))?
@@ -396,8 +384,39 @@ impl Store {
         Ok(Self { db: Db::Sqlite(pool), server_id, folder })
     }
 
+    #[cfg(feature = "postgres")]
+    async fn open_postgres(
+        url: &str,
+        first_channels: &[String],
+        afk_channel: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(url)
+            .await
+            .context("cannot connect to the database")?;
+        sqlx::migrate!("migrations/postgres")
+            .run(&pool)
+            .await
+            .context("cannot update the database tables")?;
+        let mut tx = pool.begin().await?;
+        pg::lock(&mut tx).await?;
+        pg::first_channels(&mut tx, first_channels, afk_channel).await?;
+        let server_id = std::sync::Arc::new(RwLock::new(pg::server_id(&mut tx).await?));
+        tx.commit().await?;
+        let folder = std::env::current_dir().unwrap_or_default();
+        Ok(Self { db: Db::Postgres(pool), server_id, folder })
+    }
+
+    #[cfg(not(feature = "postgres"))]
+    async fn open_postgres(_: &str, _: &[String], _: Option<&str>) -> anyhow::Result<Self> {
+        anyhow::bail!("this server is built without PostgreSQL; use sqlite://… instead")
+    }
+
     pub async fn load(&self) -> Result<Access, sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 // All queries see the same state.
@@ -414,6 +433,7 @@ impl Store {
     /// Hears about changes, including those by other processes.
     pub async fn listen(&self) -> Result<Changes, sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut listener = PgListener::connect_with(pool).await?;
                 listener.listen(CHANGED).await?;
@@ -445,6 +465,7 @@ impl Store {
         };
         // In one transaction, so that servers sharing a database end up with the same one.
         let settings = match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 pg::lock(&mut tx).await?;
@@ -473,6 +494,7 @@ impl Store {
     /// Everything in the database, as one consistent picture.
     pub async fn backup(&self) -> Result<Backup, sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -539,6 +561,7 @@ impl Store {
         change: &Change,
     ) -> Result<Access, Refusal> {
         let access = match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 pg::lock(&mut tx).await?;
@@ -565,6 +588,7 @@ impl Store {
         name: &str,
     ) -> Result<(AccountId, Option<Access>), sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 pg::lock(&mut tx).await?;
@@ -591,6 +615,7 @@ impl Store {
     /// When each profile was last there, in seconds since 1970.
     pub async fn last_seen(&self) -> Result<BTreeMap<AccountId, i64>, sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => pg::last_seen(&mut *pool.acquire().await?).await,
             Db::Sqlite(pool) => lite::last_seen(&mut *pool.acquire().await?).await,
         }
@@ -598,6 +623,7 @@ impl Store {
 
     pub async fn password_hash(&self, account: AccountId) -> Result<Option<String>, sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => pg::password_hash(&mut *pool.acquire().await?, account).await,
             Db::Sqlite(pool) => lite::password_hash(&mut *pool.acquire().await?, account).await,
         }
@@ -610,6 +636,7 @@ impl Store {
         limit: u32,
     ) -> Result<Vec<AuditEntry>, sqlx::Error> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => pg::audit_log(&mut *pool.acquire().await?, before, limit).await,
             Db::Sqlite(pool) => lite::audit_log(&mut *pool.acquire().await?, before, limit).await,
         }
@@ -622,6 +649,7 @@ impl Store {
         change: &Change,
     ) -> Result<(Option<u32>, Access), Refusal> {
         match &self.db {
+            #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 // From here on nobody else can change anything, so what is checked stays true.
@@ -642,6 +670,7 @@ impl Store {
     }
 }
 
+#[cfg(feature = "postgres")]
 mod pg {
     use super::*;
     use sqlx::PgConnection as Conn;

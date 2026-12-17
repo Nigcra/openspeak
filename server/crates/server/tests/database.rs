@@ -1,7 +1,8 @@
-//! Accounts, permissions, moderation and the HTTP API, each against SQLite and PostgreSQL.
+//! Accounts, permissions, moderation and the HTTP API, each against SQLite and, with the feature
+//! `postgres`, PostgreSQL.
 //!
 //! SQLite always works. PostgreSQL needs the URL of a server in `OPENSPEAK_TEST_DATABASE_URL`,
-//! with the right to create databases; `scripts/test-server.ps1` provides one. Every test uses a
+//! with the right to create databases; `scripts/postgres.ps1` provides one. Every test uses a
 //! database of its own.
 
 mod common;
@@ -14,6 +15,7 @@ use openspeak_protocol::{ClientMessage, ErrorCode, Permission, ServerMessage};
 use openspeak_server::password;
 use openspeak_server::store::{Actor, Change, Store};
 use serde_json::{Value, json};
+#[cfg(feature = "postgres")]
 use sqlx::{Connection, PgConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -35,6 +37,7 @@ macro_rules! both {
                 super::$test(super::Kind::Sqlite).await;
             }
 
+            #[cfg(feature = "postgres")]
             #[tokio::test]
             async fn postgres() {
                 super::$test(super::Kind::Postgres).await;
@@ -87,6 +90,9 @@ impl Database {
                 std::fs::create_dir_all(&folder).unwrap();
                 folder.to_string_lossy().replace('\\', "/")
             }
+            #[cfg(not(feature = "postgres"))]
+            Kind::Postgres => return None,
+            #[cfg(feature = "postgres")]
             Kind::Postgres => {
                 let Ok(server) = std::env::var("OPENSPEAK_TEST_DATABASE_URL") else {
                     eprintln!("skipped: OPENSPEAK_TEST_DATABASE_URL is not set");
@@ -102,6 +108,12 @@ impl Database {
         Some(this)
     }
 
+    #[cfg(not(feature = "postgres"))]
+    async fn run(&self, _: String) {
+        unreachable!("no PostgreSQL in this build")
+    }
+
+    #[cfg(feature = "postgres")]
     async fn run(&self, sql: String) {
         let mut db = PgConnection::connect(&self.server).await.unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut db).await.unwrap();
@@ -466,6 +478,7 @@ async fn nobody_can_raise_their_own_rights(kind: Kind) {
     db.drop().await;
 }
 
+#[cfg(feature = "postgres")]
 #[tokio::test]
 async fn permissions_added_later_start_out_like_speaking() {
     // About the migrations of PostgreSQL. SQLite started with all of them in one.
@@ -1493,10 +1506,11 @@ async fn groups_and_profiles_have_screen_limits_of_their_own(kind: Kind) {
 }
 
 impl Kind {
+    /// Without PostgreSQL, another SQLite file.
     fn other(self) -> Self {
         match self {
-            Kind::Sqlite => Kind::Postgres,
-            Kind::Postgres => Kind::Sqlite,
+            Kind::Sqlite if cfg!(feature = "postgres") => Kind::Postgres,
+            Kind::Sqlite | Kind::Postgres => Kind::Sqlite,
         }
     }
 }

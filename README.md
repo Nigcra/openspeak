@@ -14,7 +14,7 @@ its own voice server and native clients.
 - Profiles instead of passwords: the client creates a key at its first start, and admins give
   it rights by its fingerprint
 - Accounts, groups, permissions per server and channel, bans and an audit log, stored in an
-  SQLite file the server creates itself, or in PostgreSQL
+  SQLite file the server creates itself
 - Web interface for administration, in English and German, and an HTTP API
 - Permanent and temporary channels, also inside each other; moving, removing and banning people
 - Text messages in channels and between two people; the server keeps none of them
@@ -186,9 +186,6 @@ permissions work.
 - `openspeak-server account password admin` sets a new password, also while the server runs.
   `openspeak-server account add Alice --group Admin` creates another account.
 - `--database-url sqlite://path/file.db` puts the file elsewhere. One file belongs to one server.
-- `--database-url postgres://user:password@host/database` uses PostgreSQL 15 or newer instead,
-  with an empty database at first. Tables are created on their own. To try this on Windows,
-  `scripts\postgres.ps1` downloads one into `.tools`, starts it and prints its URL.
 - `--no-database` keeps nothing: any profile is let in, everybody may do everything, and the channels come
   from `--channel` at every start. For trying things out.
 
@@ -199,15 +196,11 @@ channels, bans, bots and the audit log, but not who is connected. It holds the p
 so keep it where only you can read it. Restoring a file replaces all of that in one step:
 
 - The state before is saved first, as `openspeak-before-restore-<time>.json` next to the
-  SQLite file, or in the folder the server runs in with PostgreSQL.
+  SQLite file.
 - Everybody is disconnected for a moment and connects again; web logins end.
-- The file does not depend on the database, so it also moves a server from SQLite to PostgreSQL
-  or back.
-- With several servers on one PostgreSQL database, only the one that restored disconnects its
-  people; restart the others.
+- The file also moves a server to another machine.
 
-With Docker, [compose.yaml](compose.yaml) runs the server with its file in a volume, or with
-PostgreSQL. The comment at its top says which settings it needs; `docker compose logs server`
+With Docker, [compose.yaml](compose.yaml) runs the server with its file in a volume. The comment at its top says which settings it needs; `docker compose logs server`
 shows the first password.
 
 Bots are created on the "Bots" page, or with `openspeak-server account bot Helper`, which prints
@@ -225,8 +218,13 @@ cd server && cargo test                 # includes real WebRTC sessions
 Docker image on Linux, the client with its installer on Windows. The Linux client is on hold and
 is built only when the Client workflow is started by hand with "linux" ticked.
 
-Tests with a database run against SQLite, and against PostgreSQL as well if
-`OPENSPEAK_TEST_DATABASE_URL` is set, see `server/crates/server/tests/database.rs`.
+Tests with a database use SQLite files of their own, see
+`server/crates/server/tests/database.rs`.
+
+PostgreSQL is put aside for now and comes back later. Its code is still there, behind the Cargo
+feature `postgres`, which is off by default: `cargo build --features openspeak-server/postgres`
+builds a server that takes `postgres://` URLs again, and `OPENSPEAK_TEST_DATABASE_URL` then runs the
+database tests against it as well. Neither CI nor Docker builds it.
 
 ```powershell
 scripts\test-server.ps1                 # server tests, including those with a database

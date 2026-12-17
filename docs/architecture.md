@@ -25,18 +25,19 @@ take extra hops.
 passed to the media plane under one lock, so everyone sees the same order of events. Clients
 that stop reading are disconnected instead of slowing down the rest.
 
-**Database.** An SQLite file by default, PostgreSQL if configured, nothing with `--no-database`.
-The same queries serve both (`store/queries.rs`, included once for each); the few that differ, such
-as times, are constants next to them. `store` is the only module that writes to the database, and
+**Database.** An SQLite file, or nothing with `--no-database`. PostgreSQL is put aside for now:
+its code stays behind the Cargo feature `postgres`, off by default. The same queries serve both
+(`store/queries.rs`, included once for each); the few that differ, such as times, are constants
+next to them. `store` is the only module that writes to the database, and
 every change goes through one function: it takes a lock, checks whether the change is allowed, makes it,
 writes the audit log and commits. The result is loaded into memory as a whole (`access`), where
 all questions about permissions are answered. This works because such data is small and changes
 are rare, and it has two advantages: voice never waits for the database, and while the database is
 down, conversations go on. Logins and changes fail then.
 
-Other processes, such as `openspeak-server account`, announce their changes with `NOTIFY` in
-PostgreSQL. SQLite cannot, so the running server asks the file twice a second whether somebody
-else wrote to it (`PRAGMA data_version`). Either way the running server then loads the changes. Two servers must not share a database: each would have its own
+Other processes, such as `openspeak-server account`, change the same file. The running server
+asks it twice a second whether somebody else wrote to it (`PRAGMA data_version`) and then loads
+the changes. With PostgreSQL, they are announced with `NOTIFY` instead. Two servers must not share a database: each would have its own
 users and temporary channels.
 
 Passwords are hashed with Argon2id, at most two at a time so that logins cannot take the

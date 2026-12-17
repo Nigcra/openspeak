@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Off for now: SQLite only until everything else is done. Then it comes back.
+postgres = ["sqlx/postgres"]
+
 [dependencies]
 openspeak-protocol.workspace = true
 openspeak-media.workspace = true

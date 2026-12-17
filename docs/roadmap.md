@@ -43,14 +43,17 @@ The order puts technical risk first. Each step should leave something usable.
    card without copying them through memory.
 8. **Web client**: talking, listening and writing in the browser, without installing
    anything. Planned before it is built.
-9. **Webcams** (later): showing one's webcam in a channel, in two ways. Planned before it is
-   built.
+9. **Webcams** (done in 0.1.9, not yet tried with real cameras): showing one's webcam in a
+   channel, in two ways.
    - Meeting: the webcams of all who turn theirs on, side by side or one large, as in Teams,
      also in full screen.
    - Picture in picture: while somebody shares a screen, their webcam on top of it. Whoever
      watches chooses one of two sizes and one of the four corners for it.
 10. **Linux client** (put aside for now): global keys for push-to-talk and whispering, away
     detection on the whole desktop, trying screens and sound cards for real.
+11. **PostgreSQL again** (put aside for now): for now the server keeps everything in SQLite.
+    The code for PostgreSQL stays behind the Cargo feature `postgres`, which is off by default.
+    When everything else is done, it comes back into the default build, the tests, CI and Docker.
 
 ## Known limits of the current state
 

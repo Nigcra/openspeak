@@ -1,6 +1,6 @@
 # Accounts and permissions
 
-Accounts are kept in the server's database, an SQLite file or PostgreSQL (`--database-url`). The
+Accounts are kept in the server's database, an SQLite file (`--database-url`). The
 first start creates the account `admin` in the group *Admin* with a random password, shown once in
 the console. With `--no-database`, nothing is stored, and everybody may join, speak, whisper,
 write, send files, share their screen and create temporary channels.

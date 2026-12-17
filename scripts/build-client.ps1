@@ -53,9 +53,6 @@ try {
     if ($env:OPENSPEAK_TRIPLET) { $options += "-DVCPKG_TARGET_TRIPLET=$env:OPENSPEAK_TRIPLET" }
     Invoke-Checked cmake $options
     Invoke-Checked cmake @('--build', '--preset', 'windows')
-    if (Test-Path (Join-Path $root '.tools\postgres\data\PG_VERSION')) {
-        $env:OPENSPEAK_TEST_DATABASE_URL = & (Join-Path $PSScriptRoot 'postgres.ps1') start
-    }
     Invoke-Checked ctest @('--preset', 'windows')
 } finally {
     Pop-Location

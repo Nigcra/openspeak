@@ -20,8 +20,7 @@ struct Args {
     #[command(subcommand)]
     command: Option<Command>,
     /// Where accounts, permissions, bans and channels are kept: an SQLite file as
-    /// sqlite://path/file.db, created if missing, or PostgreSQL 15 or newer as
-    /// postgres://user:password@host/database
+    /// sqlite://path/file.db, created if missing
     #[arg(long, env = "OPENSPEAK_DATABASE_URL", hide_env_values = true, global = true,
         default_value = store::DEFAULT_URL)]
     database_url: String,

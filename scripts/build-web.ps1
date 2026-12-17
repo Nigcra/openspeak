@@ -39,7 +39,6 @@ try {
     if ($Test) {
         Push-Location (Join-Path $root 'server')
         try { Invoke-Checked cargo @('build', '--release') } finally { Pop-Location }
-        $env:OPENSPEAK_TEST_DATABASE_URL = & (Join-Path $PSScriptRoot 'postgres.ps1') start
         Invoke-Checked npm.cmd @('test')
     }
 } finally {
