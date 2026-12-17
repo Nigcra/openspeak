@@ -171,6 +171,8 @@ async fn read(
                     }
                 })
             }
+            // Answered right here, so that the time measured is that of the line.
+            Ok(ClientMessage::Ping { id: ping }) => Err(ServerMessage::Pong { id: ping }),
             Ok(message) => handle(message, server, id).await.map_err(refused),
             Err(e) => Err(decode_error(&e)),
         };
@@ -188,6 +190,7 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::Hello { .. } | ClientMessage::MediaOffer { .. } => {
             Err(refuse(ErrorCode::BadMessage, "already logged in"))
         }
+        ClientMessage::Ping { .. } => Ok(()),  // Answered by the caller.
         ClientMessage::Join { channel_id } => server.hub.join(id, channel_id),
         ClientMessage::SetState { muted, deafened, away } => {
             server.hub.set_state(id, muted, deafened, away);

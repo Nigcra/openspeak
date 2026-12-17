@@ -601,8 +601,9 @@ void ServerPage::updateLink() {
                        : quality == LinkQuality::Good ? speakingColor()
                                                       : palette().color(QPalette::ButtonText);
     link_->setIcon(icon(QStringLiteral("signal"), color));
-    link_->setToolTip(tr("Packet loss: %1 incoming, %2 outgoing\nClick for the connection status")
-                          .arg(ConnectionStatus::lossText(stats_.lossIn()),
+    link_->setToolTip(tr("Ping: %1\nPacket loss: %2 incoming, %3 outgoing\nClick for the connection status")
+                          .arg(ConnectionStatus::pingText(stats_.ping()),
+                               ConnectionStatus::lossText(stats_.lossIn()),
                                ConnectionStatus::lossText(stats_.lossOut())));
 }
 

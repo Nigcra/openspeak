@@ -136,6 +136,11 @@ pub enum ClientMessage {
     MediaOffer {
         sdp: String,
     },
+    /// Answered at once with a pong of the same `id`, so that clients can measure the time
+    /// there and back. Only to servers that say `ping` in their welcome.
+    Ping {
+        id: u32,
+    },
     SetState {
         muted: bool,
         deafened: bool,
@@ -299,9 +304,16 @@ pub enum ServerMessage {
         /// video sections; 0 from servers without webcams.
         #[serde(default)]
         max_views: u32,
+        /// Whether the server answers pings. Older servers would refuse them as unknown.
+        #[serde(default)]
+        ping: bool,
     },
     MediaAnswer {
         sdp: String,
+    },
+    /// The answer to a ping.
+    Pong {
+        id: u32,
     },
     UserJoined {
         user: User,

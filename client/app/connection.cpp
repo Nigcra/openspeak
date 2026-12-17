@@ -119,6 +119,9 @@ struct Connection::Listener : SessionListener {
             Q_EMIT c.userMoved(user, before.channelId);
         });
     }
+    void onPong(double milliseconds) override {
+        post([milliseconds](Connection& c) { Q_EMIT c.pinged(milliseconds); });
+    }
     void onServerChanged(const ServerState& server) override {
         post([server](Connection& c) {
             c.server_ = server;
@@ -1120,6 +1123,11 @@ QString Connection::describe(const std::string& code, const std::string& message
     if (code == "unavailable")
         return tr("The server cannot do this right now.");
     return reason;
+}
+
+void Connection::ping() {
+    if (session_ && state_ == State::Online)
+        session_->ping();
 }
 
 }  // namespace openspeak::app

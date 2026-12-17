@@ -185,6 +185,10 @@ public:
     int volumeOf(const User& user) const;
     void setVolumeOf(const User& user, int percent);
 
+    /// Measures the time to the server and back; pinged() tells it. Only on servers that answer.
+    void ping();
+    bool pingSupported() const { return server_.ping; }
+
     /// Ends as if the server had ended it like that. For tests of what the window makes of it.
     void closeForTest(const Closed& closed) { onClosed(closed); }
 
@@ -214,6 +218,8 @@ Q_SIGNALS:
     void fileOffered(const openspeak::FileOffer& offer);
     void fileCancelled(std::uint32_t offerId);
     void transfersChanged();
+    /// The answer to ping() came after this many milliseconds.
+    void pinged(double milliseconds);
     void problem(const QString& message);
     /// The connection ended for good. `reason` is empty if the user wanted it.
     void closed(const QString& reason);

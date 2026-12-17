@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -326,6 +327,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.maxWatched = std::clamp(data.value("max_watched", 1), 1, kMaxWatched);
                 state.screenSound = data.value("screen_sound", false);
                 state.maxViews = std::clamp(data.value("max_views", 0), 0, kMaxViews);
+                state.ping = data.value("ping", false);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
                 for (const auto& u : data.at("users"))
@@ -334,6 +336,18 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             }
             notify([&](auto& l) { l.onWelcome(snapshot); });
             startMedia();
+        } else if (type == "pong") {
+            const std::uint32_t id = data.at("id");
+            std::optional<double> ms;
+            {
+                const std::lock_guard lock{pingMutex};
+                if (const auto it = pings.find(id); it != pings.end()) {
+                    ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - it->second).count();
+                    pings.erase(it);
+                }
+            }
+            if (ms)
+                notify([&](auto& l) { l.onPong(*ms); });
         } else if (type == "media_answer") {
             const auto pc = currentMedia().pc;
             if (!pc)
@@ -712,6 +726,10 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 
     mutable std::mutex stateMutex;
     ServerState state;
+    std::mutex pingMutex;
+    std::uint32_t lastPing = 0;
+    /// When those without answer yet were sent, by id.
+    std::map<std::uint32_t, std::chrono::steady_clock::time_point> pings;
 
     std::shared_ptr<rtc::WebSocket> ws;
     mutable std::mutex mediaMutex;
@@ -730,6 +748,24 @@ Session::~Session() { impl_->stop(); }
 std::string Session::certificate() const {
     const std::lock_guard lock{impl_->listenerMutex};
     return impl_->shownCertificate;
+}
+
+void Session::ping() {
+    {
+        const std::lock_guard lock{impl_->stateMutex};
+        if (!impl_->state.ping)
+            return;
+    }
+    std::uint32_t id = 0;
+    {
+        const std::lock_guard lock{impl_->pingMutex};
+        // Lost answers must not pile up.
+        while (impl_->pings.size() >= 8)
+            impl_->pings.erase(impl_->pings.begin());
+        id = ++impl_->lastPing;
+        impl_->pings[id] = std::chrono::steady_clock::now();
+    }
+    impl_->send("ping", {{"id", id}});
 }
 
 void Session::join(std::uint32_t channelId) { impl_->send("join", {{"channel_id", channelId}}); }

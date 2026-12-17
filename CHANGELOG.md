@@ -14,8 +14,9 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
   `openspeak-server account reset-two-factor <Name>`.
 - **Verbindungsstatus:** Das Signal-Symbol unten neben den Einstellungen zeigt in Grün, Gelb oder
   Rot, wie gut die Verbindung ist. Ein Klick darauf zeigt Paketverlust in beide Richtungen,
-  Leerlaufzeit, Dateiübertragungen und, wenn sie laufen, Bildschirm und Kamera in kbit/s mit dem
-  verwendeten Encoder, jeweils mit dem Verlauf der letzten Minute.
+  den Ping zum Server mit Schwankung, Leerlaufzeit, Dateiübertragungen und, wenn sie laufen,
+  Bildschirm und Kamera in kbit/s mit dem verwendeten Encoder, jeweils mit dem Verlauf der letzten
+  Minute. Den Ping beantworten nur Server ab dieser Version.
 
 ## 0.1.10
 

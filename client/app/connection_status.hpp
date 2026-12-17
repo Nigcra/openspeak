@@ -7,6 +7,8 @@
 #include <optional>
 #include <vector>
 
+#include "app/connection_stats.hpp"
+
 class QLabel;
 
 namespace openspeak::app {
@@ -52,6 +54,8 @@ public:
 
     /// Texts as shown, also for the tooltip of the button.
     static QString lossText(std::optional<double> loss);
+    /// Average and spread, such as "12 ms ± 0.5".
+    static QString pingText(std::optional<PingTimes> ping);
     static QString kbpsText(double kbps);
     static QString rateText(double bytesPerSecond);
     static QString durationText(std::chrono::seconds duration);
@@ -77,6 +81,7 @@ private:
     QLabel* title_;
     Row lossIn_;
     Row lossOut_;
+    Row ping_;
     Row idle_;
     Row filesIn_;
     Row filesOut_;

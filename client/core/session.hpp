@@ -90,6 +90,7 @@ struct ServerState {
     bool screenSound = false;  ///< Whether the sound of screens can be shared and heard.
     /// Screens and webcams that can be watched at once; 0 if the server has no webcams.
     int maxViews = 0;
+    bool ping = false;  ///< Whether the server answers Session::ping.
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one
     /// place, even if its parent is not known.
@@ -181,6 +182,8 @@ public:
         (void)from;
         (void)json;
     }
+    /// The answer to Session::ping came after this many milliseconds.
+    virtual void onPong(double milliseconds) { (void)milliseconds; }
     /// Channels or our permissions are different from before.
     virtual void onServerChanged(const ServerState&) {}
     /// Something we asked for did not work. `code` is empty for errors of our own.
@@ -225,6 +228,10 @@ public:
     std::string certificate() const;
 
     void join(std::uint32_t channelId);
+    /// Measures the time to the server and back, see SessionListener::onPong. Does nothing on
+    /// servers that do not answer, see ServerState::ping. Pings without answer are forgotten
+    /// after a while.
+    void ping();
     /// Being away moves us to the AFK channel, if the server has one, and back afterwards.
     void setState(bool muted, bool deafened, bool away = false);
     /// Chooses who hears us while AudioEngine::setWhispering is on: these people and everyone

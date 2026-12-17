@@ -1847,6 +1847,13 @@ private Q_SLOTS:
         QCOMPARE(judge(std::nullopt, 0.2), LinkQuality::Poor);
         QCOMPARE(ConnectionStatus::lossText(std::nullopt), QStringLiteral("–"));
         QCOMPARE(ConnectionStatus::durationText(std::chrono::seconds{3725}), QStringLiteral("01:02:05"));
+        QCOMPARE(judge(0.0, std::nullopt, 200.0), LinkQuality::Fair);
+        QCOMPARE(judge(std::nullopt, std::nullopt, 500.0), LinkQuality::Poor);
+        QVERIFY(!pingTimes({}));
+        const auto times = pingTimes({10, 12, 14});
+        QVERIFY(times);
+        QCOMPARE(times->average, 12.0);
+        QVERIFY(std::abs(times->spread - std::sqrt(8.0 / 3)) < 1e-9);
     }
 
     void connectionStatusOpensFromItsButton() {
@@ -1862,6 +1869,11 @@ private Q_SLOTS:
         // Rows of what is not happening stay hidden; the minute fills from the right.
         const auto* stats = &a.findChild<ServerPage*>()->connectionStats();
         QTRY_VERIFY_WITH_TIMEOUT(stats->history().size() >= 2, 5000);
+        // The server answers pings, and the time is shown.
+        QVERIFY(a.connection().pingSupported());
+        QTRY_VERIFY_WITH_TIMEOUT(stats->ping(), 5000);
+        QVERIFY(stats->ping()->average < 1000);
+        QTRY_VERIFY(button->toolTip().contains(QStringLiteral(" ms ")));
         const auto texts = [status] {
             QStringList result;
             for (const auto* label : status->findChildren<QLabel*>())

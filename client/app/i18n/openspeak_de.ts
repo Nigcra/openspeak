@@ -468,6 +468,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Paketverlust (ausgehend)</translation>
     </message>
     <message>
+        <source>Ping</source>
+        <translation>Ping</translation>
+    </message>
+    <message>
         <source>Idle time</source>
         <translation>Leerlaufzeit</translation>
     </message>
@@ -503,6 +507,17 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <source>Since you last used keyboard or mouse or spoke</source>
         <translation>Seit du zuletzt Tastatur oder Maus benutzt oder gesprochen hast</translation>
     </message>
+    <message numerus="yes">
+        <source>Time to the server and back: average and spread over the last %n pings</source>
+        <translation>
+            <numerusform>Zeit zum Server und zurück: Mittelwert und Streuung über den letzten Ping</numerusform>
+            <numerusform>Zeit zum Server und zurück: Mittelwert und Streuung über die letzten %n Pings</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The server is too old to answer pings</source>
+        <translation>Der Server ist zu alt, um Pings zu beantworten</translation>
+    </message>
     <message>
         <source>H.264, %1</source>
         <translation>H.264, %1</translation>
@@ -518,6 +533,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Camera (outgoing): %1</source>
         <translation>Kamera (ausgehend): %1</translation>
+    </message>
+    <message>
+        <source>%1 ms ± %2</source>
+        <translation>%1 ms ± %2</translation>
     </message>
     <message>
         <source>%1 Mbit/s</source>
@@ -942,6 +961,14 @@ Right click to turn or mirror the picture.</source>
 Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
     </message>
     <message>
+        <source>Ping: %1
+Packet loss: %2 incoming, %3 outgoing
+Click for the connection status</source>
+        <translation>Ping: %1
+Paketverlust: %2 eingehend, %3 ausgehend
+Klicken für den Verbindungsstatus</translation>
+    </message>
+    <message>
         <source>you are here</source>
         <translation>du bist hier</translation>
     </message>
@@ -1063,12 +1090,6 @@ Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
     <message>
         <source>Show your screen to the others in this channel</source>
         <translation>Den anderen in diesem Channel deinen Bildschirm zeigen</translation>
-    </message>
-    <message>
-        <source>Packet loss: %1 incoming, %2 outgoing
-Click for the connection status</source>
-        <translation>Paketverlust: %1 eingehend, %2 ausgehend
-Klicken für den Verbindungsstatus</translation>
     </message>
     <message>
         <source>H.264 (graphics card)</source>

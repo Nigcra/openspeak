@@ -23,10 +23,14 @@ namespace {
 /// Loss up to this fills the height of its graph; more is cut off.
 constexpr double kLossTop = 0.2;
 
-QColor colorOfLoss(double loss) {
-    const auto quality = judge(loss, std::nullopt);
+/// A ping up to this fills the height, unless one was longer.
+constexpr double kPingTop = 50;
+
+QColor colorOf(LinkQuality quality) {
     return quality == LinkQuality::Poor ? warningColor() : quality == LinkQuality::Fair ? cautionColor() : speakingColor();
 }
+
+QColor colorOfLoss(double loss) { return colorOf(judge(loss, std::nullopt)); }
 
 }  // namespace
 
@@ -75,6 +79,7 @@ ConnectionStatus::ConnectionStatus(ConnectionStats& stats, Connection& connectio
 
     lossIn_ = addRow(QStringLiteral("chevron-down"), tr("Packet loss (incoming)"));
     lossOut_ = addRow(QStringLiteral("chevron-up"), tr("Packet loss (outgoing)"));
+    ping_ = addRow(QStringLiteral("ping"), tr("Ping"));
     idle_ = addRow(QStringLiteral("away"), tr("Idle time"), false);
     filesIn_ = addRow(QStringLiteral("file"), tr("File transfer (incoming)"));
     filesOut_ = addRow(QStringLiteral("file"), tr("File transfer (outgoing)"));
@@ -128,7 +133,7 @@ void ConnectionStatus::dress() {
     auto bold = font();
     bold.setWeight(QFont::DemiBold);
     title_->setFont(bold);
-    for (auto* row : {&lossIn_, &lossOut_, &idle_, &filesIn_, &filesOut_, &screen_, &camera_, &videoIn_}) {
+    for (auto* row : {&lossIn_, &lossOut_, &ping_, &idle_, &filesIn_, &filesOut_, &screen_, &camera_, &videoIn_}) {
         row->icon->setPixmap(icon(row->iconName, quiet).pixmap(14, 14));
         row->value->setFont(mono);
         auto palette = row->name->palette();
@@ -187,6 +192,19 @@ void ConnectionStatus::refresh() {
     lossOut_.value->setText(lossText(stats_.lossOut()));
     lossOut_.graph->setBars(bars([](const TrafficSample& s) { return s.voiceSentLoss; }, colorOfLoss), kLossTop);
 
+    const auto ping = stats_.ping();
+    ping_.value->setText(pingText(ping));
+    ping_.widget->setToolTip(connection_.pingSupported()
+                                 ? tr("Time to the server and back: average and spread over the last %n pings",
+                                      nullptr, static_cast<int>(ConnectionStats::kPingWindow))
+                                 : tr("The server is too old to answer pings"));
+    double pingTop = kPingTop;
+    for (const auto& sample : history)
+        pingTop = std::max(pingTop, sample.pingMs.value_or(0));
+    ping_.graph->setBars(bars([](const TrafficSample& s) { return s.pingMs; },
+                              [](double ms) { return colorOf(judgePing(ms)); }),
+                         pingTop);
+
     const auto idle = stats_.idle();
     idle_.widget->setVisible(idle.has_value());
     if (idle)
@@ -237,6 +255,13 @@ QString ConnectionStatus::lossText(std::optional<double> loss) {
     if (!loss)
         return QStringLiteral("–");
     return QStringLiteral("%1 %").arg(QLocale{}.toString(*loss * 100, 'f', 1));
+}
+
+QString ConnectionStatus::pingText(std::optional<PingTimes> ping) {
+    if (!ping)
+        return QStringLiteral("–");
+    const QLocale locale;
+    return tr("%1 ms ± %2").arg(locale.toString(ping->average, 'f', 0), locale.toString(ping->spread, 'f', 1));
 }
 
 QString ConnectionStatus::kbpsText(double kbps) {

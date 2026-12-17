@@ -48,3 +48,21 @@ async fn other_errors_name_no_version() {
     assert_ne!(code, ErrorCode::UnsupportedVersion);
     assert_eq!(client, None);
 }
+
+#[tokio::test]
+async fn pings_are_answered_with_their_id() {
+    let server = start_server(None).await;
+    let mut ws = Signaling::open(server).await;
+    let ServerMessage::Welcome { ping, .. } = ws.login("Pinger", None).await else {
+        panic!("expected a welcome");
+    };
+    assert!(ping, "the welcome says that pings are answered");
+    for id in [1, 2, u32::MAX] {
+        ws.send(&ClientMessage::Ping { id }).await;
+        let pong = ws.recv_until(|m| match m {
+            ServerMessage::Pong { id } => Some(id),
+            _ => None,
+        });
+        assert_eq!(pong.await, id);
+    }
+}

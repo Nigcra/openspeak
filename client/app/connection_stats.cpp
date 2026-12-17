@@ -1,6 +1,8 @@
 #include "app/connection_stats.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 
 #include "app/audio.hpp"
 #include "app/connection.hpp"
@@ -12,6 +14,10 @@ namespace {
 constexpr double kGoodLoss = 0.02;
 /// From here on, words go missing.
 constexpr double kPoorLoss = 0.10;
+/// Talking over each other starts to get awkward.
+constexpr double kFairPingMs = 150;
+/// Conversation suffers.
+constexpr double kPoorPingMs = 400;
 
 /// How much a counter went up; counters that started again count from zero.
 std::uint64_t growth(std::uint64_t before, std::uint64_t now) { return now >= before ? now - before : now; }
@@ -24,11 +30,32 @@ std::optional<double> lossShare(std::uint64_t received, std::uint64_t lost) {
     return static_cast<double>(lost) / static_cast<double>(received + lost);
 }
 
-LinkQuality judge(std::optional<double> lossIn, std::optional<double> lossOut) {
-    if (!lossIn && !lossOut)
+LinkQuality judgePing(double milliseconds) {
+    return milliseconds >= kPoorPingMs ? LinkQuality::Poor
+           : milliseconds >= kFairPingMs ? LinkQuality::Fair
+                                         : LinkQuality::Good;
+}
+
+LinkQuality judge(std::optional<double> lossIn, std::optional<double> lossOut, std::optional<double> pingMs) {
+    if (!lossIn && !lossOut && !pingMs)
         return LinkQuality::Unknown;
     const double worst = std::max(lossIn.value_or(0), lossOut.value_or(0));
-    return worst >= kPoorLoss ? LinkQuality::Poor : worst > kGoodLoss ? LinkQuality::Fair : LinkQuality::Good;
+    const auto byLoss = worst >= kPoorLoss ? LinkQuality::Poor : worst > kGoodLoss ? LinkQuality::Fair : LinkQuality::Good;
+    return pingMs ? std::max(byLoss, judgePing(*pingMs)) : byLoss;
+}
+
+std::optional<PingTimes> pingTimes(const std::deque<double>& milliseconds) {
+    if (milliseconds.empty())
+        return std::nullopt;
+    const auto n = static_cast<double>(milliseconds.size());
+    PingTimes times;
+    for (const double ms : milliseconds)
+        times.average += ms / n;
+    double variance = 0;
+    for (const double ms : milliseconds)
+        variance += (ms - times.average) * (ms - times.average) / n;
+    times.spread = std::sqrt(variance);
+    return times;
 }
 
 ConnectionStats::ConnectionStats(Connection& connection, Audio& audio, QObject* parent)
@@ -36,6 +63,7 @@ ConnectionStats::ConnectionStats(Connection& connection, Audio& audio, QObject* 
     timer_.setInterval(1000);
     connect(&timer_, &QTimer::timeout, this, &ConnectionStats::sample);
     connect(&connection_, &Connection::stateChanged, this, &ConnectionStats::restart);
+    connect(&connection_, &Connection::pinged, this, &ConnectionStats::onPong);
     restart();
 }
 
@@ -44,6 +72,8 @@ void ConnectionStats::restart() {
     if (online == timer_.isActive())
         return;
     history_.clear();
+    pings_.clear();
+    pong_.reset();
     voice_.reset();
     first_ = true;
     screenEncoder_.clear();
@@ -85,6 +115,7 @@ void ConnectionStats::sample() {
         s.screenKbps = connection_.sharing() ? kbps(screenBytes_, screen.bytesSent) : 0;
         s.cameraKbps = connection_.cameraOn() ? kbps(cameraBytes_, camera.bytesSent) : 0;
         s.videoInKbps = kbps(videoInBytes_, screen.bytesReceived);
+        s.pingMs = std::exchange(pong_, std::nullopt);
         history_.push_back(s);
         while (history_.size() > kHistory)
             history_.pop_front();
@@ -95,7 +126,20 @@ void ConnectionStats::sample() {
     screenBytes_ = screen.bytesSent;
     cameraBytes_ = camera.bytesSent;
     videoInBytes_ = screen.bytesReceived;
+    connection_.ping();
     Q_EMIT updated();
+}
+
+void ConnectionStats::onPong(double milliseconds) {
+    pong_ = milliseconds;
+    pings_.push_back(milliseconds);
+    while (pings_.size() > kPingWindow)
+        pings_.pop_front();
+}
+
+LinkQuality ConnectionStats::quality() const {
+    const auto times = ping();
+    return judge(lossIn(), lossOut(), times ? std::optional{times->average} : std::nullopt);
 }
 
 std::optional<double> ConnectionStats::lossIn() const {

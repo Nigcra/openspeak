@@ -288,6 +288,7 @@ impl Hub {
             max_watched: MAX_WATCHED as u32,
             screen_sound: true,
             max_views: if self.max_screen_kbps == 0 { 0 } else { MAX_VIEWS as u32 },
+            ping: true,
         });
         self.settle(&mut state);
         Ok(id)
