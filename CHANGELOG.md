@@ -3,6 +3,15 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.12
+
+- **Bitrate beim Bildschirm teilen:** Beim Teilen wählst du selbst, mit wie viel Mbit/s dein Bild
+  gesendet wird. Mehr gibt ein schärferes Bild, weniger lässt mehr von deiner Leitung für Spiele
+  und Sprache übrig. Höher als der Server dir erlaubt geht es nicht.
+- **Gleiche Schrift in allen Farbschemata:** Schwarz, Nachtblau und Petrol zeigen Text jetzt so
+  groß und so scharf wie die normale Darstellung. Die Textgröße stellst du wie bisher in den
+  Einstellungen ein.
+
 ## 0.1.11
 
 - **Mehrere Admins:** Weitere Administratoren legst du in der Weboberfläche unter „Konten“ an:
