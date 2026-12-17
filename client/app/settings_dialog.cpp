@@ -251,6 +251,15 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     for (auto* box : {soundConnection_, soundPeople_, soundChannel_, soundMessages_, soundMute_})
         soundsForm->addRow(box);
 
+    theme_ = new QComboBox;
+    theme_->setObjectName("theme");
+    theme_->addItem(tr("Native"), static_cast<int>(Theme::Native));
+    theme_->addItem(tr("Black"), static_cast<int>(Theme::Black));
+    theme_->addItem(tr("Night blue"), static_cast<int>(Theme::NightBlue));
+    theme_->addItem(tr("Teal, dark"), static_cast<int>(Theme::TealDark));
+    theme_->addItem(tr("Teal, light"), static_cast<int>(Theme::TealLight));
+    theme_->setCurrentIndex(theme_->findData(static_cast<int>(settings.theme)));
+    connect(theme_, &QComboBox::activated, this, &SettingsDialog::collect);
     const auto sizes = [this](std::initializer_list<int> percents, int current) {
         auto* box = new QComboBox;
         for (const int percent : percents)
@@ -268,6 +277,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     textSize_->setObjectName("textSize");
     auto* view = new QGroupBox{tr("Look")};
     auto* viewForm = new QFormLayout{view};
+    viewForm->addRow(tr("Colors"), theme_);
     viewForm->addRow(tr("Size of everything"), scale_);
     viewForm->addRow(tr("Text size"), textSize_);
     auto* restart = new QLabel{tr("A new size of everything takes effect when OpenSpeak starts again.")};
@@ -453,6 +463,7 @@ void SettingsDialog::collect() {
     settings_.soundChannel = soundChannel_->isChecked();
     settings_.soundMessages = soundMessages_->isChecked();
     settings_.soundMute = soundMute_->isChecked();
+    settings_.theme = static_cast<Theme>(theme_->currentData().toInt());
     settings_.scalePercent = scale_->currentData().toInt();
     settings_.textPercent = textSize_->currentData().toInt();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};

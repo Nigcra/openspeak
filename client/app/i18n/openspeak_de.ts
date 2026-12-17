@@ -113,6 +113,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 <context>
     <name>openspeak::app::Chat</name>
     <message>
+        <source>Send</source>
+        <translation>Senden</translation>
+    </message>
+    <message>
         <source>Remove finished</source>
         <translation>Fertige entfernen</translation>
     </message>
@@ -803,6 +807,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 <context>
     <name>openspeak::app::ServerPage</name>
     <message>
+        <source>Watch</source>
+        <translation>Ansehen</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Schließen</translation>
+    </message>
+    <message>
+        <source>you are here</source>
+        <translation>du bist hier</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -1324,6 +1340,26 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Mikrofon oder Ton aus- und eingeschaltet</translation>
     </message>
     <message>
+        <source>Native</source>
+        <translation>Nativ</translation>
+    </message>
+    <message>
+        <source>Black</source>
+        <translation>Schwarz</translation>
+    </message>
+    <message>
+        <source>Night blue</source>
+        <translation>Nachtblau</translation>
+    </message>
+    <message>
+        <source>Teal, dark</source>
+        <translation>Petrol, dunkel</translation>
+    </message>
+    <message>
+        <source>Teal, light</source>
+        <translation>Petrol, hell</translation>
+    </message>
+    <message>
         <source>%1 %</source>
         <translation>%1 %</translation>
     </message>
@@ -1334,6 +1370,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Look</source>
         <translation>Darstellung</translation>
+    </message>
+    <message>
+        <source>Colors</source>
+        <translation>Farben</translation>
     </message>
     <message>
         <source>Size of everything</source>

@@ -151,6 +151,7 @@ Settings Settings::load() {
     s.soundChannel = flag("sounds/channel", true);
     s.soundMessages = flag("sounds/messages", true);
     s.soundMute = flag("sounds/mute", true);
+    s.theme = static_cast<Theme>(number("view/theme", 0, 0, static_cast<int>(Theme::TealLight)));
     s.scalePercent = number("view/scalePercent", 100, 50, 300);
     s.textPercent = number("view/textPercent", 100, 50, 300);
     s.screensTogether = flag("view/screensTogether", true);
@@ -217,6 +218,7 @@ void Settings::save() const {
     set("sounds/channel", soundChannel);
     set("sounds/messages", soundMessages);
     set("sounds/mute", soundMute);
+    set("view/theme", static_cast<int>(theme));
     set("view/scalePercent", scalePercent);
     set("view/textPercent", textPercent);
     set("view/screensTogether", screensTogether);

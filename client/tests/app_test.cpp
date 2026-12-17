@@ -35,7 +35,9 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QSplitter>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QStyleHints>
 #include <QCryptographicHash>
 #include <QTcpServer>
@@ -561,6 +563,12 @@ private Q_SLOTS:
             QVERIFY(!b.get<QPushButton>(name)->shortcut().isEmpty());
         picture(a, QStringLiteral("3-server"));
         picture(b, QStringLiteral("4-deafened"));
+        QCOMPARE(a.get<QSplitter>("parts")->orientation(), Qt::Vertical);
+        a.resize(1000, 620);
+        QTRY_COMPARE(a.get<QSplitter>("parts")->orientation(), Qt::Horizontal);
+        picture(a, QStringLiteral("4-wide"));
+        a.resize(460, 620);
+        QTRY_COMPARE(a.get<QSplitter>("parts")->orientation(), Qt::Vertical);
 
         b.connection().close();
         QTRY_VERIFY(!a.tree().contains(QStringLiteral("Ben")));
@@ -2155,6 +2163,24 @@ private Q_SLOTS:
         dialog.findChild<QCheckBox*>(QStringLiteral("checkUpdates"))->click();
         QVERIFY(!changed.last().first().value<Settings>().checkUpdates);
         QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("openLogs")));
+
+        auto* theme = dialog.findChild<QComboBox*>(QStringLiteral("theme"));
+        theme->setCurrentIndex(theme->findData(static_cast<int>(Theme::Black)));
+        Q_EMIT theme->activated(theme->currentIndex());
+        QCOMPARE(changed.last().first().value<Settings>().theme, Theme::Black);
+    }
+
+    void themes() {
+        const auto font = QApplication::font();
+        const auto style = QApplication::style()->name();
+        QVERIFY(!applyTheme(Theme::Native, font));
+        QVERIFY(applyTheme(Theme::Black, font));
+        QVERIFY(QApplication::palette().color(QPalette::Window).lightness() < 40);
+        QVERIFY(applyTheme(Theme::TealLight, font));
+        QVERIFY(QApplication::palette().color(QPalette::Window).lightness() > 200);
+        QVERIFY(applyTheme(Theme::Native, font));
+        QCOMPARE(QApplication::style()->name(), style);
+        QCOMPARE(QApplication::font(), font);
     }
 
     void encoderFollowsTheSettings() {

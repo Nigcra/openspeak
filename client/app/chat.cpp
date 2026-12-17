@@ -19,7 +19,10 @@
 #include <QRegularExpression>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextBlock>
+#include <QScrollBar>
 #include <QTextBrowser>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QTime>
 #include <QUrl>
@@ -27,6 +30,8 @@
 
 #include <algorithm>
 #include <cmath>
+
+#include "app/icons.hpp"
 
 namespace openspeak::app {
 namespace {
@@ -93,6 +98,7 @@ QString safeFileName(const QString& name) {
 
 Chat::Chat(Connection& connection, QWidget* parent)
     : QWidget{parent}, connection_{connection}, tabs_{new QTabWidget} {
+    setAttribute(Qt::WA_StyledBackground);
     tabs_->setObjectName("conversations");
     tabs_->setDocumentMode(true);
     tabs_->setTabsClosable(true);
@@ -141,8 +147,34 @@ Chat::Chat(Connection& connection, QWidget* parent)
     updateTransfers();
 }
 
+void Chat::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::FontChange)
+        for (const auto& page : pages_)
+            dress(page);
+    QWidget::changeEvent(event);
+}
+
+void Chat::dress(const Page& page) {
+    const bool native = nativeLook();
+    tabs_->tabBar()->setDrawBase(native);
+    page.submit->setVisible(!native);
+    const auto quiet = palette().color(QPalette::PlaceholderText);
+    page.file->setIcon(native ? QIcon{} : icon(QStringLiteral("file"), quiet));  // Without, there is the text.
+    page.folder->setIcon(native ? QIcon{} : icon(QStringLiteral("folder"), quiet));
+    page.widget->layout()->setContentsMargins(0, native ? 4 : 0, 0, 0);
+    page.widget->layout()->setSpacing(native ? 4 : 0);
+    auto* compose = page.input->parentWidget()->layout();
+    compose->setContentsMargins(native ? QMargins{} : QMargins{8, 4, 4, 4});
+    compose->setSpacing(native ? -1 : 2);
+    // Colors and shapes are part of what is written.
+    page.view->clear();
+    page.view->document()->setDocumentMargin(native ? 4 : 16);
+    for (const auto& line : page.lines)
+        write(page, line);
+}
+
 void Chat::addEvent(const QString& text) {
-    add(pages_.front(), QStringLiteral("<i>%1</i>").arg(escaped(text)));
+    add(pages_.front(), Line::Kind::Event, escaped(text));
 }
 
 void Chat::openConversation(const User& user) {
@@ -158,6 +190,7 @@ void Chat::clear() {
         pages_.pop_back();
     }
     pages_.front().view->clear();
+    pages_.front().lines.clear();
     pages_.front().input->clear();
     setUnread(pages_.front().widget, false);
 }
@@ -194,12 +227,19 @@ Chat::Page Chat::createPage(const QString& name) {
     layout->setContentsMargins(0, 4, 0, 0);
     layout->setSpacing(4);
     layout->addWidget(page.view, 1);
-    auto* inputRow = new QHBoxLayout;
+    page.submit = new QPushButton{tr("Send")};
+    page.submit->setObjectName("submit");
+    connect(page.submit, &QPushButton::clicked, this, [this, widget = page.widget] { send(widget); });
+    auto* compose = new QFrame;
+    compose->setObjectName("compose");
+    auto* inputRow = new QHBoxLayout{compose};
     inputRow->addWidget(page.input, 1);
     inputRow->addWidget(page.file);
     inputRow->addWidget(page.folder);
-    layout->addLayout(inputRow);
+    inputRow->addWidget(page.submit);
+    layout->addWidget(compose);
     tabs_->addTab(page.widget, tabTitle(name));
+    dress(page);
     return page;
 }
 
@@ -222,9 +262,8 @@ void Chat::show(const TextMessage& message) {
     if (message.from == 0 && !message.botName.empty()) {
         // A bot that is not connected, through the HTTP API. There is nobody to answer.
         const auto name = tr("%1 (bot)").arg(QString::fromStdString(message.botName));
-        add(pages_.front(), QStringLiteral("<b>%1:</b> %2")
-                                .arg((message.to ? tr("%1 to you").arg(name) : name).toHtmlEscaped(),
-                                     messageHtml(QString::fromStdString(message.text))));
+        add(pages_.front(), Line::Kind::Says, messageHtml(QString::fromStdString(message.text)),
+            (message.to ? tr("%1 to you").arg(name) : name).toHtmlEscaped());
         if (pages_.front().widget != tabs_->currentWidget())
             setUnread(pages_.front().widget, true);
         return;
@@ -241,9 +280,8 @@ void Chat::show(const TextMessage& message) {
         page = &pageFor(other->second);
     }
     const auto name = QString::fromStdString(author->second.nickname);
-    add(*page, QStringLiteral("<b>%1:</b> %2")
-                   .arg((author->second.bot ? tr("%1 (bot)").arg(name) : name).toHtmlEscaped(),
-                        messageHtml(QString::fromStdString(message.text))));
+    add(*page, Line::Kind::Says, messageHtml(QString::fromStdString(message.text)),
+        (author->second.bot ? tr("%1 (bot)").arg(name) : name).toHtmlEscaped(), own);
     if (own)
         return;
     if (page->widget != tabs_->currentWidget())
@@ -252,10 +290,42 @@ void Chat::show(const TextMessage& message) {
         QApplication::alert(window());  // Does nothing if we are in front.
 }
 
-void Chat::add(Page& page, const QString& html) {
-    // Only scrolls if the newest line was visible before.
-    page.view->append(QStringLiteral("<span style=\"white-space: pre-wrap\">%1&nbsp; %2</span>")
-                          .arg(QTime::currentTime().toString(QStringLiteral("HH:mm")), html));
+void Chat::add(Page& page, Line::Kind kind, const QString& html, const QString& name, bool own) {
+    if (page.lines.size() >= kMaxLines)
+        page.lines.erase(page.lines.begin());
+    page.lines.push_back({kind, QTime::currentTime().toString(QStringLiteral("HH:mm")), name, html, own});
+    write(page, page.lines.back());
+}
+
+void Chat::write(const Page& page, const Line& line) {
+    const bool event = line.kind == Line::Kind::Event;
+    if (nativeLook()) {
+        const auto text = event ? QStringLiteral("<i>%1</i>").arg(line.html)
+                                : QStringLiteral("<b>%1%2</b> %3")
+                                      .arg(line.name, line.kind == Line::Kind::Says ? QStringLiteral(":") : QString{},
+                                           line.html);
+        // Only scrolls if the newest line was visible before.
+        page.view->append(QStringLiteral("<span style=\"white-space: pre-wrap\">%1&nbsp; %2</span>").arg(line.time, text));
+        return;
+    }
+    const auto* bar = page.view->verticalScrollBar();
+    const bool atEnd = bar->value() >= bar->maximum();
+    const auto quiet = QStringLiteral("color: %1; font-size: %2pt")
+                           .arg(palette().color(QPalette::PlaceholderText).name())
+                           .arg(QApplication::font().pointSizeF() * 0.9);
+    const auto author = palette().color(line.own ? QPalette::Accent : QPalette::Text).name();
+    page.view->append(event ? QStringLiteral("<span style=\"%1\">%2&ensp;%3</span>")
+                                  .arg(quiet, line.time, line.html)
+                            : QStringLiteral("<span style=\"font-weight: 600; color: %1\">%2</span>&ensp;"
+                                             "<span style=\"%3\">%4</span><br>"
+                                             "<span style=\"white-space: pre-wrap\">%5</span>")
+                                  .arg(author, line.name, quiet, line.time, line.html));
+    QTextCursor last{page.view->document()->lastBlock()};
+    QTextBlockFormat room;
+    room.setTopMargin(last.block().blockNumber() > 0 ? 12 : 0);
+    last.mergeBlockFormat(room);
+    if (atEnd)
+        page.view->verticalScrollBar()->setValue(page.view->verticalScrollBar()->maximum());
 }
 
 void Chat::setUnread(const QWidget* widget, bool unread) {
@@ -275,6 +345,7 @@ void Chat::updatePages() {
     const bool present = online && channel != server.channels.end();
     const auto update = [](const Page& page, bool enabled, const QString& hint) {
         page.input->setEnabled(enabled);
+        page.submit->setEnabled(enabled);
         page.input->setPlaceholderText(hint);
     };
     const bool files = online && connection_.filesSupported();
@@ -348,9 +419,8 @@ void Chat::sendFiles(const QStringList& paths) {
     const auto to = page == &pages_.front() ? std::nullopt : std::optional{page->sessionId};
     for (const auto& path : paths)
         if (!connection_.offerFile(path, to))
-            add(*page, QStringLiteral("<i>%1</i>")
-                           .arg(escaped(tr("%1 cannot be sent: it is empty or cannot be read")
-                                            .arg(QFileInfo{path}.fileName()))));
+            add(*page, Line::Kind::Event,
+                escaped(tr("%1 cannot be sent: it is empty or cannot be read").arg(QFileInfo{path}.fileName())));
 }
 
 void Chat::chooseFiles() {
@@ -397,15 +467,14 @@ void Chat::showOffer(const FileOffer& offer) {
     const auto file = QStringLiteral("%1 (%2)").arg(QString::fromStdString(offer.name), sizeText(offer.size));
     if (own) {
         const auto text = offer.folder ? tr("You offer the folder %1") : tr("You offer %1");
-        add(*page, QStringLiteral("<i>%1</i>").arg(escaped(text.arg(file))));
+        add(*page, Line::Kind::Event, escaped(text.arg(file)));
         return;
     }
     const auto text = offer.folder ? tr("offers the folder %1") : tr("offers %1");
-    add(*page, QStringLiteral("<b>%1</b> %2 <a href=\"%3:%4\">%5</a>")
-                   .arg(QString::fromStdString(author->second.nickname).toHtmlEscaped(),
-                        escaped(text.arg(file)), kOfferScheme)
-                   .arg(offer.offerId)
-                   .arg(tr("Save…")));
+    add(*page, Line::Kind::Does,
+        QStringLiteral("%1 <a href=\"%2:%3\">%4</a>")
+            .arg(escaped(text.arg(file)), kOfferScheme, QString::number(offer.offerId), tr("Save…")),
+        QString::fromStdString(author->second.nickname).toHtmlEscaped());
     if (page->widget != tabs_->currentWidget())
         setUnread(page->widget, true);
     if (offer.to)

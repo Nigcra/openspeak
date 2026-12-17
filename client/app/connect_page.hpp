@@ -38,6 +38,9 @@ Q_SIGNALS:
     /// The user changed the list: a favorite, a name, or one less.
     void serversChanged(const QList<openspeak::app::SavedServer>& servers);
 
+protected:
+    void changeEvent(QEvent* event) override;
+
 private:
     void submit();
     void updateHints();

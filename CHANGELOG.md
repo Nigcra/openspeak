@@ -3,6 +3,14 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.10
+
+- **Neues Aussehen:** In den Einstellungen unter „Fenster“ gibt es jetzt Schwarz, Nachtblau und
+  Petrol (dunkel oder hell), mit größerer Schrift, abgerundeten Knöpfen und einem luftigeren Chat.
+  Voreingestellt bleibt „Nativ“, das bisherige Aussehen.
+- **Breites Fenster:** Ziehst du das Fenster breit, steht der Chat neben den Channels statt darunter.
+- **Wer spricht**, ist an den Balken aus dem Logo zu erkennen.
+
 ## 0.1.9
 
 - **Webcams:** Der Knopf mit der Kamera neben „Bildschirm teilen“ zeigt deine Webcam den anderen im

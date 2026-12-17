@@ -5,6 +5,7 @@
 
 #include <optional>
 
+#include "app/theme.hpp"
 #include "core/voice_gate.hpp"
 #include "core/voice_processor.hpp"
 
@@ -87,6 +88,7 @@ struct Settings {
     bool soundMessages = true;    ///< A message from somebody else.
     bool soundMute = true;        ///< Microphone or sound turned off or on.
 
+    Theme theme = Theme::Native;
     /// Everything in the window, in percent; takes effect at the next start.
     int scalePercent = 100;
     /// Text, in percent of the system's size; takes effect at once.

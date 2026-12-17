@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QCollator>
 #include <QComboBox>
@@ -20,12 +21,14 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
 #include <QSlider>
 #include <QSplitter>
+#include <QStyle>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -73,7 +76,14 @@ constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to av
 constexpr int kScreenColumn = 1;
 constexpr int kCameraColumn = 2;
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
+constexpr int kNoteRole = Qt::UserRole + 2;   ///< Shown on the right, not in the native look.
+constexpr int kOwnRole = Qt::UserRole + 3;    ///< Whether we are in this channel.
+constexpr int kWatchRole = Qt::UserRole + 4;  ///< Whether their screen can be watched by a button.
 constexpr int kMaxReason = 200;
+/// Below this width, the buttons for microphone and sound are symbols only.
+constexpr int kNarrowBelow = 440;
+/// From this width on, the chat is next to the channels instead of below them.
+constexpr int kWideFrom = 760;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
 constexpr int kWhispererMs = 3000;
 
@@ -83,6 +93,8 @@ public:
     /// Whether the person with this session may be moved into this channel.
     std::function<bool(std::uint32_t session, std::uint32_t channel)> mayMove;
     std::function<void(std::uint32_t session, std::uint32_t channel)> move;
+    /// Whether we watch the screen of this session.
+    std::function<bool(std::uint32_t session)> watching;
 
     ChannelTree() {
         setDragEnabled(true);
@@ -94,6 +106,52 @@ public:
     void forgetTarget() { target_ = nullptr; }
 
 protected:
+    void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const auto* item = itemFromIndex(index);
+        if (nativeLook() || !item) {
+            QTreeWidget::drawRow(painter, option, index);
+            return;
+        }
+        const auto row = QRectF{0, static_cast<double>(option.rect.y()), static_cast<double>(viewport()->width()),
+                                static_cast<double>(option.rect.height())}
+                             .adjusted(0.5, 0.5, -0.5, -0.5);
+        const bool hovered = viewport()->underMouse() && itemAt(viewport()->mapFromGlobal(QCursor::pos())) == item;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(item == target_ ? QPen{palette().color(QPalette::Accent)}
+                        : item == currentItem() && hasFocus() ? QPen{palette().color(QPalette::Mid)}
+                                                              : QPen{Qt::NoPen});
+        painter->setBrush(item->data(0, kOwnRole).toBool() || hovered || item == target_
+                              ? palette().brush(QPalette::AlternateBase) : QBrush{});
+        painter->drawRoundedRect(row, 6, 6);
+        painter->restore();
+        QTreeWidget::drawRow(painter, option, index);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        auto small = font();
+        small.setPointSizeF(small.pointSizeF() * 0.9);
+        if (const auto note = item->data(0, kNoteRole).toString(); !note.isEmpty()) {
+            painter->setFont(small);
+            painter->setPen(palette().color(QPalette::PlaceholderText));
+            painter->drawText(row.adjusted(0, 0, -10, 0), Qt::AlignRight | Qt::AlignVCenter, note);
+        }
+        if (item->data(0, kWatchRole).toBool()) {
+            const bool on = watching && watching(item->data(0, kIdRole).toUInt());
+            const auto accent = palette().color(QPalette::Accent);
+            const QRectF button = QRectF{static_cast<double>(header()->sectionViewportPosition(kScreenColumn)), row.y(),
+                                         static_cast<double>(header()->sectionSize(kScreenColumn)), row.height()}
+                                      .adjusted(2, 3, -4, -3);
+            small.setWeight(QFont::DemiBold);
+            painter->setFont(small);
+            painter->setPen(accent);
+            painter->setBrush(on ? QBrush{accent} : QBrush{});
+            painter->drawRoundedRect(button, 6, 6);
+            painter->setPen(on ? palette().color(QPalette::Base) : accent);
+            painter->drawText(button, Qt::AlignCenter, on ? ServerPage::tr("Close") : ServerPage::tr("Watch"));
+        }
+        painter->restore();
+    }
+
     void startDrag(Qt::DropActions) override {
         const auto* item = currentItem();
         if (!item || item->type() != kUser)
@@ -158,8 +216,9 @@ private:
         if (target_)
             target_->setBackground(0, {});
         target_ = channel;
-        if (target_)
+        if (target_ && nativeLook())
             target_->setBackground(0, palette().color(QPalette::Highlight).lighter(170));
+        viewport()->update();
     }
 
     QTreeWidgetItem* target_ = nullptr;
@@ -188,12 +247,11 @@ struct Question : QDialog {
 ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     : QWidget{parent}, connection_{connection}, audio_{audio} {
     title_ = new QLabel;
+    title_->setObjectName("serverTitle");
     title_->setTextFormat(Qt::PlainText);
-    auto font = title_->font();
-    font.setPointSizeF(font.pointSizeF() * 1.4);
-    title_->setFont(font);
     status_ = new QLabel;
     status_->setObjectName("status");
+    status_->setWordWrap(true);
 
     auto* tree = new ChannelTree;
     tree->mayMove = [this](std::uint32_t session, std::uint32_t channel) {
@@ -208,6 +266,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
         if (const auto user = users.find(session); user != users.end())
             connection_.move(user->second, channel);
     };
+    tree->watching = [this](std::uint32_t session) { return connection_.isWatching(session); };
+    tree->viewport()->setAttribute(Qt::WA_Hover);
     tree_ = tree;
     tree_->setObjectName("tree");
     tree_->setColumnCount(3);
@@ -223,18 +283,22 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree_->setExpandsOnDoubleClick(false);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
     tree_->setIconSize({18, 18});
-    // Qt's usual step is wide; deep channel trees would move far to the right.
-    tree_->setIndentation(12);
     tree_->setUniformRowHeights(true);
 
     chat_ = new Chat{connection_};
 
-    auto* splitter = new QSplitter{Qt::Vertical};
-    splitter->addWidget(tree_);
-    splitter->addWidget(chat_);
-    splitter->setStretchFactor(0, 3);
-    splitter->setStretchFactor(1, 2);
-    splitter->setChildrenCollapsible(false);
+    parts_ = new QSplitter{Qt::Vertical};
+    parts_->setObjectName("parts");
+    side_ = new QWidget;
+    auto* side = new QVBoxLayout{side_};
+    side->addWidget(title_);
+    side->addWidget(status_);
+    side->addWidget(tree_, 1);
+    parts_->addWidget(side_);
+    parts_->addWidget(chat_);
+    parts_->setStretchFactor(0, 3);
+    parts_->setStretchFactor(1, 2);
+    parts_->setChildrenCollapsible(false);
 
     whisperText_ = new QLabel;
     whisperText_->setObjectName("whisperText");
@@ -269,6 +333,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     hint_ = new QLabel;
     hint_->setObjectName("hint");
     hint_->setTextFormat(Qt::PlainText);
+    own_ = new QLabel;
+    own_->setTextFormat(Qt::PlainText);
     microphone_ = new QPushButton;
     microphone_->setObjectName("microphone");
     sound_ = new QPushButton;
@@ -279,12 +345,16 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     camera_ = new QPushButton;
     camera_->setObjectName("camera");
     camera_->setAccessibleName(tr("Camera"));
-    settings_ = new QPushButton{tr("Settings")};
-    disconnect_ = new QPushButton{tr("Disconnect")};
+    settings_ = new QPushButton;
+    settings_->setToolTip(tr("Settings"));
+    settings_->setAccessibleName(tr("Settings"));
+    disconnect_ = new QPushButton;
+    disconnect_->setToolTip(tr("Disconnect"));
+    disconnect_->setAccessibleName(tr("Disconnect"));
 
-    auto* header = new QHBoxLayout;
-    header->addWidget(title_, 1);
-    header->addWidget(status_);
+    for (auto* button : {share_, camera_, settings_, disconnect_})
+        button->setProperty("quiet", true);  // For the style sheet.
+
     auto* controls = new QHBoxLayout;
     controls->addWidget(microphone_);
     controls->addWidget(sound_);
@@ -293,13 +363,23 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     controls->addStretch(1);
     controls->addWidget(settings_);
     controls->addWidget(disconnect_);
+    auto* who = new QVBoxLayout;
+    who->setSpacing(0);
+    who->addWidget(own_);
+    who->addWidget(hint_);
+    bottom_ = new QBoxLayout{QBoxLayout::TopToBottom};
+    bottom_->addLayout(who);
+    bottom_->addLayout(controls);
+    footer_ = new QFrame;
+    footer_->setObjectName("footer");
+    auto* footer = new QVBoxLayout{footer_};
+    footer->addWidget(shareBar_);
+    footer->addWidget(whisperBar_);
+    footer->addLayout(bottom_);
     auto* layout = new QVBoxLayout{this};
-    layout->addLayout(header);
-    layout->addWidget(splitter, 1);
-    layout->addWidget(shareBar_);
-    layout->addWidget(whisperBar_);
-    layout->addWidget(hint_);
-    layout->addLayout(controls);
+    layout->addWidget(parts_, 1);
+    layout->addWidget(footer_);
+    dress();
 
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::rebuildTree);
@@ -307,6 +387,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
     connect(&connection_, &Connection::sharingChanged, this, &ServerPage::updateSharing);
+    connect(&connection_, &Connection::watchingChanged, tree_->viewport(), qOverload<>(&QWidget::update));
     connect(&connection_, &Connection::cameraChanged, this, &ServerPage::updateCamera);
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateCamera);
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateCamera);
@@ -524,9 +605,60 @@ void ServerPage::clear() {
 }
 
 void ServerPage::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::FontChange)
+        dress();
     if (event->type() == QEvent::PaletteChange)
         updateState();
     QWidget::changeEvent(event);
+}
+
+void ServerPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    if ((width() < kNarrowBelow) != (event->oldSize().width() < kNarrowBelow))
+        updateState();
+    const auto wanted = width() >= kWideFrom ? Qt::Horizontal : Qt::Vertical;
+    if (parts_->orientation() == wanted)
+        return;
+    const bool wide = wanted == Qt::Horizontal;
+    parts_->setOrientation(wanted);
+    parts_->setStretchFactor(0, wide ? 0 : 3);
+    parts_->setStretchFactor(1, wide ? 1 : 2);
+    parts_->setSizes(wide ? QList<int>{320, width() - 320} : QList<int>{height() * 3 / 5, height() * 2 / 5});
+    dress();
+}
+
+void ServerPage::dress() {
+    const bool native = nativeLook(), wide = parts_->orientation() == Qt::Horizontal;
+    auto font = QApplication::font();
+    font.setPointSizeF(font.pointSizeF() * (native ? 1.4 : 1.35));
+    if (!native)
+        font.setWeight(QFont::DemiBold);
+    title_->setFont(font);
+    font = QApplication::font();
+    font.setWeight(QFont::DemiBold);
+    own_->setFont(font);
+    own_->setVisible(wide);
+    bottom_->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    bottom_->setStretch(0, wide ? 1 : 0);
+
+    for (auto* button : {microphone_, sound_, share_, camera_, settings_, disconnect_})
+        button->setIconSize(native ? QSize{16, 16} : QSize{19, 19});
+
+    // From edge to edge with lines between, or with the margins of the system.
+    if (native)
+        layout()->unsetContentsMargins();
+    else
+        layout()->setContentsMargins({});
+    layout()->setSpacing(native ? -1 : 0);
+    side_->layout()->setContentsMargins(0, native ? 0 : 14, 0, 0);
+    footer_->layout()->setContentsMargins(native ? QMargins{} : QMargins{16, 10, 10, 10});
+    for (auto* label : {title_, status_})
+        label->setContentsMargins(native ? QMargins{} : QMargins{16, 0, 16, 0});
+    parts_->setHandleWidth(native ? style()->pixelMetric(QStyle::PM_SplitterWidth) : 1);
+
+    // Qt's usual step is wide; deep channel trees would move far to the right.
+    tree_->setIndentation(native ? 12 : 18);
+    tree_->header()->resizeSection(kScreenColumn, native ? 30 : 92);
 }
 
 void ServerPage::updateState() {
@@ -537,20 +669,30 @@ void ServerPage::updateState() {
     const bool silenced =
         online && self && !connection_.can(permission::kSpeak, self->channelId);
     title_->setText(QString::fromStdString(connection_.server().serverName));
+    own_->setText(self ? QString::fromStdString(self->nickname) : QString{});
     status_->setText(state == Connection::State::Reconnecting ? tr("Connection lost, trying again…")
                      : online && !connection_.voiceReady()    ? tr("Connecting voice…")
                      : mutedByModerator                       ? tr("A moderator muted you. Others cannot hear you.")
                      : silenced                               ? tr("You cannot speak in this channel")
                                                               : QString{});
+    status_->setVisible(!status_->text().isEmpty());
     tree_->setEnabled(online);
 
     const bool muted = connection_.muted(), deafened = connection_.deafened();
     const auto normal = palette().color(QPalette::ButtonText);
+    const bool narrow = !nativeLook() && width() < kNarrowBelow;
     const auto update = [&](QPushButton* button, bool off, const QString& name, const QString& text,
                             const QKeySequence& shortcut) {
         button->setIcon(icon(off ? name + QStringLiteral("-off") : name, off ? warningColor() : normal));
-        button->setText(text);
+        // Qt leaves hardly any room between symbol and text.
+        button->setText(narrow ? QString{} : nativeLook() ? text : u' ' + text);
+        button->setAccessibleName(text);
         button->setShortcut(shortcut);  // Changing the text removes it.
+        if (button->property("off").toBool() != off) {
+            button->setProperty("off", off);  // For the style sheet, which has to look again.
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        }
     };
     update(microphone_, muted || deafened, QStringLiteral("microphone"),
            muted || deafened ? tr("Microphone off") : tr("Microphone on"), Qt::CTRL | Qt::Key_M);
@@ -561,11 +703,12 @@ void ServerPage::updateState() {
     sound_->setToolTip(tr("Turn all sound on or off (%1)")
                            .arg(sound_->shortcut().toString(QKeySequence::NativeText)));
     settings_->setIcon(icon(QStringLiteral("settings"), normal));
-    disconnect_->setIcon(icon(QStringLiteral("disconnect"), normal));
+    disconnect_->setIcon(icon(QStringLiteral("disconnect"), nativeLook() ? normal : warningColor()));
 
     whisperButton_->setIcon(icon(QStringLiteral("whisper"), normal));
     updateWhisper();
     updateSharing();
+    updateCamera();
 
     if (online)
         speakingTimer_.start();
@@ -596,6 +739,9 @@ void ServerPage::rebuildTree() {
         channel->setData(0, kIdRole, id);
         const auto look = !open ? QStringLiteral("lock") : info.afk ? QStringLiteral("away") : QStringLiteral("channel");
         channel->setIcon(0, icon(look, palette().color(open ? QPalette::Text : QPalette::PlaceholderText)));
+        const bool here = self && self->channelId == id;
+        channel->setData(0, kOwnRole, here);
+        channel->setData(0, kNoteRole, !open ? tr("no access") : here ? tr("you are here") : QString{});
         if (!open)
             channel->setData(0, Qt::AccessibleDescriptionRole, tr("no access"));
         else if (info.afk)
@@ -606,24 +752,24 @@ void ServerPage::rebuildTree() {
             channel->setFont(0, font);
             channel->setToolTip(0, tr("Disappears when nobody is in it any more"));
         }
-        if (self && self->channelId == id) {
+        if (here || !nativeLook()) {
             auto font = channel->font(0);
-            font.setBold(true);
+            font.setWeight(nativeLook() ? QFont::Bold : QFont::DemiBold);
             channel->setFont(0, font);
         }
         if (currentType == kChannel && currentId == id)
             tree_->setCurrentItem(channel);
 
         // People in a channel are listed by name, as people expect, not by arrival.
-        std::vector<std::pair<QString, std::uint32_t>> here;
+        std::vector<std::pair<QString, std::uint32_t>> people;
         for (const auto& [userId, user] : server.users)
             if (user.channelId == id)
-                here.emplace_back(QString::fromStdString(user.nickname), userId);
-        std::ranges::sort(here, [&](const auto& a, const auto& b) {
+                people.emplace_back(QString::fromStdString(user.nickname), userId);
+        std::ranges::sort(people, [&](const auto& a, const auto& b) {
             const int order = compareNames(collator, a.first, b.first);
             return order != 0 ? order < 0 : a.second < b.second;
         });
-        for (const auto& [name, userId] : here) {
+        for (const auto& [name, userId] : people) {
             const auto& user = server.users.at(userId);
             auto* item = new QTreeWidgetItem{channel, kUser};
             item->setData(0, kIdRole, userId);
@@ -638,7 +784,10 @@ void ServerPage::rebuildTree() {
             if (!user.fingerprint.empty())
                 item->setToolTip(0, tr("Profile %1").arg(QString::fromStdString(user.fingerprint)));
             if (user.sharing) {
-                item->setIcon(kScreenColumn, icon(QStringLiteral("screen"), speakingColor()));
+                const bool button = !nativeLook() && connection_.mayWatch(user);
+                item->setData(0, kWatchRole, button);
+                if (!button)
+                    item->setIcon(kScreenColumn, icon(QStringLiteral("screen"), speakingColor()));
                 const auto text = self && self->sessionId == userId ? tr("Others can watch your screen")
                                   : connection_.mayWatch(user)      ? tr("Watch screen")
                                                                     : tr("Shares a screen in another channel");
@@ -709,6 +858,13 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
                            ? palette().color(QPalette::PlaceholderText)
                                                           : warningColor();
     item->setIcon(0, icon(look, color));
+    if (!nativeLook()) {
+        const bool heard = look == QStringLiteral("speaking") || look == QStringLiteral("whisper");
+        auto font = item->font(0);
+        font.setWeight(heard ? QFont::DemiBold : QFont::Normal);
+        item->setFont(0, font);
+        item->setForeground(0, heard ? QBrush{color} : QBrush{});
+    }
 
     const auto name = QString::fromStdString(user.nickname);
     item->setText(0, user.sessionId == connection_.server().ownSessionId ? tr("%1 (you)").arg(name)
