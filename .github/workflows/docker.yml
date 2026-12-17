@@ -29,7 +29,6 @@ jobs:
       - name: Build and start with SQLite
         env:
           OPENSPEAK_ADVERTISE_IP: 127.0.0.1
-          OPENSPEAK_PASSWORD: test
         run: |
           docker compose up --detach --build
           curl --insecure --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors https://127.0.0.1:9870/healthz
@@ -49,7 +48,6 @@ jobs:
         if: failure()
         env:
           OPENSPEAK_ADVERTISE_IP: 127.0.0.1
-          OPENSPEAK_PASSWORD: test
         run: docker compose logs
       - name: Publish
         if: github.ref_type == 'tag'

@@ -2,6 +2,9 @@
 # volume "data". Put the settings into a file named .env next to this one:
 #
 #   OPENSPEAK_ADVERTISE_IP=<address under which clients reach this machine>
+#
+# Without more, anyone who reaches the server can join as a guest. To make it private, add
+#
 #   OPENSPEAK_PASSWORD=<password for guests>
 #
 # Then:
@@ -39,7 +42,7 @@ services:
     environment:
       OPENSPEAK_DATABASE_URL: sqlite:///data/openspeak.db
       OPENSPEAK_ADVERTISE_IP: ${OPENSPEAK_ADVERTISE_IP:?is missing in .env}
-      OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:?is missing in .env}
+      OPENSPEAK_PASSWORD: ${OPENSPEAK_PASSWORD:-}
       OPENSPEAK_NAME: ${OPENSPEAK_NAME:-OpenSpeak}
       OPENSPEAK_METRICS_TOKEN: ${OPENSPEAK_METRICS_TOKEN:-}
       # The server encrypts with a certificate it makes for itself. One of an authority instead:

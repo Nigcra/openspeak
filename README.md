@@ -8,7 +8,7 @@ its own voice server and native clients.
 
 ## What works today
 
-- Voice server in Rust: one binary, channels, server password, always encrypted with a
+- Voice server in Rust: one binary, channels, optional server password, always encrypted with a
   certificate it makes for itself
 - Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
 - Profiles instead of passwords: the client creates a key at its first start, and admins give
@@ -123,11 +123,14 @@ client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Bob
 Two clients on one machine share a microphone and hear each other, so use headphones for
 this test. Mute one of them if it gets confusing.
 
-For other machines, listen on all interfaces and set a password:
+For other machines, listen on all interfaces:
 
 ```sh
-openspeak-server --listen 0.0.0.0:9870 --password <secret>
+openspeak-server --listen 0.0.0.0:9870
 ```
+
+Anyone who reaches the server can then join as a guest. To make it private, add
+`--password <secret>` (or set `OPENSPEAK_PASSWORD`); guests then need it, accounts do not.
 
 - Open TCP 9870 (signaling) and UDP 9871 (voice) in the firewall, and for files UDP 9872 (STUN
   and TURN) and UDP 9880-9979 (relay). `--file-port` and `--relay-ports` change them,

@@ -63,7 +63,8 @@ struct Args {
     /// later.
     #[arg(long, env = "OPENSPEAK_AFK_CHANNEL", default_value = "AFK")]
     afk_channel: String,
-    /// Password required to connect without an account
+    /// Makes the server private: password required to connect without an account. Without
+    /// one (the default, also when empty) anyone who reaches the server can join as a guest
     #[arg(long, env = "OPENSPEAK_PASSWORD", hide_env_values = true)]
     password: Option<String>,
     /// How many may be connected at once. With a database, only the first start uses it;
@@ -288,8 +289,9 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| EnvFilter::new("info,str0m=warn,is=warn,dimpl=warn,sqlx=warn")),
         )
         .init();
-    let args = Args::parse();
-    ensure!(args.password.as_deref() != Some(""), "the password must not be empty");
+    let mut args = Args::parse();
+    // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
+    args.password = args.password.filter(|p| !p.is_empty());
     let afk_channel = Some(args.afk_channel.clone()).filter(|name| !name.is_empty());
     let store = if args.no_database {
         None
@@ -376,7 +378,7 @@ async fn main() -> anyhow::Result<()> {
             warn!("--no-tls: clients only connect if a proxy in front encrypts the connections");
         }
         if config.password.is_none() {
-            warn!("no password set: anyone who can reach this server can join");
+            info!("no server password: anyone who can reach this server can join as a guest");
         }
     }
     let app =
