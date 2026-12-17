@@ -18,6 +18,15 @@ struct VideoFrame {
     bool empty() const { return width == 0; }
 };
 
+/// The size in which a picture is sent: even, and within `maxWidth` x `maxHeight` in either
+/// orientation. Zero if it is too small to be one.
+struct FittedSize {
+    int width = 0;
+    int height = 0;
+    bool smaller = false;  ///< Otherwise only an odd row or column at the edge is left out.
+};
+FittedSize fittedSize(int width, int height, int maxWidth, int maxHeight);
+
 /// Converts 32 bits per pixel with blue first, as screens deliver it, and makes the picture
 /// smaller if it does not fit into `maxWidth` x `maxHeight`, in either orientation.
 VideoFrame fromBgra(const std::uint8_t* pixels, std::size_t stride, int width, int height,

@@ -35,8 +35,8 @@ add_library(openspeak_core STATIC
     core/voice_processor.cpp)
 if(WIN32)
     # H.264 through Media Foundation, which drives the encoders of graphics cards.
-    target_sources(openspeak_core PRIVATE core/h264_codec_windows.cpp)
-    target_link_libraries(openspeak_core PRIVATE mfplat mfuuid ole32)
+    target_sources(openspeak_core PRIVATE core/gpu_frame_windows.cpp core/h264_codec_windows.cpp)
+    target_link_libraries(openspeak_core PRIVATE d3d11 d3dcompiler dxgi dxguid mfplat mfuuid ole32)
     # Windows "N" editions come without Media Foundation; OpenSpeak must start there all the same
     # and encode in VP9, so its DLL is loaded only when it is used, and only if it is there.
     target_link_libraries(openspeak_core INTERFACE delayimp)
@@ -72,6 +72,9 @@ add_executable(openspeak-tests
     tests/video_test.cpp
     tests/voice_processor_test.cpp)
 target_link_libraries(openspeak-tests PRIVATE openspeak_core doctest::doctest Opus::opus)
+if(WIN32)
+    target_link_libraries(openspeak-tests PRIVATE d3d11)
+endif()
 add_test(NAME unit COMMAND openspeak-tests)
 
 # Needs a running server, so it is not part of ctest. See scripts/e2e.ps1.

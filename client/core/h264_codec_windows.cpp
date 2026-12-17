@@ -5,6 +5,8 @@
 #include <initguid.h>  // Before the others: defines their GUIDs in this file.
 
 #include <codecapi.h>
+#include <d3d11.h>
+#include <dxgi.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -13,9 +15,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <deque>
 #include <mutex>
 #include <stdexcept>
@@ -23,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/gpu_frame_windows.hpp"
 
 namespace openspeak {
 namespace {
@@ -65,7 +70,51 @@ std::string utf8(const wchar_t* text) {
 struct Found {
     ComPtr<IMFTransform> transform;
     std::string name;
+    UINT vendor = 0;  ///< Of the graphics card, 0 if unknown.
 };
+
+/// Whoever makes the graphics card that `device` is on.
+UINT vendorOf(ID3D11Device* device) {
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC description{};
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) ||
+        FAILED(adapter->GetDesc(&description)))
+        return 0;
+    return description.VendorId;
+}
+
+/// Keeps a frame for as long as a sample with it is in use, which only the encoder knows.
+class Keeper : public IUnknown {
+public:
+    explicit Keeper(std::shared_ptr<const GpuFrame> frame) : frame_{std::move(frame)} {}
+    virtual ~Keeper() = default;
+    Keeper(const Keeper&) = delete;
+    Keeper& operator=(const Keeper&) = delete;
+
+    STDMETHODIMP QueryInterface(REFIID type, void** out) override {
+        if (!out)
+            return E_POINTER;
+        *out = type == __uuidof(IUnknown) ? static_cast<IUnknown*>(this) : nullptr;
+        if (!*out)
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++count_; }
+    STDMETHODIMP_(ULONG) Release() override {
+        const auto left = --count_;
+        if (left == 0)
+            delete this;
+        return left;
+    }
+
+private:
+    std::atomic<ULONG> count_{1};
+    std::shared_ptr<const GpuFrame> frame_;
+};
+/// {6E9A7C0B-3A0B-4C9E-9C52-5B1E6C1D7F42}, under which a sample has its Keeper.
+constexpr GUID kKeeper{0x6e9a7c0b, 0x3a0b, 0x4c9e, {0x9c, 0x52, 0x5b, 0x1e, 0x6c, 0x1d, 0x7f, 0x42}};
 
 /// The first transform of the category that turns `input` into `output` and starts.
 Found findTransform(const GUID& category, UINT32 flags, const GUID& input, const GUID& output) {
@@ -82,6 +131,12 @@ Found findTransform(const GUID& category, UINT32 flags, const GUID& input, const
             UINT32 length = 0;
             if (SUCCEEDED(activates[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &name, &length))) {
                 found.name = utf8(name);
+                CoTaskMemFree(name);
+            }
+            // Written as "VEN_10DE".
+            if (SUCCEEDED(activates[i]->GetAllocatedString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &name, &length))) {
+                if (length > 4)
+                    found.vendor = static_cast<UINT>(std::wcstoul(name + 4, nullptr, 16));
                 CoTaskMemFree(name);
             }
         }
@@ -170,12 +225,15 @@ struct H264Encoder::Impl {
         transform.Reset();
         events.Reset();
         api.Reset();
+        manager.Reset();
+        device.Reset();
         width = height = 0;
         inputsWanted = 0;
         ready.clear();
     }
 
-    void start(int frameWidth, int frameHeight) {
+    /// With `card`, pictures come as textures of it, otherwise in ordinary memory.
+    void start(int frameWidth, int frameHeight, ID3D11Device* card) {
         close();
         auto found = findTransform(MFT_CATEGORY_VIDEO_ENCODER, flags, MFVideoFormat_NV12, MFVideoFormat_H264);
         if (!found.transform)
@@ -187,6 +245,19 @@ struct H264Encoder::Impl {
             SUCCEEDED(attributes->GetUINT32(MF_TRANSFORM_ASYNC, &async)) && async) {
             check(attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE), "cannot unlock the encoder");
             check(transform.As(&events), "the encoder sends no events");
+        }
+        if (card) {
+            const auto vendor = vendorOf(card);
+            if (found.vendor && vendor && found.vendor != vendor)
+                throw std::runtime_error("the encoder belongs to another graphics card");
+            UINT32 aware = 0;
+            if (!attributes || FAILED(attributes->GetUINT32(MF_SA_D3D11_AWARE, &aware)) || !aware)
+                throw std::runtime_error("the encoder takes pictures from ordinary memory only");
+            UINT token = 0;
+            check(MFCreateDXGIDeviceManager(&token, &manager), "out of memory");
+            check(manager->ResetDevice(card, token), "the encoder cannot use this graphics card");
+            check(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(manager.Get())),
+                  "the encoder cannot use this graphics card");
         }
         transform.As(&api);
         setCodecValue(api.Get(), CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
@@ -226,6 +297,7 @@ struct H264Encoder::Impl {
         width = frameWidth;
         height = frameHeight;
         startedFps = fps;
+        device = card;
         if (ComPtr<IMFMediaType> type; SUCCEEDED(transform->GetOutputCurrentType(0, &type)))
             readParameterSets(type.Get());
     }
@@ -239,7 +311,7 @@ struct H264Encoder::Impl {
             parameterSets = std::move(header);
     }
 
-    ComPtr<IMFSample> inputSample(const VideoFrame& frame, std::int64_t ms) {
+    static ComPtr<IMFSample> inputSample(const VideoFrame& frame) {
         const auto pixels = static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height);
         ComPtr<IMFMediaBuffer> buffer;
         check(MFCreateMemoryBuffer(static_cast<DWORD>(pixels * 3 / 2), &buffer), "out of memory");
@@ -257,8 +329,24 @@ struct H264Encoder::Impl {
         ComPtr<IMFSample> sample;
         check(MFCreateSample(&sample), "out of memory");
         sample->AddBuffer(buffer.Get());
-        sample->SetSampleTime(ms * 10'000);
-        sample->SetSampleDuration(10'000'000 / std::max(startedFps, 1));
+        return sample;
+    }
+
+    static ComPtr<IMFSample> inputSample(const std::shared_ptr<const GpuFrame>& frame) {
+        ComPtr<IMFMediaBuffer> buffer;
+        check(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D),
+                                        static_cast<const D3dFrame&>(*frame).texture(), 0, FALSE, &buffer),
+              "the encoder cannot use the texture");
+        ComPtr<IMF2DBuffer> picture;
+        DWORD length = 0;
+        if (SUCCEEDED(buffer.As(&picture)) && SUCCEEDED(picture->GetContiguousLength(&length)))
+            buffer->SetCurrentLength(length);
+        ComPtr<IMFSample> sample;
+        check(MFCreateSample(&sample), "out of memory");
+        sample->AddBuffer(buffer.Get());
+        ComPtr<IUnknown> keeper;
+        keeper.Attach(new Keeper{frame});
+        check(sample->SetUnknown(kKeeper, keeper.Get()), "out of memory");
         return sample;
     }
 
@@ -384,12 +472,43 @@ struct H264Encoder::Impl {
     ComPtr<IMFTransform> transform;
     ComPtr<IMFMediaEventGenerator> events;
     ComPtr<ICodecAPI> api;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    ComPtr<ID3D11Device> device;  ///< Where pictures are; nothing for ordinary memory.
     int width = 0, height = 0;
     int kbps = 2000, fps = 15, startedFps = 15;
     int inputsWanted = 0;
     std::int64_t lastInputMs = 0;
     std::deque<Output> ready;
     std::vector<std::uint8_t> parameterSets;
+
+    template <typename Frame>
+    std::optional<EncodedFrame> encode(const Frame& frame, int frameWidth, int frameHeight, ID3D11Device* card,
+                                       std::int64_t ms, bool key) {
+        try {
+            bool started = false;
+            if (!transform || width != frameWidth || height != frameHeight || device.Get() != card) {
+                start(frameWidth, frameHeight, card);
+                started = true;  // A new stream begins with a key frame anyway.
+            }
+            if (key && !started) {
+                VARIANT variant{};
+                variant.vt = VT_UI4;
+                variant.ulVal = 1;
+                // Without this, only starting over gives one.
+                if (!api || FAILED(api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant)))
+                    start(frameWidth, frameHeight, card);
+            }
+            lastInputMs = ms;
+            const auto input = inputSample(frame);
+            input->SetSampleTime(ms * 10'000);
+            input->SetSampleDuration(10'000'000 / std::max(startedFps, 1));
+            run(input.Get());
+        } catch (...) {
+            close();
+            throw;
+        }
+        return next();
+    }
 
     std::optional<EncodedFrame> next() {
         if (ready.empty())
@@ -436,29 +555,15 @@ void H264Encoder::setTarget(int kbps, int fps) {
 std::optional<EncodedFrame> H264Encoder::encode(const VideoFrame& frame, std::int64_t ms, bool key) {
     if (frame.empty())
         return std::nullopt;
-    auto& s = *impl_;
-    bool started = false;
-    if (!s.transform || s.width != frame.width || s.height != frame.height) {
-        s.start(frame.width, frame.height);
-        started = true;  // A new stream begins with a key frame anyway.
-    }
-    if (key && !started) {
-        VARIANT variant{};
-        variant.vt = VT_UI4;
-        variant.ulVal = 1;
-        // Without this, only starting over gives one.
-        if (!s.api || FAILED(s.api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant)))
-            s.start(frame.width, frame.height);
-    }
-    try {
-        s.lastInputMs = ms;
-        const auto input = s.inputSample(frame, ms);
-        s.run(input.Get());
-    } catch (...) {
-        s.close();
-        throw;
-    }
-    return s.next();
+    return impl_->encode(frame, frame.width, frame.height, nullptr, ms, key);
+}
+
+std::optional<EncodedFrame> H264Encoder::encode(const std::shared_ptr<const GpuFrame>& frame, std::int64_t ms,
+                                                bool key) {
+    if (!frame)
+        return std::nullopt;
+    return impl_->encode(frame, frame->width(), frame->height(), static_cast<const D3dFrame&>(*frame).device(), ms,
+                         key);
 }
 
 std::optional<EncodedFrame> H264Encoder::more() { return impl_->next(); }

@@ -10,6 +10,9 @@ H264Encoder::~H264Encoder() = default;
 std::unique_ptr<H264Encoder> H264Encoder::create(bool) { return nullptr; }
 void H264Encoder::setTarget(int, int) {}
 std::optional<EncodedFrame> H264Encoder::encode(const VideoFrame&, std::int64_t, bool) { return std::nullopt; }
+std::optional<EncodedFrame> H264Encoder::encode(const std::shared_ptr<const GpuFrame>&, std::int64_t, bool) {
+    return std::nullopt;
+}
 std::optional<EncodedFrame> H264Encoder::more() { return std::nullopt; }
 const std::string& H264Encoder::name() const {
     static const std::string none;

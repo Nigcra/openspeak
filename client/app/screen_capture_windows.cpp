@@ -15,13 +15,17 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <thread>
 
 #include "app/screen_capture.hpp"
+#include "core/gpu_frame_windows.hpp"
+#include "core/log.hpp"
 
 namespace openspeak::app {
 namespace {
@@ -49,15 +53,18 @@ bool canBeShown(HWND window) {
 
 winrt::com_ptr<ID3D11Device> createDevice() {
     winrt::com_ptr<ID3D11Device> device;
-    // The second one works without a graphics card.
-    for (const auto type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
-        const auto result = D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr,
-                                              0, D3D11_SDK_VERSION, device.put(), nullptr, nullptr);
+    // The first one can also encode, and the last one works without a graphics card.
+    constexpr UINT kBasic = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    HRESULT result = E_FAIL;
+    for (const auto& [type, flags] : {std::pair{D3D_DRIVER_TYPE_HARDWARE, kBasic | D3D11_CREATE_DEVICE_VIDEO_SUPPORT},
+                                      std::pair{D3D_DRIVER_TYPE_HARDWARE, kBasic},
+                                      std::pair{D3D_DRIVER_TYPE_WARP, kBasic}}) {
+        result = D3D11CreateDevice(nullptr, type, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, device.put(), nullptr,
+                                   nullptr);
         if (SUCCEEDED(result))
             break;
-        if (type == D3D_DRIVER_TYPE_WARP)
-            winrt::throw_hresult(result);
     }
+    winrt::check_hresult(result);
     // Pictures arrive on threads of the system.
     device.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
     return device;
@@ -122,6 +129,11 @@ public:
         const std::lock_guard lock{latest_->mutex};
         if (!latest_->error.empty())
             throw winrt::hresult_error{E_FAIL, latest_->error};
+        if (std::exchange(onCard_, false)) {
+            // What was copied before is old. The latest picture may stay for long, so it counts.
+            pending_ = ready_ = -1;
+            latest_->fresh = latest_->texture != nullptr;
+        }
         const bool ready = pending_ >= 0;
         if (ready)
             ready_ = std::exchange(pending_, -1);
@@ -146,6 +158,28 @@ public:
             pending_ = slot;
         }
         return ready;
+    }
+
+    /// The other way: hands over the latest picture without copying it into ordinary memory, if it is
+    /// new or if `again`. Returns whether it did. Throws std::runtime_error if this does not work.
+    bool submitOnCard(ScreenEngine& engine, bool again) {
+        const auto quality = engine.quality();
+        std::shared_ptr<const GpuFrame> frame;
+        {
+            const std::lock_guard lock{latest_->mutex};
+            if (!latest_->error.empty())
+                throw winrt::hresult_error{E_FAIL, latest_->error};
+            onCard_ = true;
+            if (!latest_->texture || !(latest_->fresh || again))
+                return false;
+            if (std::exchange(latest_->fresh, false))
+                arrived_ = Clock::now();
+            if (!converter_)
+                converter_ = std::make_unique<GpuConverter>(latest_->device.get());
+            frame = converter_->convert(latest_->texture.get(), quality.maxWidth, quality.maxHeight);
+        }
+        engine.submit(std::move(frame));
+        return true;
     }
 
     /// True while the latest picture is cut off and none has followed for a while. The buffers are
@@ -231,6 +265,8 @@ private:
         D3D11_TEXTURE2D_DESC size{};
     };
     std::array<Readable, 2> readable_;
+    std::unique_ptr<GpuConverter> converter_;
+    bool onCard_ = false;  ///< The last picture did not go through these.
     int pending_ = -1;  ///< Copied, not known to be finished yet.
     int ready_ = -1;    ///< Copied a round ago, so read without waiting.
     Clock::time_point arrived_ = Clock::now();
@@ -290,6 +326,7 @@ void ScreenCapture::start(const Source& source, int fps) {
             const std::chrono::microseconds interval{1'000'000 / fps};
             Clock::time_point submitted;
             auto next = Clock::now();
+            bool cardWorks = true;
             while (!stop.stop_requested()) {
                 if (!exists()) {
                     fail(run);
@@ -299,11 +336,23 @@ void ScreenCapture::start(const Source& source, int fps) {
                     grabber.reset();
                     grabber.emplace(window, monitor);
                 }
-                const bool changed = grabber->update();
-                const auto now = Clock::now();
-                if (engine_.wanted() && (changed || now - submitted >= kRepeat)) {
-                    submitted = now;
-                    grabber->submitTo(engine_);
+                if (cardWorks && engine_.wanted() && engine_.wantsGpuFrames()) {
+                    const auto now = Clock::now();
+                    try {
+                        if (grabber->submitOnCard(engine_, now - submitted >= kRepeat))
+                            submitted = now;
+                    } catch (const std::runtime_error& e) {
+                        log::warning(std::string{"screens: the graphics card cannot convert pictures: "} + e.what());
+                        cardWorks = false;
+                        continue;
+                    }
+                } else {
+                    const bool changed = grabber->update();
+                    const auto now = Clock::now();
+                    if (engine_.wanted() && (changed || now - submitted >= kRepeat)) {
+                        submitted = now;
+                        grabber->submitTo(engine_);
+                    }
                 }
                 next = std::max(next + interval, Clock::now());
                 std::this_thread::sleep_until(next);

@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 
+#include "core/gpu_frame.hpp"
 #include "core/video_codec.hpp"
 #include "core/video_frame.hpp"
 
@@ -27,6 +28,9 @@ public:
     /// Encoders of graphics cards may finish a picture only after the next one came: then this
     /// gives the oldest finished one, with its own time, and `more` the others, in order.
     std::optional<EncodedFrame> encode(const VideoFrame& frame, std::int64_t ms, bool key);
+    /// The same with a picture that is on the graphics card already and stays there. Throws if the
+    /// encoder cannot use it, as it may belong to another card: ordinary frames may work then.
+    std::optional<EncodedFrame> encode(const std::shared_ptr<const GpuFrame>& frame, std::int64_t ms, bool key);
     /// Another finished picture that came out together with the last one, if any.
     std::optional<EncodedFrame> more();
     /// As the driver calls it, "NVIDIA H.264 Encoder MFT" for example.

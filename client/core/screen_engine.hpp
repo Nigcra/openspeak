@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "core/gpu_frame.hpp"
 #include "core/video_codec.hpp"
 #include "core/video_frame.hpp"
 
@@ -45,6 +46,7 @@ public:
         /// What encoded the last frame sent: "VP9", or the name of the graphics card's encoder.
         std::string encoder;
         VideoCodec codec = VideoCodec::Vp9;
+        bool onCard = false;  ///< Whether that frame never left the graphics card before.
     };
 
     ScreenEngine();
@@ -57,6 +59,12 @@ public:
     void stopSharing();
     /// A picture in BGRA. Cheap if it is too early for another one or nobody is watching.
     void submit(const std::uint8_t* pixels, std::size_t stride, int width, int height);
+    /// One that is on the graphics card, no larger than quality() says.
+    void submit(std::shared_ptr<const GpuFrame> frame);
+    /// Whether pictures should rather come that way. May change at any time, as it depends on who
+    /// is watching; either kind works always, but the wrong one is slow.
+    bool wantsGpuFrames() const;
+    Quality quality() const;
     /// Whether submitting one makes sense right now.
     bool wanted() const;
     /// Without anybody watching, nothing is encoded or sent.

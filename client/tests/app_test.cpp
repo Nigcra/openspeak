@@ -1739,6 +1739,12 @@ private Q_SLOTS:
         QTRY_COMPARE(failed.size(), 2);
     }
 
+    void windowsAreCaptured_data() {
+        QTest::addColumn<bool>("h264");
+        QTest::newRow("in memory") << false;
+        QTest::newRow("on the graphics card") << true;
+    }
+
     void windowsAreCaptured() {
         if (!qEnvironmentVariableIsSet("OPENSPEAK_CAPTURE"))
             QSKIP("needs a desktop, see OPENSPEAK_CAPTURE");
@@ -1773,6 +1779,8 @@ private Q_SLOTS:
                         {[&](std::span<const std::byte> packet) { sharer.receiveFeedback(packet); }});
         ScreenCapture capture{sharer};
         QSignalSpy failed{&capture, &ScreenCapture::failed};
+        QFETCH(const bool, h264);
+        sharer.setH264Watchers(h264 && ScreenEngine::canShowH264());
         sharer.share({});
         sharer.setWatched(true);
         const auto center = [&] {
@@ -1799,7 +1807,8 @@ private Q_SLOTS:
                      qPrintable(QStringLiteral("%1 x %2").arg(size().width()).arg(size().height())));
         {
             const std::lock_guard lock{mutex};
-            qInfo("%d x %d, %d pictures", seen.width, seen.height, count);
+            qInfo("%d x %d, %d pictures, %s, %s", seen.width, seen.height, count, sharer.stats().encoder.c_str(),
+                  sharer.stats().onCard ? "on the graphics card" : "in memory");
         }
         other.kill();
         QVERIFY(other.waitForFinished());

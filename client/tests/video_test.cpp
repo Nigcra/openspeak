@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -17,6 +18,17 @@
 #include "core/video_codec.hpp"
 #include "core/video_frame.hpp"
 #include "core/video_rtp.hpp"
+
+#ifdef _WIN32
+#include <windows.h>
+
+#include <d3d11_4.h>
+#include <timeapi.h>
+#include <wrl/client.h>
+
+#include "core/gpu_frame_windows.hpp"
+#undef small  // A macro of the Windows headers.
+#endif
 
 using namespace openspeak;
 using namespace std::chrono_literals;
@@ -82,6 +94,58 @@ TEST_CASE("colors survive the conversion") {
         CHECK(std::abs(back[2] - r) <= 3);
         CHECK(back[3] == 255);
     }
+}
+
+TEST_CASE("whole rows become the same colors as single pixels") {
+    // Wide ones are converted many pixels at once, two pixels one by one.
+    VideoFrame wide{1030, 258};
+    std::mt19937 random{5};
+    for (auto* plane : {&wide.y, &wide.u, &wide.v})
+        for (auto& value : *plane)
+            value = static_cast<std::uint8_t>(random());
+    const std::size_t stride = 1030 * 4 + 12;
+    std::vector<std::uint8_t> pixels(stride * 258, 7);
+    toBgra(wide, pixels.data(), stride);
+    int wrong = 0;
+    for (std::size_t row = 0; row < 258; ++row)
+        for (std::size_t x = 0; x < 1030; x += 2) {
+            VideoFrame small{2, 2};
+            small.y = {wide.y[row * 1030 + x], wide.y[row * 1030 + x + 1], 0, 0};
+            small.u = {wide.u[row / 2 * 515 + x / 2]};
+            small.v = {wide.v[row / 2 * 515 + x / 2]};
+            std::array<std::uint8_t, 16> two{};
+            toBgra(small, two.data(), 8);
+            wrong += !std::equal(two.begin(), two.begin() + 8, &pixels[row * stride + x * 4]);
+        }
+    CHECK(wrong == 0);
+    CHECK(pixels[1030 * 4] == 7);  // Nothing beside the picture.
+}
+
+TEST_CASE("a slow viewer skips pictures instead of falling behind") {
+    ScreenEngine sharer, viewer;
+    sharer.setSinks([&](const Packet& p) { viewer.receiveVideo(0, forwarded(p)); }, {});
+    viewer.setSinks([](const Packet&) {}, {[&](const Packet& p) { sharer.receiveFeedback(p); }});
+    std::atomic<int> light{-1}, shown{0};
+    viewer.setViewer([&](std::uint32_t, const VideoFrame& frame) {
+        std::this_thread::sleep_for(50ms);
+        light = frame.y[frame.y.size() / 2];
+        ++shown;
+    });
+    sharer.share({60, 1920, 1080});
+    sharer.setWatched(true);
+    // Three seconds, after which more than a hundred pictures would be waiting.
+    auto next = std::chrono::steady_clock::now();
+    for (int i = 0; i < 180; ++i) {
+        const std::vector<std::uint8_t> pixels(320 * 180 * 4, static_cast<std::uint8_t>(i == 179 ? 250 : 20 + i % 50));
+        sharer.submit(pixels.data(), 320 * 4, 320, 180);
+        std::this_thread::sleep_until(next += 16667us);
+    }
+    std::this_thread::sleep_for(300ms);
+    MESSAGE(sharer.stats().framesSent << " sent, " << shown.load() << " shown");
+    CHECK(sharer.stats().framesSent > 100);
+    CHECK(shown.load() > 15);
+    CHECK(light.load() > 200);
+    CHECK(viewer.stats().requests == 0);  // It never had to start again.
 }
 
 TEST_CASE("large screens are made smaller, in either orientation") {
@@ -572,3 +636,269 @@ TEST_CASE("screens go in H.264 while all who watch can show it") {
     REQUIRE(waitFor(160));
     CHECK(viewer.codecOf(7) == VideoCodec::Vp9);
 }
+
+#ifdef _WIN32
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+ComPtr<ID3D11Device> device(D3D_DRIVER_TYPE type) {
+    ComPtr<ID3D11Device> made;
+    for (const UINT more : {UINT{D3D11_CREATE_DEVICE_VIDEO_SUPPORT}, UINT{0}})
+        if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | more, nullptr, 0,
+                                        D3D11_SDK_VERSION, &made, nullptr, nullptr))) {
+            ComPtr<ID3D11Multithread> protection;
+            REQUIRE(SUCCEEDED(made.As(&protection)));
+            protection->SetMultithreadProtected(TRUE);
+            return made;
+        }
+    return nullptr;
+}
+
+ComPtr<ID3D11Texture2D> upload(ID3D11Device* card, const std::vector<std::uint8_t>& pixels, int width, int height) {
+    D3D11_TEXTURE2D_DESC wanted{};
+    wanted.Width = static_cast<UINT>(width);
+    wanted.Height = static_cast<UINT>(height);
+    wanted.MipLevels = wanted.ArraySize = wanted.SampleDesc.Count = 1;
+    wanted.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    wanted.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA data{pixels.data(), static_cast<UINT>(width) * 4, 0};
+    ComPtr<ID3D11Texture2D> texture;
+    REQUIRE(SUCCEEDED(card->CreateTexture2D(&wanted, &data, &texture)));
+    return texture;
+}
+
+int largestDifference(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+    REQUIRE(a.size() == b.size());
+    int largest = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        largest = std::max(largest, std::abs(a[i] - b[i]));
+    return largest;
+}
+
+}  // namespace
+
+TEST_CASE("the graphics card converts pictures just as the processor does") {
+    for (const auto type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+        const auto card = device(type);
+        if (!card)
+            continue;
+        CAPTURE(type);
+        std::unique_ptr<GpuConverter> converter;
+        try {
+            converter = std::make_unique<GpuConverter>(card.Get());
+        } catch (const std::exception& e) {
+            MESSAGE(e.what());
+            continue;
+        }
+        struct Size {
+            int width, height;
+        };
+        for (const auto& [width, height] :
+             {Size{640, 360}, Size{1921, 1081}, Size{2560, 1440}, Size{3840, 2160}, Size{1440, 2560}, Size{1701, 903}}) {
+            CAPTURE(width);
+            CAPTURE(height);
+            auto pixels = screen(width, height, 5);
+            // Colors too, not only text.
+            for (int y = height / 2; y < height; ++y)
+                for (int x = 0; x < width; ++x) {
+                    auto* p = &pixels[static_cast<std::size_t>(y * width + x) * 4];
+                    p[0] = static_cast<std::uint8_t>(x * 3 + y);
+                    p[1] = static_cast<std::uint8_t>(y * 5);
+                    p[2] = static_cast<std::uint8_t>(x + y * 2);
+                }
+            const auto stride = static_cast<std::size_t>(width) * 4;
+            const auto expected = fromBgra(pixels.data(), stride, width, height, 1920, 1080);
+            const auto frame = converter->convert(upload(card.Get(), pixels, width, height).Get(), 1920, 1080);
+            REQUIRE(frame);
+            CHECK(frame->width() == expected.width);
+            CHECK(frame->height() == expected.height);
+            const auto got = frame->read();
+            // The processor rounds in between, once for each pixel and once for the color.
+            CHECK(largestDifference(got.y, expected.y) <= 2);
+            CHECK(largestDifference(got.u, expected.u) <= 3);
+            CHECK(largestDifference(got.v, expected.v) <= 3);
+            MESSAGE(width << " x " << height << ": " << psnr(got, expected) << " dB alike");
+        }
+        // Whoever keeps all of them gets no more, and then again as soon as they are let go of.
+        const auto texture = upload(card.Get(), screen(640, 360, 0), 640, 360);
+        std::vector<std::shared_ptr<const GpuFrame>> kept;
+        CHECK_THROWS([&] {
+            for (int i = 0; i < 100; ++i)
+                kept.push_back(converter->convert(texture.Get(), 1920, 1080));
+        }());
+        kept.clear();
+        CHECK(converter->convert(texture.Get(), 1920, 1080));
+    }
+}
+
+TEST_CASE("pictures go from the graphics card into its encoder") {
+    const auto card = device(D3D_DRIVER_TYPE_HARDWARE);
+    const auto encoder = H264Encoder::create();
+    if (!card || !encoder || !H264Decoder::available()) {
+        MESSAGE("no graphics card that encodes here");
+        return;
+    }
+    GpuConverter converter{card.Get()};
+    std::vector<ComPtr<ID3D11Texture2D>> textures;
+    std::vector<VideoFrame> expected;
+    for (int i = 0; i < 4; ++i) {
+        const auto pixels = screen(2560, 1440, i * 6);
+        textures.push_back(upload(card.Get(), pixels, 2560, 1440));
+        expected.push_back(fromBgra(pixels.data(), 2560 * 4, 2560, 1440, 1920, 1080));
+    }
+    constexpr int kFrames = 240;
+    // As while capturing. Waiting for the encoder takes 15 ms otherwise.
+    timeBeginPeriod(1);
+    struct Reset {
+        ~Reset() { timeEndPeriod(1); }
+    } reset;
+    // How much the worst picture is like the original, with the same ones from either memory.
+    const auto worstOf = [&](bool onCard, int kbps) {
+        const auto made = H264Encoder::create();
+        REQUIRE(made);
+        auto& by = *made;
+        const auto decoder = H264Decoder::create();
+        REQUIRE(decoder);
+        by.setTarget(kbps, 60);
+        int shown = 0;
+        double encodeMs = 0, worst = 1000;
+        for (int i = 0; i < kFrames; ++i) {
+            // Ten times the same one each, which then has to look like it and not like another.
+            const auto which = static_cast<std::size_t>(i / 10 % 4);
+            const auto begin = std::chrono::steady_clock::now();
+            const auto out = onCard ? by.encode(converter.convert(textures[which].Get(), 1920, 1080), i * 17, i == 100)
+                                    : by.encode(expected[which], i * 17, i == 100);
+            encodeMs +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / kFrames;
+            if (!out)
+                continue;
+            if (i == 0 || i == 100)
+                CHECK(out->key);
+            const auto decoded = decoder->decode(out->data);
+            REQUIRE(decoded.ok);
+            while (by.more()) {
+            }
+            if (!decoded.frame)
+                continue;
+            ++shown;
+            REQUIRE(decoded.frame->width == 1920);
+            REQUIRE(decoded.frame->height == 1080);
+            if (i % 10 == 9)
+                worst = std::min(worst, psnr(*decoded.frame, expected[which]));
+        }
+        CHECK(shown >= kFrames - 2);
+        MESSAGE(by.name() << std::string{onCard ? ", on the card, " : ", in memory, "} << kbps << " kbps: " << encodeMs
+                          << " ms, at least " << worst << " dB");
+        return worst;
+    };
+    for (const int kbps : {12000, 50000}) {
+        const double inMemory = worstOf(false, kbps), onCard = worstOf(true, kbps);
+        CHECK(onCard > inMemory - 1);
+        // With less, this much text that jumps is blurred from either.
+        if (kbps == 50000)
+            CHECK(onCard > 30);
+    }
+    // Ordinary pictures in between, as after a change of the source.
+    REQUIRE(encoder->encode(converter.convert(textures[0].Get(), 1920, 1080), 0, false));
+    const auto ordinary = encoder->encode(expected[0], 17, false);
+    REQUIRE(ordinary);
+    CHECK(ordinary->key);
+}
+
+TEST_CASE("pictures on the graphics card reach viewers with either codec") {
+    auto card = device(D3D_DRIVER_TYPE_HARDWARE);
+    if (!card)
+        card = device(D3D_DRIVER_TYPE_WARP);
+    if (!card)
+        return;
+    std::unique_ptr<GpuConverter> converter;
+    try {
+        converter = std::make_unique<GpuConverter>(card.Get());
+    } catch (const std::exception& e) {
+        MESSAGE(e.what());
+        return;
+    }
+    ScreenEngine sharer, viewer;
+    sharer.setSinks([&](const Packet& p) { viewer.receiveVideo(0, forwarded(p)); }, {});
+    viewer.setSinks([](const Packet&) {}, {[&](const Packet& p) { sharer.receiveFeedback(p); }});
+    std::mutex mutex;
+    std::condition_variable changed;
+    int light = -1;
+    viewer.setViewer([&](std::uint32_t, VideoFrame frame) {
+        const std::lock_guard lock{mutex};
+        light = frame.y[frame.y.size() / 2];
+        changed.notify_all();
+    });
+    const auto show = [&](int brightness) {
+        const std::vector<std::uint8_t> pixels(640 * 360 * 4, static_cast<std::uint8_t>(brightness));
+        sharer.submit(converter->convert(upload(card.Get(), pixels, 640, 360).Get(), 1920, 1080));
+    };
+    const auto waitFor = [&](int brightness) {
+        const int wanted = 16 + brightness * 219 / 255;
+        std::unique_lock lock{mutex};
+        return changed.wait_for(lock, 5s, [&] { return std::abs(light - wanted) < 8; });
+    };
+    CHECK(!sharer.wantsGpuFrames());
+    sharer.share({30, 1920, 1080});
+    sharer.setWatched(true);
+    // Nobody asked for them, but they are sent all the same.
+    show(100);
+    REQUIRE(waitFor(100));
+    CHECK(viewer.codecOf(7) == VideoCodec::Vp9);
+    CHECK(!sharer.stats().onCard);
+
+    if (!H264Encoder::create() || !ScreenEngine::canShowH264())
+        return;
+    sharer.setH264Watchers(true);
+    CHECK(sharer.wantsGpuFrames());
+    std::this_thread::sleep_for(100ms);
+    show(200);
+    REQUIRE(waitFor(200));
+    MESSAGE("stays on the graphics card: " << sharer.stats().onCard);
+    // Back while nothing new comes: the last picture has to be fetched.
+    sharer.setH264Watchers(false);
+    std::this_thread::sleep_for(600ms);
+    CHECK(viewer.codecOf(7) == VideoCodec::Vp9);
+    REQUIRE(waitFor(200));
+    // Sharing again works after everything was let go of.
+    sharer.stopSharing();
+    std::this_thread::sleep_for(100ms);
+    sharer.setH264Watchers(true);
+    sharer.share({30, 1920, 1080});
+    show(60);
+    REQUIRE(waitFor(60));
+}
+
+TEST_CASE("pictures of another graphics card than the encoder's go through ordinary memory") {
+    // Windows' own encoder knows no graphics card at all, which is as good as another one.
+    allowSoftwareH264(true);
+    struct Reset {
+        ~Reset() { allowSoftwareH264(false); }
+    } reset;
+    const auto card = device(D3D_DRIVER_TYPE_WARP);
+    if (!card || !H264Encoder::create(true) || !ScreenEngine::canShowH264())
+        return;
+    std::unique_ptr<GpuConverter> converter;
+    try {
+        converter = std::make_unique<GpuConverter>(card.Get());
+    } catch (const std::exception& e) {
+        MESSAGE(e.what());
+        return;
+    }
+    ScreenEngine sharer;
+    std::atomic<int> packets{0};
+    sharer.setSinks([&](const Packet&) { ++packets; }, {});
+    sharer.setH264Watchers(true);
+    sharer.share({30, 1920, 1080});
+    sharer.setWatched(true);
+    REQUIRE(sharer.wantsGpuFrames());
+    sharer.submit(converter->convert(upload(card.Get(), screen(640, 360, 0), 640, 360).Get(), 1920, 1080));
+    for (int i = 0; i < 100 && packets == 0; ++i)
+        std::this_thread::sleep_for(50ms);
+    CHECK(packets > 0);
+    CHECK(sharer.stats().codec == VideoCodec::H264);
+    CHECK(!sharer.stats().onCard);
+    CHECK(!sharer.wantsGpuFrames());
+}
+#endif

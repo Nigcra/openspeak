@@ -3,9 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <thread>
 #include <tuple>
 #include <utility>
+
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define OPENSPEAK_SSE2
+#endif
 
 namespace openspeak {
 namespace {
@@ -162,6 +168,61 @@ std::vector<std::uint8_t> shrink(const std::uint8_t* pixels, std::size_t stride,
     return out;
 }
 
+/// One row in the colors of a screen, two pixels for each pair of `u` and `v`.
+void toBgraRow(const std::uint8_t* y, const std::uint8_t* u, const std::uint8_t* v, std::size_t width,
+               std::uint8_t* out) {
+    std::size_t x = 0;
+#ifdef OPENSPEAK_SSE2
+    // Eight at once, with exactly the numbers from below: every pixel of every picture somebody
+    // watches comes through here.
+    const auto zero = _mm_setzero_si128();
+    const auto pair = [](int first, int second) {
+        return _mm_set1_epi32(static_cast<int>(static_cast<std::uint32_t>(second) << 16 | (first & 0xffff)));
+    };
+    const auto forBlue = pair(298, 541), forRed = pair(298, 459), forGreen = pair(298, -55), forRest = pair(-136, 128);
+    for (; x + 8 <= width; x += 8) {
+        const auto load4 = [](const std::uint8_t* from) {
+            int four = 0;
+            std::memcpy(&four, from, 4);
+            return _mm_cvtsi32_si128(four);
+        };
+        const auto chroma = [&](const std::uint8_t* from) {
+            const auto four = load4(from + x / 2);
+            return _mm_sub_epi16(_mm_unpacklo_epi8(_mm_unpacklo_epi8(four, four), zero), _mm_set1_epi16(128));
+        };
+        const auto light = _mm_sub_epi16(
+            _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(y + x)), zero), _mm_set1_epi16(16));
+        const auto blue = chroma(u), red = chroma(v), one = _mm_set1_epi16(1);
+        const auto lightBlueLow = _mm_unpacklo_epi16(light, blue), lightBlueHigh = _mm_unpackhi_epi16(light, blue);
+        const auto lightRedLow = _mm_unpacklo_epi16(light, red), lightRedHigh = _mm_unpackhi_epi16(light, red);
+        const auto half = _mm_set1_epi32(128);
+        const auto joined = [](__m128i low, __m128i high) {
+            return _mm_packs_epi32(_mm_srai_epi32(low, 8), _mm_srai_epi32(high, 8));
+        };
+        const auto b = joined(_mm_add_epi32(_mm_madd_epi16(lightBlueLow, forBlue), half),
+                              _mm_add_epi32(_mm_madd_epi16(lightBlueHigh, forBlue), half));
+        const auto r = joined(_mm_add_epi32(_mm_madd_epi16(lightRedLow, forRed), half),
+                              _mm_add_epi32(_mm_madd_epi16(lightRedHigh, forRed), half));
+        const auto g = joined(_mm_add_epi32(_mm_madd_epi16(lightBlueLow, forGreen),
+                                            _mm_madd_epi16(_mm_unpacklo_epi16(red, one), forRest)),
+                              _mm_add_epi32(_mm_madd_epi16(lightBlueHigh, forGreen),
+                                            _mm_madd_epi16(_mm_unpackhi_epi16(red, one), forRest)));
+        const auto bg = _mm_unpacklo_epi8(_mm_packus_epi16(b, b), _mm_packus_epi16(g, g));
+        const auto ra = _mm_unpacklo_epi8(_mm_packus_epi16(r, r), _mm_set1_epi8(-1));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + x * 4), _mm_unpacklo_epi16(bg, ra));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + x * 4 + 16), _mm_unpackhi_epi16(bg, ra));
+    }
+#endif
+    for (; x < width; ++x) {
+        const int light = 298 * (y[x] - 16) + 128;
+        const int blue = u[x / 2] - 128, red = v[x / 2] - 128;
+        out[x * 4] = clamp8((light + 541 * blue) >> 8);
+        out[x * 4 + 1] = clamp8((light - 55 * blue - 136 * red) >> 8);
+        out[x * 4 + 2] = clamp8((light + 459 * red) >> 8);
+        out[x * 4 + 3] = 255;
+    }
+}
+
 }  // namespace
 
 VideoFrame::VideoFrame(int w, int h) : width{w}, height{h} {
@@ -171,8 +232,7 @@ VideoFrame::VideoFrame(int w, int h) : width{w}, height{h} {
     v.resize(pixels / 4);
 }
 
-VideoFrame fromBgra(const std::uint8_t* pixels, std::size_t stride, int width, int height,
-                    int maxWidth, int maxHeight) {
+FittedSize fittedSize(int width, int height, int maxWidth, int maxHeight) {
     if (width < 2 || height < 2)
         return {};
     if ((width > height) != (maxWidth > maxHeight))
@@ -180,11 +240,19 @@ VideoFrame fromBgra(const std::uint8_t* pixels, std::size_t stride, int width, i
     const double scale = std::min({1.0, static_cast<double>(maxWidth) / width,
                                    static_cast<double>(maxHeight) / height});
     // An odd row or column at the edge is left out.
-    int newWidth = width & ~1, newHeight = height & ~1;
+    if (scale >= 1)
+        return {width & ~1, height & ~1, false};
+    return {std::max(2, static_cast<int>(std::lround(width * scale)) & ~1),
+            std::max(2, static_cast<int>(std::lround(height * scale)) & ~1), true};
+}
+
+VideoFrame fromBgra(const std::uint8_t* pixels, std::size_t stride, int width, int height,
+                    int maxWidth, int maxHeight) {
+    const auto [newWidth, newHeight, smaller] = fittedSize(width, height, maxWidth, maxHeight);
+    if (newWidth == 0)
+        return {};
     std::vector<std::uint8_t> small;
-    if (scale < 1) {
-        newWidth = std::max(2, static_cast<int>(std::lround(width * scale)) & ~1);
-        newHeight = std::max(2, static_cast<int>(std::lround(height * scale)) & ~1);
+    if (smaller) {
         small = shrink(pixels, stride, width, height, newWidth, newHeight);
         pixels = small.data();
         stride = static_cast<std::size_t>(newWidth) * 4;
@@ -222,20 +290,12 @@ VideoFrame fromBgra(const std::uint8_t* pixels, std::size_t stride, int width, i
 
 void toBgra(const VideoFrame& frame, std::uint8_t* pixels, std::size_t stride) {
     const auto w = static_cast<std::size_t>(frame.width);
-    for (std::size_t row = 0; row < static_cast<std::size_t>(frame.height); ++row) {
-        const auto* y = &frame.y[row * w];
-        const auto* u = &frame.u[row / 2 * (w / 2)];
-        const auto* v = &frame.v[row / 2 * (w / 2)];
-        auto* out = pixels + row * stride;
-        for (std::size_t x = 0; x < w; ++x) {
-            const int light = 298 * (y[x] - 16) + 128;
-            const int blue = u[x / 2] - 128, red = v[x / 2] - 128;
-            out[x * 4] = clamp8((light + 541 * blue) >> 8);
-            out[x * 4 + 1] = clamp8((light - 55 * blue - 136 * red) >> 8);
-            out[x * 4 + 2] = clamp8((light + 459 * red) >> 8);
-            out[x * 4 + 3] = 255;
-        }
-    }
+    // In pairs of rows, which share their colour.
+    inBands(static_cast<std::size_t>(frame.height) / 2, [&](std::size_t begin, std::size_t end) {
+        for (auto row = 2 * begin; row < 2 * end; ++row)
+            toBgraRow(&frame.y[row * w], &frame.u[row / 2 * (w / 2)], &frame.v[row / 2 * (w / 2)], w,
+                      pixels + row * stride);
+    });
 }
 
 }  // namespace openspeak

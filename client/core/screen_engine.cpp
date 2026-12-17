@@ -35,6 +35,8 @@ constexpr double kPace = 2.5;
 constexpr int kMinKbps = 300;
 /// More than this waiting to be decoded cannot be caught up with.
 constexpr std::size_t kMaxBacklog = 45;
+/// Whoever cannot keep up with showing pictures still gets to see one this often.
+constexpr auto kShowAtLeast = 100ms;
 
 double milliseconds(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
 
@@ -52,6 +54,13 @@ std::uint32_t randomSsrc() {
 }  // namespace
 
 struct ScreenEngine::Impl {
+    /// In ordinary memory or on the graphics card.
+    struct Picture {
+        VideoFrame memory;
+        std::shared_ptr<const GpuFrame> card;
+        bool empty() const { return memory.empty() && !card; }
+    };
+
     Impl() {
         encoding = std::jthread{[this](const std::stop_token& stop) { encodeLoop(stop); }};
         decoding = std::jthread{[this](const std::stop_token& stop) { decodeLoop(stop); }};
@@ -71,11 +80,21 @@ struct ScreenEngine::Impl {
         maxKbps = targetKbps = std::max(kMinKbps, own > 0 ? std::min(serverKbps, own) : serverKbps);
     }
 
+    /// Whether it is time for another picture, which is then to come. Needs `mutex`.
+    bool due() {
+        // Screens deliver more often than needed. A little tolerance keeps the rhythm.
+        const auto now = Clock::now();
+        if (!sharing || !watched || now - lastSubmitted < std::chrono::milliseconds{900 / std::max(1, quality.fps)})
+            return false;
+        lastSubmitted = now;
+        return true;
+    }
+
     void encodeLoop(const std::stop_token& stop) {
         VideoEncoder vp9;
         std::unique_ptr<H264Encoder> h264;
         auto codec = VideoCodec::Vp9;
-        VideoFrame frame;
+        Picture frame;
         int frameOccasion = 0;
         const auto started = Clock::now();
         auto lastFrame = started;
@@ -87,7 +106,16 @@ struct ScreenEngine::Impl {
                 std::unique_lock lock{mutex};
                 const auto active = [this] { return sharing && watched && connected; };
                 const auto current = [&] { return !frame.empty() && frameOccasion == occasion; };
-                wake.wait(lock, stop, [&] { return active() && (fresh || current()); });
+                // Nothing is kept on the graphics card for a share that is over: games need the room.
+                const auto leftover = [&] { return !sharing && (h264 || !frame.empty()); };
+                wake.wait(lock, stop, [&] { return leftover() || (active() && (fresh || current())); });
+                if (leftover()) {
+                    lock.unlock();
+                    h264.reset();
+                    codec = VideoCodec::Vp9;
+                    frame = {};
+                    continue;
+                }
                 // A new picture, or after a while the previous one again.
                 wake.wait_until(lock, stop, lastFrame + kRepeat,
                                 [&] { return fresh || !active() || !current(); });
@@ -128,17 +156,39 @@ struct ScreenEngine::Impl {
             std::optional<EncodedFrame> encoded;
             // Pictures the graphics card finished late, each to be sent by itself after the first.
             std::vector<EncodedFrame> later;
+            const bool onCard = codec == VideoCodec::H264 && frame.card;
             try {
+                if (codec == VideoCodec::Vp9 && frame.card)
+                    frame = {frame.card->read(), nullptr};
                 if (codec == VideoCodec::H264) {
                     h264->setTarget(kbps, fps);
-                    encoded = h264->encode(frame, lastMs, key);
+                    encoded = onCard ? h264->encode(frame.card, lastMs, key) : h264->encode(frame.memory, lastMs, key);
                     while (auto another = h264->more())
                         later.push_back(std::move(*another));
                 } else {
                     vp9.setTarget(kbps, fps);
-                    encoded = vp9.encode(frame, lastMs, key);
+                    encoded = vp9.encode(frame.memory, lastMs, key);
                 }
             } catch (const std::exception& e) {
+                if (onCard) {
+                    // Another card encodes than the one that has the screen, for example. The same
+                    // encoder may still take pictures from ordinary memory, this one to begin with.
+                    log::warning(std::string{"screens: pictures go through ordinary memory from now on: "} + e.what());
+                    h264.reset();
+                    codec = VideoCodec::Vp9;
+                    try {
+                        frame = {frame.card->read(), nullptr};
+                    } catch (const std::exception&) {
+                        frame = {};
+                    }
+                    const std::lock_guard lock{mutex};
+                    cardFailed = true;
+                    keyWanted = true;
+                    if (!fresh && !frame.empty() && thisOccasion == occasion)
+                        fresh = std::move(frame);
+                    frame = {};
+                    continue;
+                }
                 if (codec == VideoCodec::H264) {
                     // The driver may have gone, or not like the size. VP9 always works.
                     log::warning(std::string{"screens: the H.264 encoder failed, using VP9 from now on: "} + e.what());
@@ -166,6 +216,9 @@ struct ScreenEngine::Impl {
                                    std::make_move_iterator(more.end()));
                 }
                 stats.framesSent += 1 + later.size();
+                if (onCard && !stats.onCard)
+                    log::info("screens: pictures stay on the graphics card");
+                stats.onCard = onCard;
                 stats.codec = encoded->codec;
                 stats.encoder = encoded->codec == VideoCodec::H264 && h264 ? h264->name() : "VP9";
                 stats.encodeMs += (took - stats.encodeMs) /
@@ -203,6 +256,7 @@ struct ScreenEngine::Impl {
         // One for each stream, as each has a screen of its own.
         std::map<std::size_t, VideoDecoder> decoders;
         std::map<std::size_t, std::unique_ptr<H264Decoder>> h264Decoders;
+        std::map<std::uint32_t, Clock::time_point> shown;
         while (!stop.stop_requested()) {
             Arrived arrivedFrame;
             {
@@ -248,6 +302,18 @@ struct ScreenEngine::Impl {
                     assemblers[view].restart();
                 continue;
             }
+            {
+                // Every picture has to be decoded, as the next ones build on it, but one that is
+                // outdated already need not be shown. That is how a slow computer catches up.
+                const std::lock_guard lock{viewMutex};
+                const auto now = Clock::now();
+                auto& last = shown[frame.sharer];
+                if (now - last < kShowAtLeast && std::ranges::any_of(backlog, [&](const Arrived& a) {
+                        return a.view == view && a.frame.sharer == frame.sharer;
+                    }))
+                    continue;
+                last = now;
+            }
             const std::lock_guard lock{viewerMutex};
             ++framesSeen;
             codecs[frame.sharer] = frame.codec;
@@ -262,7 +328,7 @@ struct ScreenEngine::Impl {
     const std::uint32_t ssrc = randomSsrc();
     VideoPacketizer packetizer{ssrc};
     Quality quality;
-    std::optional<VideoFrame> fresh;
+    std::optional<Picture> fresh;
     Clock::time_point lastSubmitted;
     /// Changes whenever pictures from before must not be used any more.
     std::atomic<int> occasion{0};
@@ -273,6 +339,7 @@ struct ScreenEngine::Impl {
     bool h264Watchers = false;
     bool hardware = true;
     bool h264Failed = false;  ///< Until sharing starts again, or the setting is changed.
+    bool cardFailed = false;  ///< Likewise, for pictures that stay on the graphics card.
     int serverKbps = 4000;  ///< What the server allows.
     int maxKbps = 4000;     ///< That, or less if the quality asks for less.
     int targetKbps = 4000;
@@ -314,7 +381,7 @@ void ScreenEngine::share(const Quality& quality) {
         impl_->forgetPictures();
         impl_->quality = quality;
         impl_->sharing = true;
-        impl_->h264Failed = false;
+        impl_->h264Failed = impl_->cardFailed = false;
         impl_->limit();
     }
     impl_->wake.notify_all();
@@ -336,12 +403,8 @@ void ScreenEngine::submit(const std::uint8_t* pixels, std::size_t stride, int wi
         const std::lock_guard lock{impl_->mutex};
         quality = impl_->quality;
         occasion = impl_->occasion;
-        // Screens deliver more often than needed. A little tolerance keeps the rhythm.
-        const auto now = Clock::now();
-        if (!impl_->sharing || !impl_->watched ||
-            now - impl_->lastSubmitted < std::chrono::milliseconds{900 / std::max(1, quality.fps)})
+        if (!impl_->due())
             return;
-        impl_->lastSubmitted = now;
     }
     auto frame = fromBgra(pixels, stride, width, height, quality.maxWidth, quality.maxHeight);
     if (frame.empty())
@@ -350,9 +413,31 @@ void ScreenEngine::submit(const std::uint8_t* pixels, std::size_t stride, int wi
         const std::lock_guard lock{impl_->mutex};
         if (impl_->occasion != occasion)
             return;
-        impl_->fresh = std::move(frame);
+        impl_->fresh = Impl::Picture{std::move(frame), nullptr};
     }
     impl_->wake.notify_all();
+}
+
+void ScreenEngine::submit(std::shared_ptr<const GpuFrame> frame) {
+    if (!frame)
+        return;
+    {
+        const std::lock_guard lock{impl_->mutex};
+        if (!impl_->due())
+            return;
+        impl_->fresh = Impl::Picture{{}, std::move(frame)};
+    }
+    impl_->wake.notify_all();
+}
+
+bool ScreenEngine::wantsGpuFrames() const {
+    const std::lock_guard lock{impl_->mutex};
+    return impl_->h264Watchers && impl_->hardware && !impl_->h264Failed && !impl_->cardFailed;
+}
+
+ScreenEngine::Quality ScreenEngine::quality() const {
+    const std::lock_guard lock{impl_->mutex};
+    return impl_->quality;
 }
 
 bool ScreenEngine::wanted() const {
@@ -385,7 +470,7 @@ void ScreenEngine::setHardware(bool allowed) {
     const std::lock_guard lock{impl_->mutex};
     // Chosen again, the graphics card gets another try, even if it failed before.
     if (allowed != impl_->hardware)
-        impl_->h264Failed = false;
+        impl_->h264Failed = impl_->cardFailed = false;
     impl_->hardware = allowed;
 }
 
