@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use common::{Client, LOBBY, Signaling, TALK, profile_key, say, start_server_with};
 use openspeak_protocol::{ClientMessage, ErrorCode, Permission, ServerMessage};
-use openspeak_server::password;
 use openspeak_server::store::{Actor, Change, Store};
+use openspeak_server::{password, two_factor};
 use serde_json::{Value, json};
 #[cfg(feature = "postgres")]
 use sqlx::{Connection, PgConnection};
@@ -70,6 +70,7 @@ both!(
     flooding_is_limited,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
+    administrators_can_add_a_code_from_an_app,
 );
 
 struct Database {
@@ -1678,4 +1679,111 @@ async fn broken_backups_change_nothing(kind: Kind) {
     }
     // Still there, and still logged in.
     assert_eq!(api.get("/backup").await["accounts"], good["accounts"]);
+}
+
+/// The code an authenticator app shows `steps` times 30 seconds from now.
+fn app_code(secret: &str, steps: u64) -> String {
+    let secret = two_factor::decode(secret).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    two_factor::code_at(&secret, now.as_secs() + steps * 30)
+}
+
+async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+
+    // A second administrator, made in the web interface.
+    let groups = api.get("/groups").await;
+    let admins = groups.as_array().unwrap().iter().find(|g| g["name"] == "Admin").unwrap();
+    let body = json!({ "name": "Bea", "password": PASSWORD, "groups": [admins["id"]] });
+    api.ok("POST", "/accounts", body).await;
+    let bea = Api::login(server, "Bea").await;
+    let rights = bea.get("/me").await["permissions"].clone();
+    assert!(rights.as_array().unwrap().contains(&json!("manage_permissions")), "{rights}");
+
+    // Setting up: nothing changes until a code from the app confirms the secret.
+    let new = api.ok("POST", "/me/two-factor", Value::Null).await;
+    let secret = new["secret"].as_str().unwrap().to_owned();
+    assert!(new["uri"].as_str().unwrap().starts_with("otpauth://totp/"), "{new}");
+    assert!(new["qr"].as_array().is_some_and(|rows| rows.len() >= 21), "{new}");
+    assert_eq!(api.get("/me").await["two_factor"], false);
+    // One digit off.
+    let mut wrong = app_code(&secret, 0).into_bytes();
+    wrong[0] = b'0' + (wrong[0] - b'0' + 1) % 10;
+    let wrong = String::from_utf8(wrong).unwrap();
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": wrong });
+    assert_eq!(api.err("PUT", "/me/two-factor", body).await, "authentication_failed");
+    let body = json!({ "password": "wrong horse", "secret": secret, "code": app_code(&secret, 0) });
+    assert_eq!(api.err("PUT", "/me/two-factor", body).await, "authentication_failed");
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
+    api.ok("PUT", "/me/two-factor", body).await;
+    // Like a new password, it ends the logins there were.
+    assert_eq!(api.err("GET", "/me", Value::Null).await, "not_authenticated");
+
+    // The password alone is not enough any more, and a code works only once.
+    let anonymous = Api { server, token: String::new() };
+    let mut login = json!({ "name": "Admin", "password": PASSWORD });
+    assert_eq!(anonymous.err("POST", "/login", login.clone()).await, "two_factor_required");
+    login["code"] = json!("12345");
+    assert_eq!(anonymous.err("POST", "/login", login.clone()).await, "authentication_failed");
+    login["code"] = json!(app_code(&secret, 0));
+    let token = anonymous.ok("POST", "/login", login.clone()).await["token"].clone();
+    assert_eq!(anonymous.err("POST", "/login", login.clone()).await, "authentication_failed");
+    let api = Api { server, token: token.as_str().unwrap().to_owned() };
+    assert_eq!(api.get("/me").await["two_factor"], true);
+    // The voice client cannot ask for the code.
+    let mut ws = Signaling::open(server).await;
+    assert_eq!(
+        error_code(ws.account_login("Admin", PASSWORD).await),
+        ErrorCode::AuthenticationFailed
+    );
+
+    // Lost the phone: another administrator turns it off.
+    let admin_id = account_id(&bea, "Admin").await;
+    let accounts = bea.get("/accounts").await;
+    let listed = accounts.as_array().unwrap().iter().find(|a| a["name"] == "Admin").unwrap();
+    assert_eq!(listed["two_factor"], true);
+    let path = format!("/accounts/{admin_id}/two-factor");
+    bea.ok("DELETE", &path, Value::Null).await;
+    assert_eq!(bea.err("DELETE", &path, Value::Null).await, "invalid_request");
+    let api = Api::login(server, "Admin").await;
+    // Nobody turns off their own without a code.
+    let bea_id = account_id(&api, "Bea").await;
+    assert_eq!(
+        bea.err("DELETE", &format!("/accounts/{bea_id}/two-factor"), Value::Null).await,
+        "invalid_request"
+    );
+
+    // Bea sets up her own, which goes into backups, and turns it off with a code.
+    let secret = bea.ok("POST", "/me/two-factor", Value::Null).await["secret"].clone();
+    let secret = secret.as_str().unwrap().to_owned();
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
+    bea.ok("PUT", "/me/two-factor", body).await;
+    let login = json!({ "name": "Bea", "password": PASSWORD, "code": app_code(&secret, 0) });
+    let token = anonymous.ok("POST", "/login", login).await["token"].as_str().unwrap().to_owned();
+    let bea = Api { server, token };
+    let backup = api.get("/backup").await;
+    let saved = backup["accounts"].as_array().unwrap().iter().find(|a| a["name"] == "Bea").unwrap();
+    assert!(saved["totp_secret"].is_string(), "{saved}");
+    let body = json!({ "password": PASSWORD, "code": app_code(&secret, 0) });
+    assert_eq!(bea.err("DELETE", "/me/two-factor", body).await, "authentication_failed");
+    let body = json!({ "password": PASSWORD, "code": app_code(&secret, 1) });
+    bea.ok("DELETE", "/me/two-factor", body).await;
+    Api::login(server, "Bea").await;
+
+    // The audit log says what happened, without the secret.
+    let log = api.get("/audit").await;
+    let changes: Vec<_> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["action"] == "set_two_factor")
+        .map(|e| (e["target"].clone(), e["details"]["enabled"].clone()))
+        .collect();
+    let expected = [("Bea", false), ("Bea", true), ("Admin", false), ("Admin", true)];
+    assert_eq!(changes, expected.map(|(name, on)| (json!(name), json!(on))));
+    db.drop().await;
 }

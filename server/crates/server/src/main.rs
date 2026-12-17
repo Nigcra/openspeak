@@ -121,6 +121,8 @@ enum AccountCommand {
     },
     /// Set a new password
     Password { name: String },
+    /// Turn off the code from an authenticator app, for somebody who lost their phone
+    ResetTwoFactor { name: String },
     /// Create a bot and print its key, which logs it in instead of a password
     Bot {
         name: String,
@@ -224,6 +226,14 @@ async fn manage_accounts(store: &Store, command: AccountCommand) -> anyhow::Resu
                 .change(Actor::Console, &Change::SetPassword { account_id, password_hash })
                 .await?;
             println!("Changed the password of {name}.");
+        }
+        AccountCommand::ResetTwoFactor { name } => {
+            let account_id = access
+                .account_named(&name)
+                .with_context(|| format!("there is no account {name}"))?;
+            let change = Change::SetTwoFactor { account_id, secret: None };
+            store.change(Actor::Console, &change).await?;
+            println!("{name} logs in with the password alone now and can set up a new app.");
         }
         AccountCommand::Bot { name, groups } => {
             let groups = group_ids(&access, &groups)?;

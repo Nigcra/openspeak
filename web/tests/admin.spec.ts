@@ -4,7 +4,7 @@
 // it also saves pictures.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -482,6 +482,67 @@ test("others see only what they may use, and change their password", async ({ pa
   await change(password, "battery staple", "battery staple");
   await expect(page.getByRole("status")).toContainText("Your password has been changed.");
   await login(page, "Mod", "battery staple");
+  await heading(page, "Test <b>server</b>");
+});
+
+/// What an authenticator app shows for a Base32 key, `steps` times 30 seconds from now.
+function appCode(key: string, steps = 0) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...key.replaceAll(" ", "")].map((c) => alphabet.indexOf(c).toString(2).padStart(5, "0")).join("");
+  const secret = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + steps));
+  const hash = createHmac("sha1", secret).update(counter).digest();
+  const offset = hash[hash.length - 1]! & 15;
+  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+test("a second administrator logs in with an authenticator app", async ({ page }) => {
+  await login(page, "Chef");
+  await open(page, "Accounts");
+  await page.getByRole("button", { name: "New account" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Vize");
+  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByLabel("Admin").check();
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("row", { name: /Vize/ })).toContainText("Admin");
+  await page.getByRole("button", { name: "Log out" }).click();
+
+  await login(page, "Vize");
+  await open(page, "My account");
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(page.getByRole("img", { name: "QR code for the authenticator app" })).toBeVisible();
+  const key = (await page.locator(".secret").textContent())!;
+  const form = page.locator("form").filter({ has: page.getByLabel("Code from the app") });
+  await form.getByLabel("Code from the app").fill(appCode(key, 2));
+  await form.getByLabel("Current password").fill(password);
+  await form.getByRole("button", { name: "Turn on" }).click();
+  await expect(form.getByRole("alert")).toContainText("Wrong code");
+  await picture(page, "9-authenticator-app");
+  await form.getByLabel("Code from the app").fill(appCode(key));
+  await form.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByRole("status")).toContainText("The authenticator app is set up.");
+
+  // After the password, the page asks for the code.
+  await login(page, "Vize");
+  await page.getByLabel("Code from the authenticator app").fill(appCode(key));
+  await page.getByRole("button", { name: "Log in" }).click();
+  await heading(page, "Test <b>server</b>");
+  await open(page, "My account");
+  await expect(page.getByText("On: logging in here needs a code")).toBeVisible();
+  await page.getByRole("button", { name: "Log out" }).click();
+
+  // Lost the phone: another administrator turns it off.
+  await login(page, "Chef");
+  await open(page, "Accounts");
+  const row = page.getByRole("row", { name: /Vize/ });
+  await expect(row).toContainText("App");
+  await row.getByRole("button", { name: "Turn off app" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
+  await expect(row.getByRole("button", { name: "Turn off app" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await login(page, "Vize");
   await heading(page, "Test <b>server</b>");
 });
 

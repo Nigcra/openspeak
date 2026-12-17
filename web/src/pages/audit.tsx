@@ -13,6 +13,7 @@ function title({ action, details }: AuditEntry): string {
     create_bot: "Bot created",
     renew_bot_key: "Bot key renewed",
     set_password: "Password changed",
+    set_two_factor: details.enabled ? "Authenticator app set up" : "Authenticator app turned off",
     set_disabled: details.disabled ? "Account disabled" : "Account enabled",
     delete_account: "Account deleted",
     set_membership: details.member ? "Added to group" : "Removed from group",

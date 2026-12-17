@@ -22,6 +22,7 @@ use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
 use crate::relay::Relay;
 use crate::store::{Actor, Backup, Change, Store};
 use crate::text::{clean_reason, valid_name};
+use crate::two_factor;
 
 /// Failed logins per address within the window.
 const MAX_FAILURES: u32 = 10;
@@ -123,6 +124,9 @@ pub struct Server {
     new_profiles: Mutex<HashMap<String, Instant>>,
     /// Logins to the HTTP API. Gone after a restart.
     tokens: Mutex<HashMap<String, Token>>,
+    /// The time step of the last code from an authenticator app each account used: a code
+    /// somebody saw over a shoulder must not work a second time.
+    used_codes: Mutex<HashMap<AccountId, u64>>,
     /// When each bot may write through the HTTP API again.
     bot_messages: Mutex<HashMap<AccountId, Instant>>,
 }
@@ -200,6 +204,7 @@ impl Server {
             logins: Mutex::default(),
             new_profiles: Mutex::default(),
             tokens: Mutex::default(),
+            used_codes: Mutex::default(),
             bot_messages: Mutex::default(),
         });
         if let Some(mut changes) = changes {
@@ -260,7 +265,15 @@ impl Server {
         }
         let (account, fingerprint) = match credentials {
             Credentials::Account(password) => {
-                (Some(self.check_account(nickname, password, ip).await?), None)
+                let account = self.check_account(nickname, password, ip).await?;
+                // The voice client cannot ask for the code, and the password alone is not enough.
+                if self.hub.with_access(|a| a.accounts.get(&account).is_some_and(|a| a.two_factor))
+                {
+                    let message = "this account needs a code from an authenticator app; \
+                        connect with a profile instead";
+                    return Err(refuse(ErrorCode::AuthenticationFailed, message));
+                }
+                (Some(account), None)
             }
             Credentials::Bot(key) => (Some(self.check_bot(key, ip)?), None),
             Credentials::Profile { public_key, password } => {
@@ -417,6 +430,38 @@ impl Server {
             }
             _ => Err(refuse(ErrorCode::AuthenticationFailed, "wrong account name or password")),
         }
+    }
+
+    /// The second step for accounts with an authenticator app. Call after [`check_account`].
+    /// Without a code, asks for one.
+    ///
+    /// [`check_account`]: Self::check_account
+    pub async fn check_code(
+        &self,
+        account: AccountId,
+        code: Option<&str>,
+        ip: IpAddr,
+    ) -> Result<(), Refusal> {
+        let Some(secret) = self.store()?.totp_secret(account).await? else {
+            return Ok(());
+        };
+        let Some(code) = code.filter(|c| !c.trim().is_empty()) else {
+            let message = "enter the code from your authenticator app";
+            return Err(refuse(ErrorCode::TwoFactorRequired, message));
+        };
+        self.check_attempts(ip)?;
+        self.count_failure(ip);
+        let wrong = || refuse(ErrorCode::AuthenticationFailed, "wrong code");
+        let step = two_factor::check(&secret, code).ok_or_else(wrong)?;
+        {
+            let mut used = self.used_codes.lock().unwrap_or_else(PoisonError::into_inner);
+            if used.get(&account).is_some_and(|last| step <= *last) {
+                return Err(wrong());
+            }
+            used.insert(account, step);
+        }
+        self.forgive(ip);
+        Ok(())
     }
 
     pub async fn kick(&self, by: SessionId, id: SessionId, reason: &str) -> Result<(), Refusal> {

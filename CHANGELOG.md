@@ -3,6 +3,16 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## Unveröffentlicht
+
+- **Mehrere Admins:** Weitere Administratoren legst du in der Weboberfläche unter „Konten“ an:
+  ein neues Konto mit der Gruppe Admin. Jeder hat dann seine eigene Anmeldung.
+- **Anmeldung mit Code:** Unter „Mein Konto“ lässt sich eine Authenticator-App wie Aegis,
+  Google Authenticator oder Microsoft Authenticator einrichten. Dann braucht die Anmeldung in der
+  Weboberfläche nach dem Passwort zusätzlich den Code vom Handy. Wer sein Handy verliert, dem
+  schaltet ein anderer Admin die App unter „Konten“ ab, oder auf dem Server
+  `openspeak-server account reset-two-factor <Name>`.
+
 ## 0.1.10
 
 - **Neues Aussehen:** In den Einstellungen unter „Fenster“ gibt es jetzt Schwarz, Nachtblau und

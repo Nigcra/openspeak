@@ -1,6 +1,8 @@
 import { type ComponentType, StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { type Me, type Permission, loggedIn, login, logout, useData, whenLoggedOut } from "./api";
+import {
+  ApiError, type Me, type Permission, loggedIn, login, logout, useData, whenLoggedOut,
+} from "./api";
 import { type Text, t } from "./i18n";
 import { Accounts } from "./pages/accounts";
 import { Bots } from "./pages/bots";
@@ -12,7 +14,7 @@ import { MyAccount } from "./pages/me";
 import { Overview } from "./pages/overview";
 import { Rules } from "./pages/rules";
 import { Server } from "./pages/server";
-import { ErrorNote, Field, Loaded, textOf, useAction } from "./ui";
+import { CodeInput, ErrorNote, Field, Loaded, textOf, useAction } from "./ui";
 import "./style.css";
 
 /// Pages with their address, and the permissions of which one is needed to see them.
@@ -55,6 +57,8 @@ function Title({ text }: { text: string }) {
 
 function Login(props: { notice?: string; onLogin: () => void }) {
   const { busy, error, run } = useAction();
+  // Asked for after the password, for accounts with an authenticator app.
+  const [needsCode, setNeedsCode] = useState(false);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   return (
     <main className="login">
@@ -73,7 +77,16 @@ function Login(props: { notice?: string; onLogin: () => void }) {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           void run(async () => {
-            await login(textOf(form, "name"), textOf(form, "password"));
+            try {
+              await login(textOf(form, "name"), textOf(form, "password"),
+                needsCode ? textOf(form, "code") : undefined);
+            } catch (e) {
+              if (e instanceof ApiError && e.code === "two_factor_required") {
+                setNeedsCode(true);
+                return;
+              }
+              throw e;
+            }
             props.onLogin();
           });
         }}
@@ -86,6 +99,11 @@ function Login(props: { notice?: string; onLogin: () => void }) {
             <input {...a} name="password" type="password" required autoComplete="current-password" />
           )}
         </Field>
+        {needsCode && (
+          <Field label={t("Code from the authenticator app")}>
+            {(a) => <CodeInput {...a} autoFocus />}
+          </Field>
+        )}
         <ErrorNote>{error}</ErrorNote>
         <button className="primary" disabled={busy}>
           {t("Log in")}
@@ -141,11 +159,14 @@ function App() {
     whenLoggedOut(() => setInside(false));
     const changed = () => setNotice(t("Your password has been changed. Log in again."));
     const restored = () => setNotice(t("The backup has been restored. Log in again."));
-    addEventListener("password-changed", changed);
-    addEventListener("restored", restored);
+    const on = () => setNotice(t("The authenticator app is set up. Log in again, with a code from it."));
+    const off = () => setNotice(t("The authenticator app is turned off. Log in again."));
+    const events: [string, () => void][] = [
+      ["password-changed", changed], ["restored", restored], ["two-factor-on", on], ["two-factor-off", off],
+    ];
+    for (const [name, handler] of events) addEventListener(name, handler);
     return () => {
-      removeEventListener("password-changed", changed);
-      removeEventListener("restored", restored);
+      for (const [name, handler] of events) removeEventListener(name, handler);
     };
   }, []);
   if (inside) return <Administration />;

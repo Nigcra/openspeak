@@ -132,4 +132,28 @@ export function NameField(props: { label?: string; value?: string }) {
   );
 }
 
+/// The 6 digits from an authenticator app. Phones offer to fill them in themselves.
+export function CodeInput(props: { id: string; "aria-describedby"?: string; autoFocus?: boolean }) {
+  return (
+    <input {...props} name="code" required inputMode="numeric" pattern="[0-9 ]{6,7}" maxLength={7}
+      autoComplete="one-time-code" />
+  );
+}
+
+/// A QR code from rows of modules, true for dark, with the white border scanners need.
+export function QrCode(props: { rows: boolean[][]; label: string }) {
+  const border = 4;
+  const size = props.rows.length + 2 * border;
+  const dark = props.rows.flatMap((row, y) =>
+    row.map((on, x) => (on ? `M${x + border} ${y + border}h1v1h-1z` : "")),
+  );
+  return (
+    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={props.label}
+      shapeRendering="crispEdges">
+      <rect width={size} height={size} fill="#fff" />
+      <path d={dark.join("")} fill="#000" />
+    </svg>
+  );
+}
+
 export const textOf = (form: FormData, name: string) => String(form.get(name) ?? "");

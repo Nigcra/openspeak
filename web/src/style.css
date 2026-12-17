@@ -663,3 +663,17 @@ th.nested {
 .chart details table {
   margin-top: 0.5rem;
 }
+
+/* Authenticator app */
+.qr {
+  display: block;
+  width: 13rem;
+  height: 13rem;
+  border-radius: 6px;
+}
+.secret {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

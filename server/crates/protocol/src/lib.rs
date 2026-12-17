@@ -521,6 +521,9 @@ pub enum ErrorCode {
     NotFound,
     /// The database is missing or does not answer.
     Unavailable,
+    /// Only in the HTTP API: the password is right, and the account also needs the code from
+    /// its authenticator app.
+    TwoFactorRequired,
 }
 
 #[derive(Debug, thiserror::Error)]

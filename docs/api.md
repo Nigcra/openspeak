@@ -12,15 +12,19 @@ curl -H 'Content-Type: application/json' -d '{"name": "Alice", "password": "..."
 curl -H 'Authorization: Bearer <token>' https://voice.example.org:9870/api/v1/me
 ```
 
-Tokens are valid for 12 hours, until the password changes or the server restarts.
+Tokens are valid for 12 hours, until the password or the authenticator app changes, or the
+server restarts.
 
 | Request | Body | Permission |
 |---|---|---|
-| `POST /login` | `name`, `password` | |
+| `POST /login` | `name`, `password`, `code` (for accounts with an authenticator app) | |
 | `DELETE /login` | | |
 | `GET /me` | | |
 | `GET /status` | | |
 | `PUT /me/password` | `old_password`, `password` | |
+| `POST /me/two-factor` | | |
+| `PUT /me/two-factor` | `password`, `secret`, `code` | |
+| `DELETE /me/two-factor` | `password`, `code` | |
 | `GET /accounts` | | `manage_accounts` or `manage_permissions` |
 | `POST /bots` | `name`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
 | `POST /bots/{id}/key` | | `manage_accounts` |
@@ -31,6 +35,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
 | `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
+| `DELETE /accounts/{id}/two-factor` | | `manage_accounts`, and every right the account has |
 | `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
 | `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000), `max_screen_kbps` (500 to 50000), `message_rate` or `channel_rate` (`{"count": 0 to 1000, "seconds": 1 to 3600}`, a count of 0 for no limit), one at a time | `manage_server` |
@@ -96,6 +101,17 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
   that is damaged, or has no channel or nobody with every permission, and changes nothing then.
   Afterwards every login, including the one that restored, has ended, and everybody connected
   is disconnected.
+- Accounts with a password can add a code from an authenticator app (TOTP: SHA-1, 6 digits,
+  30 seconds) as a second step. `POST /me/two-factor` answers a new `secret` (Base32), its
+  `otpauth://` `uri` and `qr`, the QR code of the URI as rows of booleans (true is dark) without
+  the white border. Nothing is stored until `PUT /me/two-factor` confirms it with a code from
+  the app and the password. Then `POST /login` without `code` answers 401 with
+  `two_factor_required`; each code works once. Turning it on or off ends all logins of the
+  account. `DELETE /accounts/{id}/two-factor` turns it off for somebody who lost their phone,
+  not for oneself; on the server machine, `openspeak-server account reset-two-factor <name>`
+  does the same. With an app, the account can no longer connect with its password in the
+  voice client, which cannot ask for the code; profiles are not affected. `GET /me` and
+  `GET /accounts` show `two_factor`. Backups include the secret.
 - The audit log comes newest first, at most 200 entries at a time. Pass the last `id` as
   `before` to get older ones. Times are seconds since 1970.
 

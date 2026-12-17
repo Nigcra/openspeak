@@ -40,6 +40,16 @@ export interface Me {
   id: number;
   name: string;
   permissions: Permission[];
+  /// Logs in with a code from an authenticator app after the password.
+  two_factor: boolean;
+}
+/// A new secret for an authenticator app, not stored until a code confirms it.
+export interface TwoFactorSetup {
+  /// Base32, for typing it in.
+  secret: string;
+  uri: string;
+  /// Rows of the QR code of `uri`, true for dark, without the white border.
+  qr: boolean[][];
 }
 export interface Account {
   id: number;
@@ -54,6 +64,8 @@ export interface Account {
   last_seen: number | null;
   /// What its screens may use in kbit/s, instead of what its groups or the server allow.
   screen_kbps: number | null;
+  /// Logs in with a code from an authenticator app as well.
+  two_factor: boolean;
 }
 export interface Group {
   id: number;
@@ -192,9 +204,10 @@ export async function download(path: string): Promise<{ blob: Blob; name: string
   return { blob: await answer.blob(), name: name ?? "openspeak-backup.json" };
 }
 
-export async function login(name: string, password: string) {
+/// Fails with the code "two_factor_required" if the account also needs `code`.
+export async function login(name: string, password: string, code?: string) {
   sessionStorage.removeItem(TOKEN);
-  const { token } = await call<{ token: string }>("POST", "/login", { name, password });
+  const { token } = await call<{ token: string }>("POST", "/login", { name, password, code });
   sessionStorage.setItem(TOKEN, token);
 }
 

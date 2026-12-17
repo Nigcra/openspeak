@@ -260,8 +260,46 @@ const de = {
   "What you may do": "Was du darfst",
   "This applies to the whole server. Single channels can differ.":
     "Das gilt für den ganzen Server. Einzelne Channels können abweichen.",
+  // Authenticator app
+  "Authenticator app": "Authenticator-App",
+  "Off. With an app such as Aegis, Google Authenticator or Microsoft Authenticator, logging in here also needs a code that changes every 30 seconds. A stolen password is then not enough.":
+    "Aus. Mit einer App wie Aegis, Google Authenticator oder Microsoft Authenticator braucht die Anmeldung hier zusätzlich einen Code, der sich alle 30 Sekunden ändert. Ein gestohlenes Passwort reicht dann nicht mehr.",
+  "On: logging in here needs a code from your app after the password.":
+    "An: Die Anmeldung hier braucht nach dem Passwort einen Code aus deiner App.",
+  "Set up": "Einrichten",
+  "Turn on": "Einschalten",
+  "Turn off": "Ausschalten",
+  "1. Scan the code with the app.": "1. Scanne den Code mit der App.",
+  "QR code for the authenticator app": "QR-Code für die Authenticator-App",
+  "Or type in this key:": "Oder tippe diesen Schlüssel ein:",
+  "2. Enter the code the app shows now, and your password.":
+    "2. Gib den Code ein, den die App gerade zeigt, und dein Passwort.",
+  "Code from the app": "Code aus der App",
+  "Code from the authenticator app": "Code aus der Authenticator-App",
+  "The authenticator app is set up. Log in again, with a code from it.":
+    "Die Authenticator-App ist eingerichtet. Melde dich neu an, mit einem Code aus der App.",
+  "The authenticator app is turned off. Log in again.":
+    "Die Authenticator-App ist ausgeschaltet. Melde dich neu an.",
+  App: "App",
+  "Turn off app": "App ausschalten",
+  "Turn off the authenticator app of {name}?": "Authenticator-App von {name} ausschalten?",
+  "For somebody who lost their phone. They then log in with the password alone and can set up the app again. Anybody logged in to this page with the account is logged out.":
+    "Für jemanden, der sein Handy verloren hat. Die Anmeldung geht dann wieder nur mit dem Passwort, und die App lässt sich neu einrichten. Wer mit dem Konto auf dieser Seite angemeldet ist, wird abgemeldet.",
+  "For another administrator of this page, choose the group Admin. Each administrator then has their own login and can set up an authenticator app under My account.":
+    "Für einen weiteren Administrator dieser Seite wähle die Gruppe Admin. Jeder Administrator hat dann eine eigene Anmeldung und kann unter Mein Konto eine Authenticator-App einrichten.",
+  "Authenticator app set up": "Authenticator-App eingerichtet",
+  "Authenticator app turned off": "Authenticator-App ausgeschaltet",
   // Errors of the server
   "wrong account name or password": "Kontoname oder Passwort ist falsch.",
+  "wrong code": "Der Code ist falsch.",
+  "wrong code; is the clock of the phone right?":
+    "Der Code ist falsch. Geht die Uhr des Handys richtig?",
+  "enter the code from your authenticator app": "Gib den Code aus deiner Authenticator-App ein.",
+  "no authenticator app is set up": "Es ist keine Authenticator-App eingerichtet.",
+  "turn off the authenticator app first, then set up the new one":
+    "Schalte erst die alte Authenticator-App aus und richte dann die neue ein.",
+  "only accounts with a password log in to the web interface":
+    "Nur Konten mit Passwort melden sich in der Weboberfläche an.",
   "too many failed logins, wait a minute": "Zu viele Fehlversuche. Warte eine Minute.",
   "you are not allowed to do this": "Das darfst du nicht.",
   "this does not exist any more": "Das gibt es nicht mehr.",

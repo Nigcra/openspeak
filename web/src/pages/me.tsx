@@ -1,6 +1,7 @@
-import { type Me, call, forgetLogin } from "../api";
+import { type SubmitEvent, useState } from "react";
+import { type Me, type TwoFactorSetup, call, forgetLogin } from "../api";
 import { t } from "../i18n";
-import { ErrorNote, Field, Page, textOf, useAction } from "../ui";
+import { CodeInput, ErrorNote, Field, Page, QrCode, textOf, useAction } from "../ui";
 import { permissionTexts } from "./rules";
 
 export function MyAccount({ me }: { me: Me }) {
@@ -41,6 +42,7 @@ export function MyAccount({ me }: { me: Me }) {
           {t("Change password")}
         </button>
       </form>
+      <TwoFactor me={me} />
       <h2>{t("What you may do")}</h2>
       <p className="quiet">{t("This applies to the whole server. Single channels can differ.")}</p>
       <ul>
@@ -49,5 +51,91 @@ export function MyAccount({ me }: { me: Me }) {
         ))}
       </ul>
     </Page>
+  );
+}
+
+/// The secret in groups of four, as the apps show it.
+const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
+
+/// A code from an authenticator app as a second step when logging in to this page.
+function TwoFactor({ me }: { me: Me }) {
+  const { busy, error, run } = useAction();
+  const [setup, setSetup] = useState<TwoFactorSetup>();
+  const password = (
+    <Field label={t("Current password")}>
+      {(a) => <input {...a} name="password" type="password" required autoComplete="current-password" />}
+    </Field>
+  );
+  const code = <Field label={t("Code from the app")}>{(a) => <CodeInput {...a} />}</Field>;
+  const submit = (event: SubmitEvent<HTMLFormElement>, action: (form: FormData) => Promise<void>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void run(() => action(form));
+  };
+
+  if (me.two_factor)
+    return (
+      <>
+        <h2>{t("Authenticator app")}</h2>
+        <p>{t("On: logging in here needs a code from your app after the password.")}</p>
+        <form className="narrow" onSubmit={(event) => submit(event, async (form) => {
+          await call("DELETE", "/me/two-factor", {
+            password: textOf(form, "password"),
+            code: textOf(form, "code"),
+          });
+          dispatchEvent(new Event("two-factor-off"));
+          forgetLogin();
+        })}>
+          <input type="text" name="username" autoComplete="username" value={me.name} readOnly hidden />
+          {password}
+          {code}
+          <ErrorNote>{error}</ErrorNote>
+          <button className="danger" disabled={busy}>{t("Turn off")}</button>
+        </form>
+      </>
+    );
+
+  return (
+    <>
+      <h2>{t("Authenticator app")}</h2>
+      <p className="quiet">
+        {t("Off. With an app such as Aegis, Google Authenticator or Microsoft Authenticator, logging in here also needs a code that changes every 30 seconds. A stolen password is then not enough.")}
+      </p>
+      {!setup ? (
+        <>
+          <ErrorNote>{error}</ErrorNote>
+          <button className="primary" disabled={busy} onClick={() => void run(async () => {
+            setSetup(await call<TwoFactorSetup>("POST", "/me/two-factor"));
+          })}>
+            {t("Set up")}
+          </button>
+        </>
+      ) : (
+        <form className="narrow" onSubmit={(event) => submit(event, async (form) => {
+          await call("PUT", "/me/two-factor", {
+            password: textOf(form, "password"),
+            secret: setup.secret,
+            code: textOf(form, "code"),
+          });
+          dispatchEvent(new Event("two-factor-on"));
+          forgetLogin();
+        })}>
+          <p>{t("1. Scan the code with the app.")}</p>
+          <QrCode rows={setup.qr} label={t("QR code for the authenticator app")} />
+          <p className="hint">
+            {t("Or type in this key:")} <span className="secret">{grouped(setup.secret)}</span>
+          </p>
+          <p>{t("2. Enter the code the app shows now, and your password.")}</p>
+          <input type="text" name="username" autoComplete="username" value={me.name} readOnly hidden />
+          {code}
+          {password}
+          <ErrorNote>{error}</ErrorNote>
+          <div className="buttons">
+            <button type="button" onClick={() => setSetup(undefined)}>{t("Cancel")}</button>
+            <button className="primary" disabled={busy}>{t("Turn on")}</button>
+          </div>
+        </form>
+      )}
+    </>
   );
 }

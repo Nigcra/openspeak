@@ -12,6 +12,7 @@ mod session;
 pub mod store;
 mod text;
 pub mod tls;
+pub mod two_factor;
 mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

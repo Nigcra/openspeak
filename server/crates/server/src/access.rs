@@ -103,6 +103,8 @@ pub struct Account {
     pub public_key: Option<Vec<u8>>,
     /// What its screens may use instead of what its groups or the server allow, in kbit/s.
     pub screen_kbps: Option<u32>,
+    /// Logs in to the web interface with a code from an authenticator app after the password.
+    pub two_factor: bool,
 }
 
 impl Account {
@@ -425,6 +427,7 @@ mod tests {
             key_hash: None,
             public_key: None,
             screen_kbps: None,
+            two_factor: false,
         };
         let mut access = Access::open(&["Lobby".into(), "Private".into()], None);
         access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
@@ -557,6 +560,7 @@ mod tests {
             key_hash: None,
             public_key: None,
             screen_kbps: None,
+            two_factor: false,
         };
         access.accounts.insert(MODERATOR, account);
         assert!(access.outranks(MODERATOR, Some(MEMBER)) && access.outranks(MODERATOR, None));

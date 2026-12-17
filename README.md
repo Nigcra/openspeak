@@ -187,7 +187,11 @@ permissions work.
   interface changes them. That page also shows the channels with everybody in them, to move,
   mute, kick and ban people and to arrange channels by dragging them.
 - `openspeak-server account password admin` sets a new password, also while the server runs.
-  `openspeak-server account add Alice --group Admin` creates another account.
+  `openspeak-server account add Alice --group Admin` creates another account. Further
+  administrators can also be created on the "Accounts" page: a new account in the group Admin.
+- Under "My account" every account with a password can add an authenticator app, so that logging
+  in also needs a code from the phone. `openspeak-server account reset-two-factor admin` turns it
+  off again for somebody who lost their phone.
 - `--database-url sqlite://path/file.db` puts the file elsewhere. One file belongs to one server.
 - `--no-database` keeps nothing: any profile is let in, everybody may do everything, and the channels come
   from `--channel` at every start. For trying things out.

@@ -24,6 +24,7 @@ use crate::refusal::{DENIED, NOT_FOUND, Refusal};
 use crate::server::{Server, new_bot_key};
 use crate::store::{Actor, AuditEntry, Backup, Change};
 use crate::text::clean_reason;
+use crate::two_factor;
 
 const MAX_AUDIT_ENTRIES: u32 = 200;
 const MAX_BACKUP_BYTES: usize = 256 * 1024 * 1024;
@@ -47,12 +48,17 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/sessions/{id}/mute", put(mute_session))
         .route("/stats", get(stats))
         .route("/me/password", put(change_own_password))
+        .route(
+            "/me/two-factor",
+            post(new_two_factor).put(enable_two_factor).delete(disable_two_factor),
+        )
         .route("/accounts", get(accounts).post(create_account))
         .route("/accounts/{id}", patch(edit_account).delete(delete_account))
         .route("/accounts/{id}/permissions", get(explain_permissions))
         .route("/accounts/{id}/hand-over", post(hand_over))
         .route("/accounts/{id}/groups/{group}", put(add_to_group).delete(remove_from_group))
         .route("/accounts/{id}/screen-limit", put(set_account_screen_limit))
+        .route("/accounts/{id}/two-factor", delete(reset_two_factor))
         .route("/bots", post(create_bot))
         .route("/bots/{id}/key", post(renew_bot_key))
         .route("/messages", post(bot_message))
@@ -164,6 +170,9 @@ impl User {
 struct Login {
     name: String,
     password: String,
+    /// From the authenticator app, for accounts that have one.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 async fn login(
@@ -172,6 +181,7 @@ async fn login(
     Body(body): Body<Login>,
 ) -> Result<Json<Value>> {
     let account = server.check_account(&body.name, &body.password, ip).await?;
+    server.check_code(account, body.code.as_deref(), ip).await?;
     server.check_welcome(account)?;
     Ok(Json(json!({ "token": server.issue_token(account)? })))
 }
@@ -188,6 +198,7 @@ async fn me(State(server): Shared, User(id): User) -> Json<Value> {
         json!({
             "id": id,
             "name": access.accounts.get(&id).map(|a| &a.name),
+            "two_factor": access.accounts.get(&id).is_some_and(|a| a.two_factor),
             "permissions": access.permissions(Some(id), None),
             "channels": access.exceptions(Some(id)),
         })
@@ -431,6 +442,87 @@ async fn change_own_password(
     user.change(&server, Change::SetPassword { account_id: user.0, password_hash }).await
 }
 
+/// A new secret for an authenticator app, to show. Nothing is stored until a code from the
+/// app confirms it at `PUT /me/two-factor`.
+async fn new_two_factor(State(server): Shared, user: User) -> Result<Json<Value>> {
+    let name = account_name(&server, user.0)?;
+    let (server_name, ..) = server.hub.overview();
+    let issuer = match server_name.trim() {
+        "" => "OpenSpeak".to_owned(),
+        name => name.to_owned(),
+    };
+    let secret = two_factor::new_secret()?;
+    let uri = two_factor::uri(&issuer, &name, &secret);
+    Ok(Json(json!({
+        "secret": two_factor::encode(&secret),
+        "uri": uri,
+        "qr": two_factor::qr(&uri)?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct EnableTwoFactor {
+    password: String,
+    /// As `POST /me/two-factor` gave it.
+    secret: String,
+    code: String,
+}
+
+/// Ends all logins of the account, including this one.
+async fn enable_two_factor(
+    State(server): Shared,
+    user: User,
+    ClientIp(ip): ClientIp,
+    Body(body): Body<EnableTwoFactor>,
+) -> Result<StatusCode> {
+    let name = account_name(&server, user.0)?;
+    // As for a new password: a stolen token must not be enough.
+    server.check_account(&name, &body.password, ip).await?;
+    let secret =
+        two_factor::decode(&body.secret)
+            .filter(|s| s.len() == two_factor::SECRET_BYTES)
+            .ok_or(Refusal { code: ErrorCode::InvalidRequest, message: "invalid secret".into() })?;
+    if two_factor::check(&secret, &body.code).is_none() {
+        let message = "wrong code; is the clock of the phone right?";
+        return Err(Refusal { code: ErrorCode::AuthenticationFailed, message: message.into() });
+    }
+    user.change(&server, Change::SetTwoFactor { account_id: user.0, secret: Some(secret) }).await
+}
+
+#[derive(Deserialize)]
+struct DisableTwoFactor {
+    password: String,
+    code: String,
+}
+
+/// Ends all logins of the account, including this one.
+async fn disable_two_factor(
+    State(server): Shared,
+    user: User,
+    ClientIp(ip): ClientIp,
+    Body(body): Body<DisableTwoFactor>,
+) -> Result<StatusCode> {
+    let name = account_name(&server, user.0)?;
+    server.check_account(&name, &body.password, ip).await?;
+    server.check_code(user.0, Some(&body.code), ip).await?;
+    user.change(&server, Change::SetTwoFactor { account_id: user.0, secret: None }).await
+}
+
+/// For somebody who lost their phone. Like a new password, so the same people may do it.
+async fn reset_two_factor(
+    State(server): Shared,
+    user: User,
+    Path(account_id): Path<AccountId>,
+) -> Result<StatusCode> {
+    if account_id == user.0 {
+        return Err(Refusal {
+            code: ErrorCode::InvalidRequest,
+            message: "turn off your own with a code, at /me/two-factor".into(),
+        });
+    }
+    user.change(&server, Change::SetTwoFactor { account_id, secret: None }).await
+}
+
 fn account_name(server: &Server, id: AccountId) -> Result<String> {
     server.hub.with_access(|a| a.accounts.get(&id).map(|a| a.name.clone())).ok_or(NOT_FOUND)
 }
@@ -448,6 +540,8 @@ struct AccountInfo {
     last_seen: Option<i64>,
     /// What its screens may use instead of what its groups or the server allow, in kbit/s.
     screen_kbps: Option<u32>,
+    /// Logs in to the web interface with a code from an authenticator app as well.
+    two_factor: bool,
 }
 
 async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountInfo>>> {
@@ -462,6 +556,7 @@ async fn accounts(State(server): Shared, user: User) -> Result<Json<Vec<AccountI
         fingerprint: a.fingerprint(),
         last_seen: seen.get(id).copied(),
         screen_kbps: a.screen_kbps,
+        two_factor: a.two_factor,
     };
     user.read(&server, &needed, |access| Json(access.accounts.iter().map(info).collect()))
 }

@@ -94,6 +94,9 @@ pub struct BackupAccount {
     pub public_key: Option<String>,
     pub last_seen: Option<i64>,
     pub groups: Vec<i32>,
+    /// Of the authenticator app; missing in backups from before 0.1.11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +137,10 @@ pub struct BackupAudit {
     pub action: String,
     pub target: String,
     pub details: Value,
+}
+
+fn is_some<S: serde::Serializer>(value: &Option<Vec<u8>>, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_bool(value.is_some())
 }
 
 fn encode_bytes(bytes: Option<Vec<u8>>) -> Option<String> {
@@ -180,6 +187,14 @@ pub enum Change {
         account_id: AccountId,
         #[serde(skip)]
         password_hash: String,
+    },
+    /// Sets up codes from an authenticator app as a second step when logging in to the web
+    /// interface, or with `None` turns them off. Ends all logins of the account there.
+    SetTwoFactor {
+        account_id: AccountId,
+        /// Only whether there is one goes into the audit log.
+        #[serde(rename = "enabled", serialize_with = "is_some")]
+        secret: Option<Vec<u8>>,
     },
     CreateBot {
         name: String,
@@ -675,6 +690,15 @@ impl Store {
         }
     }
 
+    /// The secret of the authenticator app, if the account has one.
+    pub async fn totp_secret(&self, account: AccountId) -> Result<Option<Vec<u8>>, sqlx::Error> {
+        match &self.db {
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => pg::totp_secret(&mut *pool.acquire().await?, account).await,
+            Db::Sqlite(pool) => lite::totp_secret(&mut *pool.acquire().await?, account).await,
+        }
+    }
+
     /// Newest first, starting before the entry `before`.
     pub async fn audit_log(
         &self,
@@ -845,6 +869,21 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         {
             invalid("profiles log in with their key, not with a password")
         }
+        Change::SetTwoFactor { account_id, .. }
+            if access.accounts.get(account_id).is_some_and(|a| a.bot || a.profile()) =>
+        {
+            invalid("only accounts with a password log in to the web interface")
+        }
+        Change::SetTwoFactor { account_id, secret: Some(_) }
+            if access.accounts.get(account_id).is_some_and(|a| a.two_factor) =>
+        {
+            invalid("turn off the authenticator app first, then set up the new one")
+        }
+        Change::SetTwoFactor { account_id, secret: None }
+            if access.accounts.get(account_id).is_some_and(|a| !a.two_factor) =>
+        {
+            invalid("no authenticator app is set up")
+        }
         Change::HandOver { account_id, profile_id } => {
             let profile = |id| access.accounts.get(id).is_some_and(Account::profile);
             if account_id == profile_id || !profile(account_id) || !profile(profile_id) {
@@ -945,6 +984,13 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
             actor == *account_id
                 || can(ManageAccounts) && access.may_impersonate(actor, *account_id)
         }),
+        // Only the person who has the app can set it up. Others can turn it off, as a new
+        // password, for somebody who lost their phone.
+        Change::SetTwoFactor { account_id, secret: Some(_) } => account == Some(*account_id),
+        Change::SetTwoFactor { account_id, secret: None } => account.is_some_and(|actor| {
+            actor == *account_id
+                || can(ManageAccounts) && access.may_impersonate(actor, *account_id)
+        }),
         Change::SetDisabled { account_id, .. }
         | Change::DeleteAccount { account_id }
         | Change::RenewBotKey { account_id, .. } => {
@@ -1016,6 +1062,7 @@ fn target(change: &Change, access: &Access) -> String {
         Change::SetScreenLimit { subject: Subject::Account(id), .. } => account_name(access, *id),
         Change::SetScreenLimit { subject: Subject::Everyone, .. } => String::new(),
         Change::SetPassword { account_id, .. }
+        | Change::SetTwoFactor { account_id, .. }
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }
         | Change::DeleteAccount { account_id } => account_name(access, *account_id),

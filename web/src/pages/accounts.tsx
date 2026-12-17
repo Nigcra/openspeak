@@ -107,7 +107,14 @@ export function Accounts({ me }: { me: Me }) {
           hint={t("At least 8 characters. Pass it on, and let the person change it here.")}>
           {(a) => <input {...a} name="password" required minLength={8} autoComplete="off" />}
         </Field>
-        {mayGroup && <GroupChoice groups={groups.data ?? []} chosen={[]} />}
+        {mayGroup && (
+          <>
+            <GroupChoice groups={groups.data ?? []} chosen={[]} />
+            <p className="hint">
+              {t("For another administrator of this page, choose the group Admin. Each administrator then has their own login and can set up an authenticator app under My account.")}
+            </p>
+          </>
+        )}
       </Dialog>,
     );
 
@@ -207,6 +214,24 @@ export function Accounts({ me }: { me: Me }) {
       </Dialog>,
     );
 
+  const resetTwoFactor = (account: Account) =>
+    show(
+      <Dialog
+        title={t("Turn off the authenticator app of {name}?", { name: account.name })}
+        action={t("Turn off")}
+        danger
+        onClose={close}
+        onSubmit={async () => {
+          await call("DELETE", `/accounts/${account.id}/two-factor`);
+          reload();
+        }}
+      >
+        <p>
+          {t("For somebody who lost their phone. They then log in with the password alone and can set up the app again. Anybody logged in to this page with the account is logged out.")}
+        </p>
+      </Dialog>,
+    );
+
   const toggle = (account: Account) =>
     run(async () => {
       await call("PATCH", `/accounts/${account.id}`, { disabled: !account.disabled });
@@ -271,7 +296,10 @@ export function Accounts({ me }: { me: Me }) {
                         <td>{account.groups.map((id) => names.get(id)).join(", ")}</td>
                         <td>{seen(account.last_seen)}</td>
                         <td>{screenLimitText(account.screen_kbps)}</td>
-                        <td>{account.disabled ? t("Disabled") : t("Active")}</td>
+                        <td>
+                          {account.disabled ? t("Disabled") : t("Active")}
+                          {account.two_factor && <span className="tag">{t("App")}</span>}
+                        </td>
                         <td className="actions">
                           {mayGroup && (
                             <button onClick={() => changeGroups(account)}>{t("Change groups")}</button>
@@ -289,6 +317,9 @@ export function Accounts({ me }: { me: Me }) {
                               ) : account.id !== me.id && (
                                 // The own one needs the old password, see "Change password".
                                 <button onClick={() => resetPassword(account)}>{t("Reset password")}</button>
+                              )}
+                              {account.two_factor && account.id !== me.id && (
+                                <button onClick={() => resetTwoFactor(account)}>{t("Turn off app")}</button>
                               )}
                               <button disabled={busy} onClick={() => void toggle(account)}>
                                 {account.disabled ? t("Enable") : t("Disable")}
