@@ -45,6 +45,8 @@ Q_SIGNALS:
     void shareRequested();
     /// The person wants to turn their webcam on or off.
     void cameraRequested();
+    /// A right click on the camera button, to turn or mirror the picture.
+    void cameraMenuRequested(const QPoint& where);
     /// The person wants to see the webcams of the channel.
     void camerasRequested();
     /// The person says they are away, or back.

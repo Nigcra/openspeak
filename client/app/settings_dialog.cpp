@@ -344,6 +344,23 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
         cameraDevice_->setCurrentIndex(index);
     connect(cameraDevice_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
     screensForm->addRow(tr("Camera"), cameraDevice_);
+    cameraDegrees_ = new QComboBox;
+    cameraDegrees_->setObjectName("cameraDegrees");
+    cameraDegrees_->addItem(tr("Not turned"), 0);
+    cameraDegrees_->addItem(tr("90° to the right"), 90);
+    cameraDegrees_->addItem(tr("Upside down"), 180);
+    cameraDegrees_->addItem(tr("90° to the left"), 270);
+    cameraDegrees_->setCurrentIndex(std::max(0, cameraDegrees_->findData(settings.cameraDegrees)));
+    cameraDegrees_->setToolTip(tr("For a camera that stands on its side or hangs upside down. "
+                                  "Also with a right click on the camera button."));
+    connect(cameraDegrees_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
+    screensForm->addRow(tr("Turn the picture"), cameraDegrees_);
+    cameraMirror_ = new QCheckBox{tr("Mirror the picture")};
+    cameraMirror_->setObjectName("cameraMirror");
+    cameraMirror_->setChecked(settings.cameraMirror);
+    cameraMirror_->setToolTip(tr("Left and right swap places, for you and for everybody watching."));
+    connect(cameraMirror_, &QCheckBox::toggled, this, &SettingsDialog::collect);
+    screensForm->addRow(QString{}, cameraMirror_);
 
     auto* updates = new QGroupBox{tr("Updates")};
     auto* updatesLayout = new QVBoxLayout{updates};
@@ -472,6 +489,8 @@ void SettingsDialog::collect() {
     settings_.downloads = downloads_->value();
     settings_.screenHardware = encoding_->currentData().toBool();
     settings_.cameraDevice = cameraDevice_->currentData().toString();
+    settings_.cameraDegrees = cameraDegrees_->currentData().toInt();
+    settings_.cameraMirror = cameraMirror_->isChecked();
     if (checkUpdates_->isEnabled())
         settings_.checkUpdates = checkUpdates_->isChecked();
     if (installUpdates_->isEnabled())

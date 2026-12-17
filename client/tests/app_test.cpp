@@ -1400,6 +1400,56 @@ private Q_SLOTS:
         QTRY_VERIFY(!c.screenWindow().isVisible());
     }
 
+    void webcamPictureTurns() {
+        qputenv("OPENSPEAK_TEST_CAMERA", "1");
+        struct Reset {
+            ~Reset() { qunsetenv("OPENSPEAK_TEST_CAMERA"); }
+        } reset;
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        a.turnCamera(-a.settings().cameraDegrees / 90);
+        a.mirrorCamera(false);
+        a.get<QPushButton>("camera")->click();
+        QVERIFY(a.cameraCapture().running());
+
+        // The test picture has a red corner at the top left; where it ends up tells the way round.
+        QImage last;
+        connect(&a.cameraCapture(), &CameraCapture::preview, &a, [&](const QImage& picture) { last = picture; });
+        const auto red = [&](bool right, bool bottom) {
+            if (last.isNull())
+                return false;
+            const auto colour = last.pixelColor(right ? last.width() - 5 : 4, bottom ? last.height() - 5 : 4);
+            return colour.red() > 200 && colour.green() < 60 && colour.blue() < 60;
+        };
+        const auto shows = [&](bool right, bool bottom, bool upright) {
+            return red(right, bottom) && (last.width() > last.height()) == upright;
+        };
+        QTRY_VERIFY(shows(false, false, true));
+        a.turnCamera(1);
+        last = {};
+        QTRY_VERIFY(shows(true, false, false));
+        a.mirrorCamera(true);
+        last = {};
+        QTRY_VERIFY(shows(false, false, false));
+        a.turnCamera(1);
+        last = {};
+        QTRY_VERIFY(shows(false, true, true));
+        a.mirrorCamera(false);
+        last = {};
+        QTRY_VERIFY(shows(true, true, true));
+        // Three to the left from upside down is one to the left.
+        a.turnCamera(-3);
+        last = {};
+        QTRY_VERIFY(shows(false, true, false));
+        QCOMPARE(a.settings().cameraDegrees, 270);
+        a.turnCamera(1);
+        QCOMPARE(a.settings().cameraDegrees, 0);
+        last = {};
+        QTRY_VERIFY(shows(false, false, true));
+        a.get<QPushButton>("camera")->click();
+    }
+
     void webcamsAreSeen() {
         qputenv("OPENSPEAK_TEST_CAMERA", "1");
         struct Reset {

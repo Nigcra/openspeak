@@ -38,6 +38,9 @@ public:
     void start(const QString& id);
     void stop();
     bool running() const { return running_; }
+    /// How the picture is turned before anybody sees it: `degrees` clockwise (0, 90, 180 or
+    /// 270), then mirrored left to right. Applies at once, also while the camera is on.
+    void setTurn(int degrees, bool mirror);
 
 Q_SIGNALS:
     /// The camera could not be started, or went away.
@@ -47,8 +50,9 @@ Q_SIGNALS:
 
 private:
     void onFrame(const QVideoFrame& frame);
-    void deliver(const QImage& picture);
+    void deliver(const QImage& original);
     void testPicture();
+    QImage turned(const QImage& picture) const;
 
     ScreenEngine& engine_;
     bool running_ = false;
@@ -57,6 +61,8 @@ private:
     std::unique_ptr<QVideoSink> sink_;
     QTimer test_;
     int testFrame_ = 0;
+    int degrees_ = 0;
+    bool mirror_ = false;
     QElapsedTimer previewClock_;
 };
 

@@ -55,6 +55,9 @@ public:
     CameraCapture& cameraCapture() { return cameraCapture_; }
     /// What the camera button does.
     void toggleCamera();
+    /// Turns the own camera picture by quarter turns, clockwise for positive `quarters`.
+    void turnCamera(int quarters);
+    void mirrorCamera(bool mirror);
     void showCameras();
     const Settings& settings() const { return settings_; }
 
@@ -89,6 +92,7 @@ private:
     void showWatching();
     /// Who the meeting window shows, and which webcams are drawn over screens.
     void updateCameras();
+    void showCameraMenu(const QPoint& where);
     ScreenWindow* newScreenWindow();
     void applySettings(const Settings& settings);
     void showState();

@@ -100,6 +100,10 @@ struct Settings {
     bool screenHardware = true;
     /// The webcam to use; empty for the system's default.
     QString cameraDevice;
+    /// How the own camera picture is turned, clockwise: 0, 90, 180 or 270 degrees; then
+    /// mirrored left to right if wanted. Everybody sees it like that.
+    int cameraDegrees = 0;
+    bool cameraMirror = false;
     /// Where the webcam of somebody sharing a screen is drawn over it.
     enum class Corner { TopLeft, TopRight, BottomLeft, BottomRight };
     Corner pipCorner = Corner::BottomRight;

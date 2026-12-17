@@ -5,6 +5,7 @@
 #include <QMediaCaptureSession>
 #include <QMediaDevices>
 #include <QPainter>
+#include <QTransform>
 #include <QVideoFrame>
 #include <QVideoSink>
 
@@ -103,6 +104,20 @@ void CameraCapture::stop() {
     camera_.reset();
 }
 
+void CameraCapture::setTurn(int degrees, bool mirror) {
+    degrees_ = ((degrees % 360) + 360) % 360 / 90 * 90;
+    mirror_ = mirror;
+    // The next picture shows it.
+    previewClock_.invalidate();
+}
+
+QImage CameraCapture::turned(const QImage& picture) const {
+    auto result = degrees_ == 0 ? picture : picture.transformed(QTransform{}.rotate(degrees_));
+    if (mirror_)
+        result = result.flipped(Qt::Horizontal);
+    return result;
+}
+
 void CameraCapture::onFrame(const QVideoFrame& frame) {
     const bool previewDue = !previewClock_.isValid() || previewClock_.hasExpired(kPreviewMs);
     // Turning it into a picture costs time, which is only spent when somebody needs it.
@@ -111,9 +126,10 @@ void CameraCapture::onFrame(const QVideoFrame& frame) {
     deliver(frame.toImage());
 }
 
-void CameraCapture::deliver(const QImage& picture) {
-    if (picture.isNull())
+void CameraCapture::deliver(const QImage& original) {
+    if (original.isNull())
         return;
+    const auto picture = turned(original);
     // BGRA in memory, as the engine wants it.
     const auto bgra = picture.format() == QImage::Format_RGB32 || picture.format() == QImage::Format_ARGB32
                           ? picture
@@ -122,7 +138,10 @@ void CameraCapture::deliver(const QImage& picture) {
         engine_.submit(bgra.constBits(), static_cast<std::size_t>(bgra.bytesPerLine()), bgra.width(), bgra.height());
     if (!previewClock_.isValid() || previewClock_.hasExpired(kPreviewMs)) {
         previewClock_.start();
-        Q_EMIT preview(bgra.scaledToWidth(std::min(320, bgra.width()), Qt::SmoothTransformation));
+        // Also a camera turned on its side stays small.
+        Q_EMIT preview(bgra.width() <= 320 && bgra.height() <= 320
+                           ? bgra
+                           : bgra.scaled(320, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
 }
 

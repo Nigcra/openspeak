@@ -588,6 +588,26 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Du hast die neueste Version.</translation>
     </message>
     <message>
+        <source>Turn to the right</source>
+        <translation>Nach rechts drehen</translation>
+    </message>
+    <message>
+        <source>Turn to the left</source>
+        <translation>Nach links drehen</translation>
+    </message>
+    <message>
+        <source>Mirror</source>
+        <translation>Spiegeln</translation>
+    </message>
+    <message>
+        <source>As the camera sees it</source>
+        <translation>Wie die Kamera es sieht</translation>
+    </message>
+    <message>
+        <source>Show the cameras</source>
+        <translation>Kameras anzeigen</translation>
+    </message>
+    <message>
         <source>Could not check: %1</source>
         <translation>Prüfung fehlgeschlagen: %1</translation>
     </message>
@@ -826,6 +846,22 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <source>Channels and people</source>
         <translation>Channels und Personen</translation>
     </message>
+    <message numerus="yes">
+        <source>Turn your camera off. %n watching.
+Right click to turn or mirror the picture.</source>
+        <translation>
+            <numerusform>Kamera ausschalten. %n schaut zu.
+Rechtsklick, um das Bild zu drehen oder zu spiegeln.</numerusform>
+            <numerusform>Kamera ausschalten. %n schauen zu.
+Rechtsklick, um das Bild zu drehen oder zu spiegeln.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Show your camera to the others in this channel.
+Right click to turn or mirror the picture.</source>
+        <translation>Den anderen in diesem Channel deine Kamera zeigen.
+Rechtsklick, um das Bild zu drehen oder zu spiegeln.</translation>
+    </message>
     <message>
         <source>Hold to whisper</source>
         <translation>Zum Flüstern halten</translation>
@@ -932,17 +968,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Show your screen to the others in this channel</source>
         <translation>Den anderen in diesem Channel deinen Bildschirm zeigen</translation>
-    </message>
-    <message numerus="yes">
-        <source>Turn your camera off. %n watching.</source>
-        <translation>
-            <numerusform>Kamera ausschalten. %n schaut zu.</numerusform>
-            <numerusform>Kamera ausschalten. %n schauen zu.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>Show your camera to the others in this channel</source>
-        <translation>Den anderen in diesem Channel deine Kamera zeigen</translation>
     </message>
     <message>
         <source>H.264 (graphics card)</source>
@@ -1478,6 +1503,38 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Asks GitHub once a day whether there is a new version. Nothing else is sent.</source>
         <translation>Fragt einmal am Tag bei GitHub nach, ob es eine neue Version gibt. Sonst wird nichts gesendet.</translation>
+    </message>
+    <message>
+        <source>Not turned</source>
+        <translation>Nicht gedreht</translation>
+    </message>
+    <message>
+        <source>90° to the right</source>
+        <translation>90° nach rechts</translation>
+    </message>
+    <message>
+        <source>Upside down</source>
+        <translation>Auf dem Kopf</translation>
+    </message>
+    <message>
+        <source>90° to the left</source>
+        <translation>90° nach links</translation>
+    </message>
+    <message>
+        <source>For a camera that stands on its side or hangs upside down. Also with a right click on the camera button.</source>
+        <translation>Für eine Kamera, die auf der Seite steht oder kopfüber hängt. Geht auch mit einem Rechtsklick auf den Kamera-Knopf.</translation>
+    </message>
+    <message>
+        <source>Turn the picture</source>
+        <translation>Bild drehen</translation>
+    </message>
+    <message>
+        <source>Mirror the picture</source>
+        <translation>Bild spiegeln</translation>
+    </message>
+    <message>
+        <source>Left and right swap places, for you and for everybody watching.</source>
+        <translation>Links und rechts werden vertauscht, für dich und für alle, die zuschauen.</translation>
     </message>
     <message>
         <source>Install updates when OpenSpeak is closed, without asking</source>

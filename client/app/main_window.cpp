@@ -5,6 +5,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QProgressBar>
@@ -107,6 +108,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&connection_, &Connection::watchingChanged, this, &MainWindow::showWatching);
     connect(serverPage_, &ServerPage::cameraRequested, this, &MainWindow::toggleCamera);
     connect(serverPage_, &ServerPage::camerasRequested, this, &MainWindow::showCameras);
+    connect(serverPage_, &ServerPage::cameraMenuRequested, this, &MainWindow::showCameraMenu);
     connect(&connection_, &Connection::cameraChanged, this, [this] {
         if (!connection_.cameraOn() && cameraCapture_.running()) {
             cameraCapture_.stop();
@@ -409,6 +411,37 @@ void MainWindow::toggleCamera() {
         cameraCapture_.start(settings_.cameraDevice);
 }
 
+void MainWindow::turnCamera(int quarters) {
+    settings_.cameraDegrees = (((settings_.cameraDegrees + quarters * 90) % 360) + 360) % 360;
+    cameraCapture_.setTurn(settings_.cameraDegrees, settings_.cameraMirror);
+    settings_.save();
+}
+
+void MainWindow::mirrorCamera(bool mirror) {
+    settings_.cameraMirror = mirror;
+    cameraCapture_.setTurn(settings_.cameraDegrees, settings_.cameraMirror);
+    settings_.save();
+}
+
+void MainWindow::showCameraMenu(const QPoint& where) {
+    QMenu menu{this};
+    menu.addAction(tr("Turn to the right"), this, [this] { turnCamera(1); });
+    menu.addAction(tr("Turn to the left"), this, [this] { turnCamera(-1); });
+    auto* mirror = menu.addAction(tr("Mirror"));
+    mirror->setCheckable(true);
+    mirror->setChecked(settings_.cameraMirror);
+    connect(mirror, &QAction::toggled, this, &MainWindow::mirrorCamera);
+    auto* reset = menu.addAction(tr("As the camera sees it"), this, [this] {
+        turnCamera(-settings_.cameraDegrees / 90);
+        mirrorCamera(false);
+    });
+    reset->setEnabled(settings_.cameraDegrees != 0 || settings_.cameraMirror);
+    menu.addSeparator();
+    // The own picture is shown there, to see what the others see.
+    menu.addAction(tr("Show the cameras"), this, &MainWindow::showCameras);
+    menu.exec(where);
+}
+
 void MainWindow::showCameras() {
     if (!meeting_) {
         meeting_ = std::make_unique<MeetingWindow>();
@@ -593,6 +626,7 @@ void MainWindow::applySettings(const Settings& settings) {
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);
     connection_.screen().setHardware(settings_.screenHardware);
+    cameraCapture_.setTurn(settings_.cameraDegrees, settings_.cameraMirror);
     serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
     // Tests check by hand.
     const bool checkUpdates = useDevices_ && settings_.checkUpdates && updatesSupported() && !updatesForbidden();

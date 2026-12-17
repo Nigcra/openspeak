@@ -396,6 +396,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
                 .arg(QString::fromStdString(user.nickname)));
     });
     connect(camera_, &QPushButton::clicked, this, &ServerPage::cameraRequested);
+    camera_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(camera_, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint& at) { Q_EMIT cameraMenuRequested(camera_->mapToGlobal(at)); });
     connect(&connection_, &Connection::screenShared, this, [this](const User& user) {
         log(tr("%1 is sharing a screen. Click the symbol next to the name to watch.")
                 .arg(QString::fromStdString(user.nickname)));
@@ -575,8 +578,10 @@ void ServerPage::updateCamera() {
     camera_->setEnabled(on || connection_.mayShowCamera());
     camera_->setIcon(icon(QStringLiteral("camera"), on ? warningColor() : palette().color(QPalette::ButtonText)));
     const auto watchers = static_cast<int>(connection_.cameraWatchers().size());
-    camera_->setToolTip(on ? tr("Turn your camera off. %n watching.", nullptr, watchers)
-                           : tr("Show your camera to the others in this channel"));
+    camera_->setToolTip(on ? tr("Turn your camera off. %n watching.\nRight click to turn or mirror the picture.",
+                                nullptr, watchers)
+                           : tr("Show your camera to the others in this channel.\n"
+                                "Right click to turn or mirror the picture."));
 }
 
 void ServerPage::updateShareCodec() {

@@ -157,6 +157,8 @@ Settings Settings::load() {
     s.screensTogether = flag("view/screensTogether", true);
     s.screenHardware = flag("screen/hardware", true);
     s.cameraDevice = text("camera/device");
+    s.cameraDegrees = number("camera/degrees", 0, 0, 270) / 90 * 90;
+    s.cameraMirror = flag("camera/mirror", false);
     s.pipCorner = static_cast<Corner>(number("camera/corner", static_cast<int>(Corner::BottomRight), 0, 3));
     s.pipLarge = flag("camera/large", false);
     s.pipHidden = flag("camera/hidden", false);
@@ -224,6 +226,8 @@ void Settings::save() const {
     set("view/screensTogether", screensTogether);
     set("screen/hardware", screenHardware);
     set("camera/device", cameraDevice);
+    set("camera/degrees", cameraDegrees);
+    set("camera/mirror", cameraMirror);
     set("camera/corner", static_cast<int>(pipCorner));
     set("camera/large", pipLarge);
     set("camera/hidden", pipHidden);
