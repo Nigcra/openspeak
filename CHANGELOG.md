@@ -3,7 +3,7 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
-## Noch nicht veröffentlicht
+## 0.1.16
 
 - **Icons für Channels:** Channels können jetzt ein eigenes Bild haben, das alle im Channelbaum
   sehen. Wer Channels verwalten darf, klickt in der Weboberfläche unter „Channels“ auf „Icon“ und
