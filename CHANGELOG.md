@@ -3,6 +3,15 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## 0.1.15
+
+- **Bildschirm teilen bremst kaum noch:** Mit einer passenden Grafikkarte bleibt dein Bild jetzt
+  komplett auf ihr, vom Aufnehmen bis zum Kodieren. Das entlastet den Prozessor, vor allem neben
+  einem Spiel, und bringt mehr Bilder pro Sekunde. Geht das bei dir nicht, läuft es wie bisher.
+- **Flüssig zuschauen bei 1440p:** Wer einen Bildschirm mit 1440p und 60 FPS ansieht, bekommt jetzt
+  fast alle Bilder zu sehen. Bisher kamen viele Rechner nicht hinterher, und das Bild ruckelte alle
+  paar Sekunden. Dafür braucht die neue Version, wer zuschaut.
+
 ## 0.1.14
 
 - **Flüssiger Bildschirm teilen:** Wer einen Bildschirm mit 1440p oder 4K teilt, verschickt jetzt
