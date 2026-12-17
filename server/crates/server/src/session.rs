@@ -190,7 +190,7 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::Hello { .. } | ClientMessage::MediaOffer { .. } => {
             Err(refuse(ErrorCode::BadMessage, "already logged in"))
         }
-        ClientMessage::Ping { .. } => Ok(()),  // Answered by the caller.
+        ClientMessage::Ping { .. } => Ok(()), // Answered by the caller.
         ClientMessage::Join { channel_id } => server.hub.join(id, channel_id),
         ClientMessage::SetState { muted, deafened, away } => {
             server.hub.set_state(id, muted, deafened, away);
