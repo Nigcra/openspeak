@@ -515,7 +515,11 @@ test("a second administrator logs in with an authenticator app", async ({ page }
   await expect(page.getByRole("img", { name: "QR code for the authenticator app" })).toBeVisible();
   const key = (await page.locator(".secret").textContent())!;
   const form = page.locator("form").filter({ has: page.getByLabel("Code from the app") });
-  await form.getByLabel("Code from the app").fill(appCode(key, 2));
+  // Wrong for certain: no code the server could accept around now, whatever the clock says.
+  const near = [-2, -1, 0, 1, 2, 3].map((steps) => appCode(key, steps));
+  const wrong = ["000000", "111111", "222222", "333333", "444444", "555555", "666666"]
+    .find((code) => !near.includes(code))!;
+  await form.getByLabel("Code from the app").fill(wrong);
   await form.getByLabel("Current password").fill(password);
   await form.getByRole("button", { name: "Turn on" }).click();
   await expect(form.getByRole("alert")).toContainText("Wrong code");

@@ -1688,6 +1688,12 @@ fn app_code(secret: &str, steps: u64) -> String {
     two_factor::code_at(&secret, now.as_secs() + steps * 30)
 }
 
+fn app_code_before(secret: &str) -> String {
+    let secret = two_factor::decode(secret).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    two_factor::code_at(&secret, now.as_secs() - 30)
+}
+
 async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
     let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
@@ -1710,10 +1716,10 @@ async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
     assert!(new["uri"].as_str().unwrap().starts_with("otpauth://totp/"), "{new}");
     assert!(new["qr"].as_array().is_some_and(|rows| rows.len() >= 21), "{new}");
     assert_eq!(api.get("/me").await["two_factor"], false);
-    // One digit off.
-    let mut wrong = app_code(&secret, 0).into_bytes();
-    wrong[0] = b'0' + (wrong[0] - b'0' + 1) % 10;
-    let wrong = String::from_utf8(wrong).unwrap();
+    // Wrong for certain: no code the server could accept around now.
+    let near: Vec<_> = (0..5).map(|steps| app_code(&secret, steps)).collect();
+    let near = [near, vec![app_code_before(&secret)]].concat();
+    let wrong = (0..=9).map(|d| d.to_string().repeat(6)).find(|c| !near.contains(c)).unwrap();
     let body = json!({ "password": PASSWORD, "secret": secret, "code": wrong });
     assert_eq!(api.err("PUT", "/me/two-factor", body).await, "authentication_failed");
     let body = json!({ "password": "wrong horse", "secret": secret, "code": app_code(&secret, 0) });
