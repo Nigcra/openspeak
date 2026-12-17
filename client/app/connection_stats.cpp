@@ -113,6 +113,7 @@ void ConnectionStats::sample() {
             if (t.status == Transfer::Status::Running)
                 (t.sending ? s.filesOutBytesPerSecond : s.filesInBytesPerSecond) += t.bytesPerSecond;
         s.screenKbps = connection_.sharing() ? kbps(screenBytes_, screen.bytesSent) : 0;
+        s.screenFps = connection_.sharing() ? static_cast<double>(growth(screenFrames_, screen.framesSent)) / seconds : 0;
         s.cameraKbps = connection_.cameraOn() ? kbps(cameraBytes_, camera.bytesSent) : 0;
         s.videoInKbps = kbps(videoInBytes_, screen.bytesReceived);
         s.pingMs = std::exchange(pong_, std::nullopt);
@@ -124,6 +125,7 @@ void ConnectionStats::sample() {
     at_ = now;
     voice_ = voice;
     screenBytes_ = screen.bytesSent;
+    screenFrames_ = screen.framesSent;
     cameraBytes_ = camera.bytesSent;
     videoInBytes_ = screen.bytesReceived;
     connection_.ping();

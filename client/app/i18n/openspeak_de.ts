@@ -527,6 +527,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>VP9, Prozessor</translation>
     </message>
     <message>
+        <source>%1 · %2 FPS</source>
+        <translation>%1 · %2 FPS</translation>
+    </message>
+    <message>
         <source>Screen (outgoing): %1</source>
         <translation>Bildschirm (ausgehend): %1</translation>
     </message>

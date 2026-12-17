@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <thread>
+#include <tuple>
 #include <utility>
 
 namespace openspeak {
@@ -40,40 +43,122 @@ std::vector<Span> spans(int from, int to) {
 }
 
 /// Averages all source pixels a target pixel covers, which keeps small text readable.
+/// Splits `count` rows into bands for a few threads at once: a large screen takes too long for one.
+/// Games keep cores busy too, so it uses at most four.
+template <typename Work>
+void inBands(std::size_t count, const Work& work) {
+    // Below this, starting threads costs more than it saves.
+    constexpr std::size_t kMinRows = 64;
+    const auto cores = static_cast<std::size_t>(std::max(1u, std::thread::hardware_concurrency()));
+    const auto bands = std::clamp<std::size_t>(std::min(cores / 2, count / kMinRows), 1, 4);
+    if (bands == 1) {
+        work(std::size_t{0}, count);
+        return;
+    }
+    std::vector<std::jthread> helpers;
+    helpers.reserve(bands - 1);
+    const auto band = (count + bands - 1) / bands;
+    for (std::size_t b = 1; b < bands; ++b)
+        if (const auto begin = b * band; begin < count)
+            helpers.emplace_back([&work, begin, end = std::min(count, begin + band)] { work(begin, end); });
+    work(std::size_t{0}, std::min(count, band));
+}  // The helpers finish when they go.
+
+/// What one target column adds up: always `Taps` source pixels, the missing ones weighing nothing,
+/// so that the loop has a fixed length and becomes fast.
+template <int Taps>
+void shrinkRow(const std::uint32_t* sums, const std::size_t* offsets, const double* weights,
+               const double* columnScales, std::size_t columns, double rowScale, std::uint8_t* target) {
+    for (std::size_t c = 0; c < columns; ++c) {
+        // Each product is a whole number far below 2^53, so doubles add them up exactly.
+        double blue = 0, green = 0, red = 0;
+        for (int t = 0; t < Taps; ++t) {
+            const auto* sum = sums + offsets[c * Taps + t];
+            const double weight = weights[c * Taps + t];
+            blue += static_cast<double>(static_cast<std::int32_t>(sum[0])) * weight;
+            green += static_cast<double>(static_cast<std::int32_t>(sum[1])) * weight;
+            red += static_cast<double>(static_cast<std::int32_t>(sum[2])) * weight;
+        }
+        // Multiplying is much faster than dividing. The tiny addition rounds halves up as dividing
+        // did: closer to a half than that a quotient cannot be.
+        const double scale = columnScales[c] * rowScale;
+        *target++ = static_cast<std::uint8_t>(blue * scale + 0.5 + 1e-9);
+        *target++ = static_cast<std::uint8_t>(green * scale + 0.5 + 1e-9);
+        *target++ = static_cast<std::uint8_t>(red * scale + 0.5 + 1e-9);
+        *target++ = 255;
+    }
+}
+
+/// Averages all source pixels a target pixel covers, which keeps small text readable.
 std::vector<std::uint8_t> shrink(const std::uint8_t* pixels, std::size_t stride, int width,
                                  int height, int newWidth, int newHeight) {
     const auto columns = spans(width, newWidth), rows = spans(height, newHeight);
-    std::vector<std::uint8_t> out(static_cast<std::size_t>(newWidth) * static_cast<std::size_t>(newHeight) * 4);
-    // Rows are added up first: that part works on whole rows and is fast.
-    std::vector<std::uint32_t> sums(static_cast<std::size_t>(width) * 4);
-    auto* target = out.data();
-    for (const auto& row : rows) {
-        std::ranges::fill(sums, 0u);
-        std::uint64_t rowWeight = 0;
-        for (int y = row.first; y <= row.last; ++y) {
-            const auto weight = weightOf(row, y);
-            const auto* line = pixels + static_cast<std::size_t>(y) * stride;
-            for (std::size_t i = 0; i < sums.size(); ++i)
-                sums[i] += line[i] * weight;
-            rowWeight += weight;
+    int taps = 1;
+    for (const auto& column : columns)
+        taps = std::max(taps, column.last - column.first + 1);
+    // Common sizes get a loop of their own length; anything else the next larger one.
+    taps = taps <= 2 ? 2 : taps <= 3 ? 3 : taps <= 4 ? 4 : taps;
+    const auto count = columns.size() * static_cast<std::size_t>(taps);
+    std::vector<std::size_t> offsets(count, 0);
+    std::vector<double> weights(count, 0), columnScales;
+    columnScales.reserve(columns.size());
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        const auto& column = columns[c];
+        std::uint32_t total = 0;
+        for (int x = column.first; x <= column.last; ++x) {
+            const auto at = c * static_cast<std::size_t>(taps) + static_cast<std::size_t>(x - column.first);
+            offsets[at] = static_cast<std::size_t>(x) * 4;
+            weights[at] = weightOf(column, x);
+            total += weightOf(column, x);
         }
-        for (const auto& column : columns) {
-            std::uint64_t blue = 0, green = 0, red = 0, total = 0;
-            for (int x = column.first; x <= column.last; ++x) {
-                const std::uint64_t weight = weightOf(column, x);
-                const auto* sum = &sums[static_cast<std::size_t>(x) * 4];
-                blue += sum[0] * weight;
-                green += sum[1] * weight;
-                red += sum[2] * weight;
-                total += weight;
-            }
-            total = std::max<std::uint64_t>(1, total * rowWeight);
-            *target++ = static_cast<std::uint8_t>((blue + total / 2) / total);
-            *target++ = static_cast<std::uint8_t>((green + total / 2) / total);
-            *target++ = static_cast<std::uint8_t>((red + total / 2) / total);
-            *target++ = 255;
-        }
+        columnScales.push_back(1.0 / std::max(1u, total));
     }
+
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(newWidth) * static_cast<std::size_t>(newHeight) * 4);
+    const auto rowBytes = static_cast<std::size_t>(newWidth) * 4;
+    inBands(rows.size(), [&](std::size_t begin, std::size_t end) {
+        // Rows are added up first: that part works on whole rows and is fast.
+        std::vector<std::uint32_t> sums(static_cast<std::size_t>(width) * 4);
+        for (auto r = begin; r < end; ++r) {
+            const auto& row = rows[r];
+            auto* target = out.data() + r * rowBytes;
+            std::ranges::fill(sums, 0u);
+            std::uint32_t rowWeight = 0;
+            for (int y = row.first; y <= row.last; ++y) {
+                const auto weight = weightOf(row, y);
+                const auto* line = pixels + static_cast<std::size_t>(y) * stride;
+                for (std::size_t i = 0; i < sums.size(); ++i)
+                    sums[i] += line[i] * weight;
+                rowWeight += weight;
+            }
+            const double rowScale = 1.0 / std::max(1u, rowWeight);
+            const auto args = std::tuple{sums.data(), offsets.data(), weights.data(), columnScales.data(),
+                                         columns.size(), rowScale, target};
+            switch (taps) {
+            case 2: std::apply(shrinkRow<2>, args); break;
+            case 3: std::apply(shrinkRow<3>, args); break;
+            case 4: std::apply(shrinkRow<4>, args); break;
+            default:
+                // Seldom: a picture more than four times as wide as it is sent.
+                for (std::size_t c = 0; c < columns.size(); ++c) {
+                    double blue = 0, green = 0, red = 0;
+                    for (int t = 0; t < taps; ++t) {
+                        const auto at = c * static_cast<std::size_t>(taps) + static_cast<std::size_t>(t);
+                        const auto* sum = &sums[offsets[at]];
+                        blue += static_cast<double>(sum[0]) * weights[at];
+                        green += static_cast<double>(sum[1]) * weights[at];
+                        red += static_cast<double>(sum[2]) * weights[at];
+                    }
+                    const double scale = columnScales[c] * rowScale;
+                    auto* pixel = target + c * 4;
+                    pixel[0] = static_cast<std::uint8_t>(blue * scale + 0.5 + 1e-9);
+                    pixel[1] = static_cast<std::uint8_t>(green * scale + 0.5 + 1e-9);
+                    pixel[2] = static_cast<std::uint8_t>(red * scale + 0.5 + 1e-9);
+                    pixel[3] = 255;
+                }
+            }
+        }
+    });
     return out;
 }
 
@@ -107,28 +192,31 @@ VideoFrame fromBgra(const std::uint8_t* pixels, std::size_t stride, int width, i
 
     VideoFrame frame{newWidth, newHeight};
     const auto w = static_cast<std::size_t>(newWidth), h = static_cast<std::size_t>(newHeight);
-    for (std::size_t row = 0; row < h; ++row) {
-        const auto* p = pixels + row * stride;
-        auto* y = &frame.y[row * w];
-        for (std::size_t x = 0; x < w; ++x)
-            y[x] = static_cast<std::uint8_t>(
-                (47 * p[x * 4 + 2] + 157 * p[x * 4 + 1] + 16 * p[x * 4] + 128 + (16 << 8)) >> 8);
-    }
-    for (std::size_t row = 0; row < h / 2; ++row) {
-        const auto* a = pixels + 2 * row * stride;
-        const auto* b = a + stride;
-        auto* u = &frame.u[row * (w / 2)];
-        auto* v = &frame.v[row * (w / 2)];
-        for (std::size_t x = 0; x < w / 2; ++x) {
-            const auto* c = a + x * 8;
-            const auto* d = b + x * 8;
-            const int blue = c[0] + c[4] + d[0] + d[4];
-            const int green = c[1] + c[5] + d[1] + d[5];
-            const int red = c[2] + c[6] + d[2] + d[6];
-            u[x] = static_cast<std::uint8_t>((-26 * red - 86 * green + 112 * blue + 512 + (128 << 10)) >> 10);
-            v[x] = static_cast<std::uint8_t>((112 * red - 102 * green - 10 * blue + 512 + (128 << 10)) >> 10);
+    // In pairs of rows, which share their colour.
+    inBands(h / 2, [&](std::size_t begin, std::size_t end) {
+        for (auto row = 2 * begin; row < 2 * end; ++row) {
+            const auto* p = pixels + row * stride;
+            auto* y = &frame.y[row * w];
+            for (std::size_t x = 0; x < w; ++x)
+                y[x] = static_cast<std::uint8_t>(
+                    (47 * p[x * 4 + 2] + 157 * p[x * 4 + 1] + 16 * p[x * 4] + 128 + (16 << 8)) >> 8);
         }
-    }
+        for (auto row = begin; row < end; ++row) {
+            const auto* a = pixels + 2 * row * stride;
+            const auto* b = a + stride;
+            auto* u = &frame.u[row * (w / 2)];
+            auto* v = &frame.v[row * (w / 2)];
+            for (std::size_t x = 0; x < w / 2; ++x) {
+                const auto* c = a + x * 8;
+                const auto* d = b + x * 8;
+                const int blue = c[0] + c[4] + d[0] + d[4];
+                const int green = c[1] + c[5] + d[1] + d[5];
+                const int red = c[2] + c[6] + d[2] + d[6];
+                u[x] = static_cast<std::uint8_t>((-26 * red - 86 * green + 112 * blue + 512 + (128 << 10)) >> 10);
+                v[x] = static_cast<std::uint8_t>((112 * red - 102 * green - 10 * blue + 512 + (128 << 10)) >> 10);
+            }
+        }
+    });
     return frame;
 }
 

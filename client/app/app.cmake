@@ -29,7 +29,7 @@ target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Q
     PRIVATE LibDataChannel::LibDataChannel Qt6::Multimedia)
 if(WIN32)
     target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp app/sound_capture_windows.cpp)
-    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi mmdevapi windowsapp wintrust)
+    target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi mmdevapi windowsapp winmm wintrust)
 else()
     target_sources(openspeak_ui PRIVATE app/screen_capture_qt.cpp app/sound_capture_other.cpp)
 endif()

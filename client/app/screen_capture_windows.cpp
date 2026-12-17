@@ -5,6 +5,7 @@
 
 #include <d3d11_4.h>
 #include <dwmapi.h>
+#include <timeapi.h>
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <winrt/Windows.Foundation.h>
@@ -112,26 +113,39 @@ public:
     Grabber(const Grabber&) = delete;
     Grabber& operator=(const Grabber&) = delete;
 
-    /// Fetches the latest picture from the graphics card. False if it is still the same.
+    /// Fetches the latest picture from the graphics card. False if there is no newer one.
+    ///
+    /// A picture is copied in one call and read in the next: reading at once would wait until the
+    /// graphics card has done everything before the copy, which takes long while a game keeps it
+    /// busy. So pictures come one round late, but many more of them.
     bool update() {
         const std::lock_guard lock{latest_->mutex};
         if (!latest_->error.empty())
             throw winrt::hresult_error{E_FAIL, latest_->error};
-        if (!std::exchange(latest_->fresh, false))
-            return false;
-        arrived_ = Clock::now();
-        auto wanted = describe(latest_->texture.get());
-        if (!readable_ || wanted.Width != size_.Width || wanted.Height != size_.Height) {
-            size_ = wanted;
-            wanted.Usage = D3D11_USAGE_STAGING;
-            wanted.BindFlags = 0;
-            wanted.MiscFlags = 0;
-            wanted.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            readable_ = nullptr;
-            winrt::check_hresult(latest_->device->CreateTexture2D(&wanted, nullptr, readable_.put()));
+        const bool ready = pending_ >= 0;
+        if (ready)
+            ready_ = std::exchange(pending_, -1);
+        if (std::exchange(latest_->fresh, false)) {
+            arrived_ = Clock::now();
+            // Not the one that may still be read.
+            const int slot = ready_ == 0 ? 1 : 0;
+            auto& readable = readable_[slot];
+            auto wanted = describe(latest_->texture.get());
+            if (!readable.texture || wanted.Width != readable.size.Width || wanted.Height != readable.size.Height) {
+                readable.size = wanted;
+                wanted.Usage = D3D11_USAGE_STAGING;
+                wanted.BindFlags = 0;
+                wanted.MiscFlags = 0;
+                wanted.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                readable.texture = nullptr;
+                winrt::check_hresult(latest_->device->CreateTexture2D(&wanted, nullptr, readable.texture.put()));
+            }
+            latest_->context->CopyResource(readable.texture.get(), latest_->texture.get());
+            // Starts the copy now rather than when it is read.
+            latest_->context->Flush();
+            pending_ = slot;
         }
-        latest_->context->CopyResource(readable_.get(), latest_->texture.get());
-        return true;
+        return ready;
     }
 
     /// True while the latest picture is cut off and none has followed for a while. The buffers are
@@ -144,13 +158,14 @@ public:
 
     /// Does nothing before the first picture.
     void submitTo(ScreenEngine& engine) {
-        if (!readable_)
+        if (ready_ < 0)
             return;
+        const auto& readable = readable_[ready_];
         D3D11_MAPPED_SUBRESOURCE pixels{};
-        winrt::check_hresult(latest_->context->Map(readable_.get(), 0, D3D11_MAP_READ, 0, &pixels));
+        winrt::check_hresult(latest_->context->Map(readable.texture.get(), 0, D3D11_MAP_READ, 0, &pixels));
         engine.submit(static_cast<const std::uint8_t*>(pixels.pData), pixels.RowPitch,
-                      static_cast<int>(size_.Width), static_cast<int>(size_.Height));
-        latest_->context->Unmap(readable_.get(), 0);
+                      static_cast<int>(readable.size.Width), static_cast<int>(readable.size.Height));
+        latest_->context->Unmap(readable.texture.get(), 0);
     }
 
 private:
@@ -210,8 +225,14 @@ private:
     std::shared_ptr<Latest> latest_;
     capture::Direct3D11CaptureFramePool pool_{nullptr};
     capture::GraphicsCaptureSession session_{nullptr};
-    winrt::com_ptr<ID3D11Texture2D> readable_;
-    D3D11_TEXTURE2D_DESC size_{};
+    /// Where the processor can read pictures; copying goes to one while the other is read.
+    struct Readable {
+        winrt::com_ptr<ID3D11Texture2D> texture;
+        D3D11_TEXTURE2D_DESC size{};
+    };
+    std::array<Readable, 2> readable_;
+    int pending_ = -1;  ///< Copied, not known to be finished yet.
+    int ready_ = -1;    ///< Copied a round ago, so read without waiting.
     Clock::time_point arrived_ = Clock::now();
 };
 
@@ -262,6 +283,8 @@ void ScreenCapture::start(const Source& source, int fps) {
             return window ? IsWindow(window) : GetMonitorInfoW(monitor, &info);
         };
         winrt::init_apartment();
+        // Windows wakes sleepers only every 15.6 ms otherwise, too coarse for 60 pictures a second.
+        timeBeginPeriod(1);
         try {
             std::optional<Grabber> grabber{std::in_place, window, monitor};
             const std::chrono::microseconds interval{1'000'000 / fps};
@@ -288,6 +311,7 @@ void ScreenCapture::start(const Source& source, int fps) {
         } catch (const winrt::hresult_error& e) {
             fail(run, exists() ? QString::fromWCharArray(e.message().c_str()) : QString{});
         }
+        timeEndPeriod(1);
         winrt::uninit_apartment();
     }};
 }

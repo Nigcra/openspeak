@@ -11,6 +11,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 #include "app/connection.hpp"
 #include "app/connection_stats.hpp"
@@ -235,6 +236,11 @@ void ConnectionStatus::refresh() {
     const auto screenEncoder = encoderText(stats_.screenEncoder(), stats_.screenCodec());
     const auto cameraEncoder = encoderText(stats_.cameraEncoder(), stats_.cameraCodec());
     video(screen_, connection_.sharing(), last(&TrafficSample::screenKbps), screenEncoder);
+    // How many pictures really leave shows whether this computer keeps up with what was chosen.
+    if (connection_.sharing())
+        screen_.value->setText(tr("%1 · %2 FPS")
+                                   .arg(kbpsText(last(&TrafficSample::screenKbps)))
+                                   .arg(std::lround(last(&TrafficSample::screenFps))));
     video(camera_, connection_.cameraOn(), last(&TrafficSample::cameraKbps), cameraEncoder);
     video(videoIn_, !connection_.watching().empty() || !connection_.cameras().empty(),
           last(&TrafficSample::videoInKbps), {});

@@ -27,6 +27,7 @@ struct TrafficSample {
     double filesInBytesPerSecond = 0;
     double filesOutBytesPerSecond = 0;
     double screenKbps = 0;  ///< Our own screen, to the server.
+    double screenFps = 0;   ///< Pictures of our own screen sent per second.
     double cameraKbps = 0;  ///< Our own webcam.
     double videoInKbps = 0; ///< Screens and webcams of others.
     /// Time to the server and back, if an answer came in this second.
@@ -106,6 +107,7 @@ private:
     // Of the measurement before.
     std::optional<AudioEngine::Traffic> voice_;
     std::uint64_t screenBytes_ = 0;
+    std::uint64_t screenFrames_ = 0;
     std::uint64_t cameraBytes_ = 0;
     std::uint64_t videoInBytes_ = 0;
     std::chrono::steady_clock::time_point at_;
