@@ -15,7 +15,8 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use tracing::{info, warn};
 
-use crate::hub::{self, OUTBOX_CAPACITY};
+use crate::access::Rate;
+use crate::hub::{self, OUTBOX_CAPACITY, allow};
 use crate::refusal::{Refusal, refuse};
 use crate::server::{Credentials, Server, random_hex, verify_identity};
 
@@ -24,6 +25,11 @@ const PING_INTERVAL: Duration = Duration::from_secs(15);
 /// No traffic at all, not even pongs, for this long means the client is gone.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(40);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Of all messages of a client, whatever they are, against flooding. Far more than people
+/// cause, also with many file transfers starting at once; beyond, the connection ends.
+const MESSAGE_RATE: Rate = Rate { count: 200, seconds: 10 };
+const TOO_MANY_MESSAGES: Refusal =
+    refuse(ErrorCode::TooManyMessages, "too many messages in a short time, disconnected");
 
 pub async fn run(socket: WebSocket, server: Arc<Server>, ip: IpAddr) {
     let (sink, mut stream) = socket.split();
@@ -129,7 +135,15 @@ async fn read(
     bot: bool,
     replies: &mpsc::WeakSender<ServerMessage>,
 ) {
+    let mut paid_until = std::time::Instant::now();
     while let Some(frame) = next_frame(stream).await {
+        // The sound of bots comes many times a second, and is limited by the media part.
+        let sound = bot && matches!(frame, Frame::Binary(_));
+        if !sound && !allow(&mut paid_until, MESSAGE_RATE) {
+            warn!(session = id, "too many messages, disconnected");
+            server.hub.eject(id, TOO_MANY_MESSAGES);
+            return;
+        }
         let text = match frame {
             Frame::Text(text) => text,
             // Bots have no media connection and send their sound here, packet by packet.

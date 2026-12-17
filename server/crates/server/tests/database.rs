@@ -446,6 +446,10 @@ async fn nobody_can_raise_their_own_rights(kind: Kind) {
     let again = json!({ "name": "FRIEND", "password": PASSWORD });
     assert_eq!(helper.err("POST", "/accounts", again).await, "name_taken");
     helper.ok("PATCH", &format!("/accounts/{friend}"), json!({ "password": "new password" })).await;
+    // Their own only with the old one, so that a stolen token is not enough.
+    let own = format!("/accounts/{helper_id}");
+    let code = helper.err("PATCH", &own, json!({ "password": "taken over" })).await;
+    assert_eq!(code, "invalid_request");
 
     // The last administrator cannot lock everybody out.
     let leave = format!("/accounts/{admin_id}/groups/{admins}");
@@ -1521,6 +1525,14 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
 
     // A server with a bit of everything.
     let store = old_db.open().await;
+    // An SQLite file holds the same, and is only for the server as well.
+    #[cfg(unix)]
+    if matches!(kind, Kind::Sqlite) {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::path::Path::new(&old_db.server).join("test.db");
+        let mode = std::fs::metadata(file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    }
     account(&store, "Admin", Some("Admin")).await;
     account(&store, "Mod", Some("Moderator")).await;
     let old_key = store.tls_identity().await.unwrap();
@@ -1543,6 +1555,21 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
     // Moderators may not.
     let moderator = Api::login(server, "Mod").await;
     assert_eq!(moderator.err("GET", "/backup", Value::Null).await, "permission_denied");
+    // Nor restore, which is refused before anything is read or saved for it.
+    let saved = || {
+        std::fs::read_dir(&old_db.server).map_or(0, |files| {
+            files
+                .filter_map(Result::ok)
+                .filter(|f| {
+                    f.file_name().to_string_lossy().starts_with("openspeak-before-restore-")
+                })
+                .count()
+        })
+    };
+    let before = saved();
+    let fake = json!({ "openspeak_backup": 1, "accounts": [] });
+    assert_eq!(moderator.err("POST", "/restore", fake).await, "permission_denied");
+    assert_eq!(saved(), before);
     api.ok("POST", "/bans", json!({ "account_id": mod_id, "reason": "test", "minutes": 60 })).await;
     let backup = api.get("/backup").await;
     assert_eq!(backup["openspeak_backup"], 1);
@@ -1565,6 +1592,13 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
         Kind::Sqlite => std::path::Path::new(&new_db.server).join(&saved_as),
         Kind::Postgres => std::path::PathBuf::from(&saved_as),
     };
+    // It holds password hashes and the key of the certificate.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    }
     let before: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
     assert_eq!(before["accounts"][0]["name"], "Other");
     std::fs::remove_file(kept).unwrap();

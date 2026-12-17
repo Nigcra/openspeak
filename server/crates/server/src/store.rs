@@ -345,6 +345,51 @@ impl Changes {
     }
 }
 
+/// Writes a file only the user the server runs as can read: it holds password hashes and
+/// the key of the certificate. On Windows, files have the rights of their folder.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(path)?, bytes)
+}
+
+/// Makes the SQLite file readable only by the user the server runs as, created empty if it is
+/// missing, before SQLite creates it, or its journal files, with the usual rights.
+fn make_private(database: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if database.as_os_str() == ":memory:" {
+            return;
+        }
+        if !database.exists() {
+            if let Err(e) = write_private(database, &[]) {
+                tracing::warn!("cannot create {}: {e}", database.display());
+            }
+            return;
+        }
+        let mut names = vec![database.to_path_buf()];
+        for end in ["-wal", "-shm"] {
+            let mut name = database.as_os_str().to_owned();
+            name.push(end);
+            names.push(name.into());
+        }
+        for name in names.iter().filter(|n| n.exists()) {
+            let Ok(metadata) = std::fs::metadata(name) else { continue };
+            if metadata.permissions().mode() & 0o077 != 0 {
+                let private = std::fs::Permissions::from_mode(0o600);
+                if let Err(e) = std::fs::set_permissions(name, private) {
+                    tracing::warn!("cannot make {} private: {e}", name.display());
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = database;
+}
+
 impl Store {
     /// Connects, or creates an SQLite file, and brings the tables up to date. `first_channels`
     /// are created if there are no channels at all.
@@ -362,6 +407,7 @@ impl Store {
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(10))
             .foreign_keys(true);
+        make_private(options.get_filename());
         let folder = options
             .get_filename()
             .parent()
@@ -520,7 +566,7 @@ impl Store {
         let name = format!("openspeak-before-restore-{}.json", before.created_at);
         let path = self.folder.join(&name);
         let text = serde_json::to_vec_pretty(&before).unwrap_or_default();
-        std::fs::write(&path, text).map_err(|e| {
+        write_private(&path, &text).map_err(|e| {
             tracing::error!("cannot keep the state before the restore in {}: {e}", path.display());
             refuse(ErrorCode::Unavailable, "cannot keep the state before the restore")
         })?;

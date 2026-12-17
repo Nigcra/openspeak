@@ -58,7 +58,8 @@ The order puts technical risk first. Each step should leave something usable.
 ## Known limits of the current state
 
 - Only IPv4 has been tested, and the server advertises a single address.
-- Failed logins are limited, but not the number of connections or signaling messages.
+- Failed logins, logins and new profiles per address and signaling messages are limited, but not
+  the number of connections open at once.
 - Without a database, channels are fixed at startup, and nothing is stored.
 - Text messages are gone when the program is closed, and there is no way to ignore somebody.
 - Files can only be sent while sender and receiver are both connected. In a channel, the sender

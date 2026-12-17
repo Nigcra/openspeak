@@ -286,7 +286,8 @@ export function Accounts({ me }: { me: Me }) {
                                   profiles.filter((p) => p.id !== account.id))}>
                                   {t("Hand over")}
                                 </button>
-                              ) : (
+                              ) : account.id !== me.id && (
+                                // The own one needs the old password, see "Change password".
                                 <button onClick={() => resetPassword(account)}>{t("Reset password")}</button>
                               )}
                               <button disabled={busy} onClick={() => void toggle(account)}>

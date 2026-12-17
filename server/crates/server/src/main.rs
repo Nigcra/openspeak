@@ -95,7 +95,7 @@ struct Args {
     trusted_proxy: Option<IpAddr>,
     /// Lets Prometheus read /metrics from other machines, sent as "Authorization: Bearer
     /// <token>". Without it, /metrics only answers on this machine
-    #[arg(long, env = "OPENSPEAK_METRICS_TOKEN")]
+    #[arg(long, env = "OPENSPEAK_METRICS_TOKEN", hide_env_values = true)]
     metrics_token: Option<String>,
     /// Seconds between samples of the load shown in the web interface. Only for tests
     #[arg(long, default_value_t = 10.0, hide = true)]

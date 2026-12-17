@@ -26,7 +26,7 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
 | `POST /bots/{id}/key` | | `manage_accounts` |
 | `POST /messages` | `channel_id` or `session_id`, `text` | A bot's key, see below |
 | `POST /accounts` | `name`, `password`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
-| `PATCH /accounts/{id}` | `password` or `disabled` | `manage_accounts` |
+| `PATCH /accounts/{id}` | `password` (not of the own account, see `PUT /me/password`) or `disabled` | `manage_accounts` |
 | `DELETE /accounts/{id}` | | `manage_accounts` |
 | `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
@@ -81,13 +81,18 @@ Tokens are valid for 12 hours, until the password changes or the server restarts
   text messages and offered files together, `channel_rate` how often somebody changes the
   channel themselves; moving others is not limited. Both allow `count` at once, then one more
   each time `seconds / count` have passed. Without a setting, 10 in 10 and 5 in 30 seconds.
+  Creating a temporary channel counts as changing the channel. Beyond these, fixed limits
+  disconnect a client that sends more than 200 messages of any kind in 10 seconds, or tells
+  everybody about more than 20 changes (muted, away, sharing, camera) in 10 seconds. Each
+  address may log in 30 times a minute and bring 30 new profiles an hour; this computer is not
+  limited.
 - `screen-limit` lets the screens of an account or of a group's members use something else than
   `max_screen_kbps`. An account's own limit comes first, then the highest of its groups, then the
   server's. `GET /accounts` and `GET /groups` show it as `screen_kbps`, null if there is none.
   It applies at once, also to screens being shared, and each client is told its own limit.
 - `/backup` answers with a file to save (`Content-Disposition`), with everything the database
   keeps. `/restore` replaces all of it with the backup, after saving the state before next to the
-  database, and answers `{"saved_as": "openspeak-before-restore-….json"}`. It refuses a backup
+  database, in a file only the server's user can read, and answers `{"saved_as": "openspeak-before-restore-….json"}`. It refuses a backup
   that is damaged, or has no channel or nobody with every permission, and changes nothing then.
   Afterwards every login, including the one that restored, has ended, and everybody connected
   is disconnected.

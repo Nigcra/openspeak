@@ -301,10 +301,13 @@ async fn backup(State(server): Shared, user: User) -> Result<Response> {
 
 async fn restore(
     State(server): Shared,
-    User(account): User,
-    Body(backup): Body<Backup>,
+    user: User,
+    request: axum::extract::Request,
 ) -> Result<Json<Value>> {
-    let saved_as = server.restore(Actor::Account(account), &backup).await?;
+    // Before the upload is read, which may be large, and the database is saved for it.
+    user.read(&server, &[Permission::ManageServer], |_| ())?;
+    let Body(backup) = Body::<Backup>::from_request(request, &server).await?;
+    let saved_as = server.restore(Actor::Account(user.0), &backup).await?;
     Ok(Json(json!({ "saved_as": saved_as })))
 }
 
@@ -556,6 +559,13 @@ async fn edit_account(
 ) -> Result<StatusCode> {
     user.read(&server, &[Permission::ManageAccounts], |_| ())?;
     let change = match body {
+        // A stolen token must not be enough to take over the account, see change_own_password.
+        EditAccount::Password(_) if account_id == user.0 => {
+            return Err(Refusal {
+                code: ErrorCode::InvalidRequest,
+                message: "change your own password with the old one, at /me/password".into(),
+            });
+        }
         EditAccount::Password(password) => {
             let password_hash = password::hash(&password).await?;
             Change::SetPassword { account_id, password_hash }

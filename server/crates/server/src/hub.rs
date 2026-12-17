@@ -31,6 +31,15 @@ const MAX_WHISPER_TARGETS: usize = 64;
 /// is withdrawn when there are more.
 const MAX_OFFERS: usize = 64;
 
+/// Changes everybody is told about, such as muting or sharing a screen: more would flood all
+/// others, so whoever goes beyond is disconnected. People toggle a few times; scripts more.
+pub const CHANGE_RATE: Rate = Rate { count: 20, seconds: 10 };
+const TOO_MANY_CHANGES: Refusal =
+    refuse(ErrorCode::TooManyMessages, "too many changes in a short time, disconnected");
+const TOO_MANY_CHANNEL_CHANGES: Refusal = refuse(
+    ErrorCode::TooManyChannelChanges,
+    "you are changing channels too quickly, wait a moment",
+);
 const UNKNOWN_CHANNEL: Refusal = refuse(ErrorCode::UnknownChannel, "no such channel");
 const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not connected any more");
 const UNKNOWN_OFFER: Refusal = refuse(ErrorCode::NotFound, "this file is not offered any more");
@@ -107,6 +116,8 @@ struct Session {
     messages_until: Instant,
     /// The same for changes of the channel.
     channels_until: Instant,
+    /// The same for changes everybody is told about, see [`CHANGE_RATE`].
+    changes_until: Instant,
     /// Dropping this ends the connection.
     outbox: mpsc::Sender<ServerMessage>,
 }
@@ -258,6 +269,7 @@ impl Hub {
             permissions: None,
             messages_until: Instant::now(),
             channels_until: Instant::now(),
+            changes_until: Instant::now(),
             outbox: outbox.clone(),
         };
         self.media.set_route(id, state.route(&session, self.max_screen_kbps));
@@ -304,10 +316,7 @@ impl Hub {
             return Ok(());
         }
         if !allow(&mut session.channels_until, rate) {
-            return Err(refuse(
-                ErrorCode::TooManyChannelChanges,
-                "you are changing channels too quickly, wait a moment",
-            ));
+            return Err(TOO_MANY_CHANNEL_CHANGES);
         }
         self.place(&mut state, id, channel_id);
         self.settle(&mut state);
@@ -381,6 +390,12 @@ impl Hub {
                 "names have 1 to 32 printable characters",
             ));
         }
+        // Whoever creates one goes there, which counts as changing the channel.
+        let rate = state.access.channel_rate();
+        let session = state.sessions.get_mut(&by).ok_or(UNKNOWN_USER)?;
+        if !allow(&mut session.channels_until, rate) {
+            return Err(TOO_MANY_CHANNEL_CHANGES);
+        }
         let id = state.next_temporary;
         state.next_temporary = id.checked_add(1).unwrap_or(FIRST_TEMPORARY);
         state.temporary.insert(id, Temporary { name: name.to_owned(), parent });
@@ -415,6 +430,10 @@ impl Hub {
         if (user.muted, user.deafened, user.away) == (muted, deafened, away) {
             return;
         }
+        if !self.allow_change(&mut state, id) {
+            return;
+        }
+        let Some(user) = state.sessions.get_mut(&id).map(|s| &mut s.user) else { return };
         let was_away = std::mem::replace(&mut user.away, away);
         (user.muted, user.deafened) = (muted, deafened);
         self.update_route(&state, id);
@@ -503,6 +522,9 @@ impl Hub {
         {
             return Err(DENIED);
         }
+        if user.sharing != sharing && !self.allow_change(&mut state, id) {
+            return Ok(());
+        }
         self.change_sharing(&mut state, id, sharing);
         self.settle(&mut state);
         Ok(())
@@ -517,6 +539,9 @@ impl Hub {
                 || !state.can(id, Permission::Webcam, Some(user.channel_id)))
         {
             return Err(DENIED);
+        }
+        if user.camera != camera && !self.allow_change(&mut state, id) {
+            return Ok(());
         }
         self.change_camera(&mut state, id, camera);
         self.settle(&mut state);
@@ -975,6 +1000,19 @@ impl Hub {
         self.broadcast(state, &ServerMessage::UserMoved { session_id: id, channel_id });
     }
 
+    /// Counts a change everybody is told about. Whoever changes too often is disconnected,
+    /// which tells the others once. False if the change must not go ahead.
+    fn allow_change(&self, state: &mut State, id: SessionId) -> bool {
+        let Some(session) = state.sessions.get_mut(&id) else { return false };
+        if allow(&mut session.changes_until, CHANGE_RATE) {
+            return true;
+        }
+        tracing::warn!(session = id, "too many changes, disconnected");
+        self.eject_locked(state, id, TOO_MANY_CHANGES);
+        self.settle(state);
+        false
+    }
+
     fn eject_locked(&self, state: &mut State, id: SessionId, reason: Refusal) {
         if let Some(session) = state.sessions.get(&id) {
             let _ = session.outbox.try_send(ServerMessage::Error {
@@ -1259,7 +1297,7 @@ pub fn banned(ban: &Ban) -> Refusal {
 }
 
 /// Whether one more fits into `rate`, given when all before are paid off; counts it if so.
-fn allow(until: &mut Instant, rate: Rate) -> bool {
+pub(crate) fn allow(until: &mut Instant, rate: Rate) -> bool {
     if rate.count == 0 {
         return true;
     }

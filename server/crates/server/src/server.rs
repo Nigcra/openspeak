@@ -14,8 +14,8 @@ use subtle::ConstantTimeEq;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use crate::access::{Access, fingerprint, ip_key};
-use crate::hub::{Hub, banned};
+use crate::access::{Access, Rate, fingerprint, ip_key};
+use crate::hub::{Hub, allow, banned};
 use crate::metrics::{Counters, History};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
@@ -26,6 +26,11 @@ use crate::text::{clean_reason, valid_name};
 /// Failed logins per address within the window.
 const MAX_FAILURES: u32 = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+/// Logins over the WebSocket per address: everybody sees each one come and go, so connecting
+/// again and again would flood them. Enough for a crowd behind one router.
+const LOGIN_RATE: Rate = Rate { count: 30, seconds: 60 };
+/// New profiles per address, each of which is stored for good.
+const PROFILE_RATE: Rate = Rate { count: 30, seconds: 60 * 60 };
 const TOKEN_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 /// Messages a bot may send through the HTTP API at once, and how long until one more is possible.
 const BOT_BURST: u32 = 10;
@@ -112,6 +117,10 @@ pub struct Server {
     /// Held while the hub takes over a new state, so that an older one cannot win.
     updating: tokio::sync::Mutex<()>,
     failures: Mutex<HashMap<String, (Instant, u32)>>,
+    /// When the logins of each address are paid off, see [`LOGIN_RATE`].
+    logins: Mutex<HashMap<String, Instant>>,
+    /// The same for new profiles, see [`PROFILE_RATE`].
+    new_profiles: Mutex<HashMap<String, Instant>>,
     /// Logins to the HTTP API. Gone after a restart.
     tokens: Mutex<HashMap<String, Token>>,
     /// When each bot may write through the HTTP API again.
@@ -188,6 +197,8 @@ impl Server {
             store: config.store,
             updating: tokio::sync::Mutex::default(),
             failures: Mutex::default(),
+            logins: Mutex::default(),
+            new_profiles: Mutex::default(),
             tokens: Mutex::default(),
             bot_messages: Mutex::default(),
         });
@@ -244,6 +255,9 @@ impl Server {
         ip: IpAddr,
         outbox: mpsc::Sender<ServerMessage>,
     ) -> Result<SessionId, Refusal> {
+        if !allow_address(&self.logins, ip, LOGIN_RATE) {
+            return Err(refuse(ErrorCode::TooManyAttempts, "too many logins, wait a minute"));
+        }
         let (account, fingerprint) = match credentials {
             Credentials::Account(password) => {
                 (Some(self.check_account(nickname, password, ip).await?), None)
@@ -251,7 +265,7 @@ impl Server {
             Credentials::Bot(key) => (Some(self.check_bot(key, ip)?), None),
             Credentials::Profile { public_key, password } => {
                 self.check_server_password(password, ip)?;
-                let account = self.profile_account(public_key, nickname).await?;
+                let account = self.profile_account(public_key, nickname, ip).await?;
                 (account, Some(fingerprint(public_key)))
             }
         };
@@ -295,6 +309,7 @@ impl Server {
         &self,
         public_key: &[u8],
         nickname: &str,
+        ip: IpAddr,
     ) -> Result<Option<AccountId>, Refusal> {
         let nickname = nickname.trim();
         let known = self.hub.with_access(|a| a.profile_with_key(public_key));
@@ -305,6 +320,12 @@ impl Server {
             ));
         }
         let Some(store) = &self.store else { return Ok(None) };
+        if known.is_none() && !allow_address(&self.new_profiles, ip, PROFILE_RATE) {
+            return Err(refuse(
+                ErrorCode::TooManyAttempts,
+                "too many new profiles from this address, try again later",
+            ));
+        }
         // Checked here as well, so that no such name is stored.
         if !valid_name(nickname) {
             return Err(refuse(
@@ -604,4 +625,16 @@ pub fn random_hex() -> Result<String, Refusal> {
         refuse(ErrorCode::Unavailable, "no random numbers")
     })?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether one more from this address fits into `rate`; counts it if so. This computer is
+/// not limited: tests, and reverse proxies without `--trusted-proxy`, would all share it.
+fn allow_address(paid: &Mutex<HashMap<String, Instant>>, ip: IpAddr, rate: Rate) -> bool {
+    if ip.to_canonical().is_loopback() {
+        return true;
+    }
+    let mut paid = paid.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    paid.retain(|_, until| *until > now);
+    allow(paid.entry(ip_key(ip)).or_insert(now), rate)
 }
