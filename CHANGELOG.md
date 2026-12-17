@@ -3,6 +3,14 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## Noch nicht veröffentlicht
+
+- **Icons für Channels:** Channels können jetzt ein eigenes Bild haben, das alle im Channelbaum
+  sehen. Wer Channels verwalten darf, klickt in der Weboberfläche unter „Channels“ auf „Icon“ und
+  sucht dort nach Symbolen, Spielen und Bildern, ohne Konto. Eigene Bilder gehen auch: als Datei
+  oder kopiert, etwa aus Google Bilder, und mit Strg+V eingefügt. Server und Client brauchen dafür
+  die neue Version.
+
 ## 0.1.15
 
 - **Bildschirm teilen bremst kaum noch:** Mit einer passenden Grafikkarte bleibt dein Bild jetzt

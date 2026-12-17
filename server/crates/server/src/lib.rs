@@ -3,6 +3,8 @@
 pub mod access;
 mod api;
 mod hub;
+mod icon;
+mod icon_search;
 mod metrics;
 pub mod password;
 mod refusal;

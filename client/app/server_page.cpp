@@ -391,6 +391,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
 
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::rebuildTree);
+    connect(&connection_, &Connection::iconsChanged, this, &ServerPage::rebuildTree);
     // Being muted by a moderator changes what the status says.
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
@@ -768,7 +769,10 @@ void ServerPage::rebuildTree() {
         channel->setText(0, QString::fromStdString(info.name));
         channel->setData(0, kIdRole, id);
         const auto look = !open ? QStringLiteral("lock") : info.afk ? QStringLiteral("away") : QStringLiteral("channel");
-        channel->setIcon(0, icon(look, palette().color(open ? QPalette::Text : QPalette::PlaceholderText)));
+        if (const auto picture = connection_.iconOf(info); !picture.isNull())
+            channel->setIcon(0, pictureIcon(picture, !open));
+        else
+            channel->setIcon(0, icon(look, palette().color(open ? QPalette::Text : QPalette::PlaceholderText)));
         const bool here = self && self->channelId == id;
         channel->setData(0, kOwnRole, here);
         channel->setData(0, kNoteRole, !open ? tr("no access") : here ? tr("you are here") : QString{});

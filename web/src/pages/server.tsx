@@ -7,6 +7,7 @@ import { subtree } from "../channels";
 import { t } from "../i18n";
 import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
 import { Durations } from "./accounts";
+import { ChannelIcon, IconDialog } from "./channel_icon";
 
 type Person = Status["users"][number];
 type Place = Status["channels"][number];
@@ -63,6 +64,9 @@ export function Server({ me }: { me: Me }) {
         <NameField value={channel.name} />
       </Dialog>,
     );
+
+  const chooseIcon = (channel: Place) =>
+    show(<IconDialog channel={channel} onClose={close} onSaved={reload} />);
 
   const remove = (channel: Place) =>
     show(
@@ -215,7 +219,10 @@ export function Server({ me }: { me: Me }) {
                   onDragStart={(e) => e.dataTransfer.setData(CHANNEL, String(channel.id))}
                   {...dropProps(channels, channel.id)}
                 >
-                  <span className="name">{channel.name}</span>
+                  <span className="name">
+                    <ChannelIcon icon={channel.icon} />
+                    {channel.name}
+                  </span>
                   {channel.temporary && <span className="tag">{t("temporary")}</span>}
                   {channel.afk && <span className="tag">{t("for people who are away")}</span>}
                   <span className="tag">{people.length || ""}</span>
@@ -223,6 +230,7 @@ export function Server({ me }: { me: Me }) {
                     <Menu label={t("Actions for {name}", { name: channel.name })}>
                       <button onClick={() => createIn(channel)}>{t("New subchannel")}</button>
                       <button onClick={() => rename(channel)}>{t("Rename")}</button>
+                      <button onClick={() => chooseIcon(channel)}>{t("Icon")}</button>
                       <button className="danger" onClick={() => remove(channel)}>{t("Delete")}</button>
                     </Menu>
                   )}

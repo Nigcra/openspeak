@@ -2,6 +2,7 @@ import { type Status, useData } from "../api";
 import { indent, nested } from "../channels";
 import { durationText, locale, t } from "../i18n";
 import { Loaded, Page } from "../ui";
+import { ChannelIcon } from "./channel_icon";
 import { Load } from "./load";
 
 /// Opens the desktop client, which joins this server: the address the browser used, whether it
@@ -56,6 +57,7 @@ export function Overview() {
               return (
                 <li key={channel.id} className="nested" style={indent(depth)}>
                   <h2>
+                    <ChannelIcon icon={channel.icon} />
                     {channel.name}
                     {channel.temporary && <span className="tag">{t("temporary")}</span>}
                   </h2>

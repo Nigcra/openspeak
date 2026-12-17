@@ -54,6 +54,7 @@ Losing the media connection ends the session as well.
 | `kick` | `session_id`, `reason` (optional) | |
 | `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
 | `mute_user` | `session_id`, `muted` | Keeps somebody from being heard until they leave, or lets them be heard again |
+| `get_channel_icons` | `icons`: [`icon` of a Channel] | Each is answered with `channel_icon`, once per connection; unknown ones are not |
 
 `password` is the server password, if the server has one. `account_password` logs in to the
 account called `nickname` and makes the server password unnecessary. See
@@ -102,12 +103,14 @@ unique regardless of case.
 | `private_message` | `from`, `to`: session ids, `text`, `bot_name` |
 | `channel_created`, `channel_changed` | `channel`: Channel |
 | `channel_removed` | `channel_id` |
+| `channel_icon` | `icon`, `png`: 64 x 64 pixels, in Base64 |
 | `permissions` | `server` [name], `channels` [{`channel_id`, `permissions` [name]}] |
 | `error` | `code`, `message` |
 
 Channel: `id`, `name`, `temporary`, `parent_id` (the channel it is in, null on the top level; that
 one may come later in the list or disappear first), `afk` (where people who are away are moved
-to; true for at most one). Before a channel is removed, everybody in it is moved.
+to; true for at most one), `icon` (SHA-256 of its picture in hexadecimal; missing without one).
+Before a channel is removed, everybody in it is moved.
 
 `permissions` says what the receiver may do. It follows `welcome` and is repeated after changes.
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to

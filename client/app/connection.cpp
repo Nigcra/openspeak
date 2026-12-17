@@ -3,6 +3,9 @@
 #include "app/chat.hpp"
 #include "app/updates.hpp"
 
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QImageReader>
 #include <QSettings>
 #include <QDir>
 #include <QFile>
@@ -122,9 +125,13 @@ struct Connection::Listener : SessionListener {
     void onPong(double milliseconds) override {
         post([milliseconds](Connection& c) { Q_EMIT c.pinged(milliseconds); });
     }
+    void onChannelIcon(const std::string& icon, const std::string& png) override {
+        post([icon, png](Connection& c) { c.onChannelIcon(icon, png); });
+    }
     void onServerChanged(const ServerState& server) override {
         post([server](Connection& c) {
             c.server_ = server;
+            c.requestIcons();
             c.checkWhisper();
             c.checkWatching();
             Q_EMIT c.serverChanged();
@@ -1004,6 +1011,8 @@ void Connection::onWelcome(const ServerState& server) {
     log::info("welcome from \"" + server.serverName + "\": " + std::to_string(server.users.size()) +
               " user(s), " + std::to_string(server.channels.size()) + " channel(s)");
     attempts_ = 0;
+    requestedIcons_.clear();
+    requestIcons();
     for (const auto& [id, user] : server_.users) {
         audio_.engine().setUserVolume(id, static_cast<float>(volumeOf(user)) / 100);
         applyScreenVolume(user);
@@ -1014,6 +1023,46 @@ void Connection::onWelcome(const ServerState& server) {
         sendState();
     if (wantedChannel_ && server_.channels.contains(*wantedChannel_))
         session_->join(*wantedChannel_);
+}
+
+void Connection::requestIcons() {
+    std::set<QByteArray> used;
+    std::vector<std::string> missing;
+    for (const auto& [id, channel] : server_.channels) {
+        if (channel.icon.empty())
+            continue;
+        auto key = QByteArray::fromStdString(channel.icon);
+        if (!icons_.contains(key) && requestedIcons_.insert(channel.icon).second)
+            missing.push_back(channel.icon);
+        used.insert(std::move(key));
+    }
+    // Those the server has sent in this session stay, as it would not send them again.
+    icons_.removeIf([&](const auto& it) {
+        return !used.contains(it.key()) && !requestedIcons_.contains(it.key().toStdString());
+    });
+    if (!missing.empty() && session_)
+        session_->requestIcons(missing);
+}
+
+void Connection::onChannelIcon(const std::string& icon, const std::string& png) {
+    const auto key = QByteArray::fromStdString(icon);
+    if (!requestedIcons_.contains(icon) || icons_.contains(key))
+        return;
+    auto file = QByteArray::fromBase64(QByteArray::fromStdString(png));
+    if (QCryptographicHash::hash(file, QCryptographicHash::Sha256).toHex() != key) {
+        log::warning("the server sent another picture than that of a channel");
+        return;
+    }
+    // The size is checked before anything is unpacked: a small file can hold a huge picture.
+    QBuffer buffer{&file};
+    QImageReader reader{&buffer, "png"};
+    const QImage image = reader.size() == QSize{64, 64} ? reader.read() : QImage{};
+    if (image.isNull()) {
+        log::warning("the picture of a channel cannot be read");
+        return;
+    }
+    icons_.insert(key, image);
+    Q_EMIT iconsChanged();
 }
 
 void Connection::onClosed(const Closed& closed) {

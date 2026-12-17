@@ -42,6 +42,9 @@ struct Channel {
     bool temporary = false;  ///< Disappears with the last user in it.
     std::optional<std::uint32_t> parentId;  ///< The channel it is in, unless on the top level.
     bool afk = false;  ///< Where the server moves those who are away.
+    /// Names its picture: the SHA-256 of the file in hexadecimal. Empty without one, see
+    /// Session::requestIcons.
+    std::string icon;
 };
 
 /// Names of the protocol for what a user may do.
@@ -184,6 +187,11 @@ public:
     }
     /// The answer to Session::ping came after this many milliseconds.
     virtual void onPong(double milliseconds) { (void)milliseconds; }
+    /// The picture behind a Channel::icon, as the server sent it: supposedly a PNG file in Base64.
+    virtual void onChannelIcon(const std::string& icon, const std::string& png) {
+        (void)icon;
+        (void)png;
+    }
     /// Channels or our permissions are different from before.
     virtual void onServerChanged(const ServerState&) {}
     /// Something we asked for did not work. `code` is empty for errors of our own.
@@ -228,6 +236,9 @@ public:
     std::string certificate() const;
 
     void join(std::uint32_t channelId);
+    /// Asks for the pictures behind Channel::icon, see SessionListener::onChannelIcon. The server
+    /// sends each only once per session.
+    void requestIcons(const std::vector<std::string>& icons);
     /// Measures the time to the server and back, see SessionListener::onPong. Does nothing on
     /// servers that do not answer, see ServerState::ping. Pings without answer are forgotten
     /// after a while.

@@ -80,6 +80,7 @@ export function Dialog(props: {
   title: string;
   action: string;
   danger?: boolean;
+  wide?: boolean;
   onSubmit: (form: FormData) => Promise<void>;
   onClose: () => void;
   children?: ReactNode;
@@ -97,7 +98,7 @@ export function Dialog(props: {
     });
   };
   return (
-    <dialog ref={dialog} onClose={props.onClose} aria-labelledby={title}>
+    <dialog ref={dialog} className={props.wide ? "wide" : undefined} onClose={props.onClose} aria-labelledby={title}>
       <form onSubmit={submit}>
         <h2 id={title}>{props.title}</h2>
         {props.children}

@@ -399,6 +399,40 @@ const de = {
   "Limit for shared screens changed": "Grenze für geteilte Bildschirme geändert",
   "a screen may use between 500 and 50000 kbit/s":
     "ein Bildschirm darf zwischen 0,5 und 50 Mbit/s nutzen",
+  // Icons of channels
+  Icon: "Icon",
+  "Icon of {name}": "Icon von {name}",
+  "Search for pictures": "Bilder suchen",
+  "Symbols are found by their English names.": "Symbole findest du mit englischen Begriffen, etwa „sword“.",
+  Search: "Suchen",
+  "Searching…": "Wird gesucht…",
+  Symbols: "Symbole",
+  Games: "Spiele",
+  Pictures: "Bilder",
+  "Nothing found.": "Nichts gefunden.",
+  "This service does not answer right now.": "Dieser Dienst antwortet gerade nicht.",
+  "Not there? Choose one in Google Images, copy the picture itself and paste it here with Ctrl+V.":
+    "Nichts dabei? Wähle eins bei Google Bilder, kopiere das Bild selbst und füge es hier mit Strg+V ein.",
+  "Search in Google Images": "In Google Bilder suchen",
+  "Own picture": "Eigenes Bild",
+  "Or drag it here, or paste it with Ctrl+V.": "Oder zieh es hierher, oder füge es mit Strg+V ein.",
+  "No picture chosen yet.": "Noch kein Bild ausgewählt.",
+  "Choose a picture first.": "Wähle zuerst ein Bild aus.",
+  "That is no picture. Copy the picture itself, not its address.":
+    "Das ist kein Bild. Kopiere das Bild selbst, nicht seine Adresse.",
+  "This file is no picture the browser can read.": "Diese Datei ist kein Bild, das der Browser lesen kann.",
+  Zoom: "Zoom",
+  "What is in the icon. Move it with the mouse or the arrow keys.":
+    "Das ist im Icon zu sehen. Verschiebe es mit der Maus oder den Pfeiltasten.",
+  "As in the list": "So in der Liste",
+  "Color of symbols": "Farbe der Symbole",
+  "Symbols that have colors of their own keep them.": "Symbole mit eigenen Farben behalten sie.",
+  "Remove icon": "Icon entfernen",
+  "Channel icon changed": "Channel-Icon geändert",
+  "Channel icon removed": "Channel-Icon entfernt",
+  "too many searches in a short time, wait a minute": "Zu viele Suchen in kurzer Zeit. Warte eine Minute.",
+  "this picture cannot be loaded, choose another one":
+    "Dieses Bild lässt sich nicht laden. Wähle ein anderes.",
 } as const;
 
 export type Text = keyof typeof de;

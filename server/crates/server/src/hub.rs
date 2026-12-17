@@ -400,8 +400,14 @@ impl Hub {
         let id = state.next_temporary;
         state.next_temporary = id.checked_add(1).unwrap_or(FIRST_TEMPORARY);
         state.temporary.insert(id, Temporary { name: name.to_owned(), parent });
-        let channel =
-            Channel { id, name: name.to_owned(), temporary: true, parent_id: parent, afk: false };
+        let channel = Channel {
+            id,
+            name: name.to_owned(),
+            temporary: true,
+            parent_id: parent,
+            afk: false,
+            icon: None,
+        };
         self.broadcast(&mut state, &ServerMessage::ChannelCreated { channel });
         self.place(&mut state, by, id);
         self.settle(&mut state);
@@ -912,8 +918,8 @@ impl Hub {
 
         for (id, channel) in &access.channels {
             let before = old.channels.get(id);
-            fn shown(c: &StoredChannel) -> (&String, Option<ChannelId>, bool) {
-                (&c.name, c.parent, c.afk)
+            fn shown(c: &StoredChannel) -> (&String, Option<ChannelId>, bool, &Option<String>) {
+                (&c.name, c.parent, c.afk, &c.icon)
             }
             if before.is_some_and(|c| shown(c) == shown(channel)) {
                 continue;
@@ -924,6 +930,7 @@ impl Hub {
                 temporary: false,
                 parent_id: channel.parent,
                 afk: channel.afk,
+                icon: channel.icon.clone(),
             };
             let message = match before {
                 Some(_) => ServerMessage::ChannelChanged { channel },
@@ -1166,19 +1173,23 @@ impl State {
     }
 
     fn channels(&self) -> Vec<Channel> {
-        let stored =
-            self.access.channels.iter().map(|(id, c)| (id, &c.name, false, c.parent, c.afk));
-        let temporary = self.temporary.iter().map(|(id, c)| (id, &c.name, true, c.parent, false));
-        stored
-            .chain(temporary)
-            .map(|(id, name, temporary, parent_id, afk)| Channel {
-                id: *id,
-                name: name.clone(),
-                temporary,
-                parent_id,
-                afk,
-            })
-            .collect()
+        let stored = self.access.channels.iter().map(|(id, c)| Channel {
+            id: *id,
+            name: c.name.clone(),
+            temporary: false,
+            parent_id: c.parent,
+            afk: c.afk,
+            icon: c.icon.clone(),
+        });
+        let temporary = self.temporary.iter().map(|(id, c)| Channel {
+            id: *id,
+            name: c.name.clone(),
+            temporary: true,
+            parent_id: c.parent,
+            afk: false,
+            icon: None,
+        });
+        stored.chain(temporary).collect()
     }
 
     fn watchers_of(&self, sharer: SessionId) -> Vec<SessionId> {

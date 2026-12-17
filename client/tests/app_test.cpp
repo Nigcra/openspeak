@@ -6,6 +6,7 @@
 // (light, dark). With OPENSPEAK_CAPTURE set it briefly shows a window and captures that.
 
 #include <QApplication>
+#include <QBuffer>
 #include <QMouseEvent>
 #include <QCheckBox>
 #include <QDateTime>
@@ -2237,6 +2238,37 @@ private Q_SLOTS:
         token = api("POST", QStringLiteral("/login"), json("{'name': 'Admin', 'password': 'correct horse'}"))
                     .object()[u"token"].toString().toUtf8();
         QVERIFY(!token.isEmpty());
+
+        // A channel gets a picture, then another one, and loses it. Everybody sees it at once.
+        const auto setIcon = [&](const QColor& color) {
+            QImage picture{64, 64, QImage::Format_ARGB32};
+            picture.fill(color);
+            QBuffer file;
+            file.open(QIODevice::WriteOnly);
+            picture.save(&file, "PNG");
+            api("PUT", QStringLiteral("/channels/2/icon"), "{\"png\": \"" + file.data().toBase64() + "\"}");
+        };
+        const auto shown = [](Window& w) {
+            const auto image = w.item(QStringLiteral("Talk"))->icon(0).pixmap(16, 16).toImage();
+            return image.pixelColor(image.width() / 2, 1);
+        };
+        const auto usual = shown(guest);
+        setIcon(Qt::red);
+        QTRY_COMPARE(shown(guest), QColor{Qt::red});
+        picture(guest, QStringLiteral("7-channel-icon"));
+        setIcon(Qt::blue);
+        QTRY_COMPARE(shown(guest), QColor{Qt::blue});
+        // Known from before, as the server sends it only once.
+        setIcon(Qt::red);
+        QTRY_COMPARE(shown(guest), QColor{Qt::red});
+        {
+            Window later;
+            later.login(port_, QStringLiteral("Spät"));
+            QTRY_VERIFY_WITH_TIMEOUT(later.item(QStringLiteral("Talk")), 10000);
+            QTRY_COMPARE(shown(later), QColor{Qt::red});
+        }
+        api("DELETE", QStringLiteral("/channels/2/icon"));
+        QTRY_COMPARE(shown(guest), usual);
         int chefAccount = 0, adminGroup = 0;
         for (const auto& entry : api("GET", QStringLiteral("/accounts")).array())
             if (entry[u"fingerprint"].toString().toStdString() == who(anna, "Chef").fingerprint)

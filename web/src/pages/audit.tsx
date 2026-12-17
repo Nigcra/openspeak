@@ -24,6 +24,7 @@ function title({ action, details }: AuditEntry): string {
     rename_channel: "Channel renamed",
     set_inherit: details.inherit ? "Channel made public" : "Channel made private",
     set_parent: "Channel moved",
+    set_icon: details.icon ? "Channel icon changed" : "Channel icon removed",
     set_afk: details.afk ? "Channel for people who are away chosen" : "Channel no longer for people who are away",
     delete_channel: "Channel deleted",
     set_rule:

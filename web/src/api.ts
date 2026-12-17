@@ -80,8 +80,25 @@ export interface Channel {
   parent_id: number | null;
   /// Where people who are away are moved to. At most one channel.
   afk: boolean;
+  /// Names its picture at `/icons/{hash}`.
+  icon: string | null;
   /// Whether we may rename it, delete it and create channels in it.
   manageable: boolean;
+}
+export interface Found {
+  title: string;
+  /// For `/icon-search/picture`.
+  url: string;
+}
+export interface FoundSymbol {
+  title: string;
+  svg: string;
+}
+/// Pictures for icons, null from services that do not answer.
+export interface Findings {
+  symbols: FoundSymbol[] | null;
+  games: Found[] | null;
+  pictures: Found[] | null;
 }
 export interface Ban {
   id: number;
@@ -126,7 +143,7 @@ export interface Status {
   slowest_forward_micros: number;
   /// Of the certificate the server made for itself; none for others or without encryption.
   fingerprint?: string | null;
-  channels: { id: number; name: string; temporary: boolean; parent_id: number | null; afk: boolean }[];
+  channels: { id: number; name: string; temporary: boolean; parent_id: number | null; afk: boolean; icon?: string }[];
   users: {
     session_id: number;
     nickname: string;

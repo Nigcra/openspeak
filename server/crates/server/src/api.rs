@@ -19,6 +19,7 @@ use crate::ClientIp;
 use crate::access::{
     Access, Account, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, Rate, StoredChannel, Subject,
 };
+use crate::icon_search::Findings;
 use crate::password;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal};
 use crate::server::{Server, new_bot_key};
@@ -67,13 +68,17 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/groups/{id}/screen-limit", put(set_group_screen_limit))
         .route("/channels", get(channels).post(create_channel))
         .route("/channels/{id}", patch(edit_channel).delete(delete_channel))
+        .route("/channels/{id}/icon", put(set_icon).delete(remove_icon))
+        .route("/icons/{hash}", get(icon))
+        .route("/icon-search", get(search_icons))
+        .route("/icon-search/picture", get(found_picture))
         .route("/rules", get(rules).put(set_rule))
         .route("/bans", get(bans).post(ban))
         .route("/bans/{id}", delete(unban))
         .route("/audit", get(audit))
         .layer(map_response(|mut answer: Response| async {
             let never = HeaderValue::from_static("no-store");
-            answer.headers_mut().insert(header::CACHE_CONTROL, never);
+            answer.headers_mut().entry(header::CACHE_CONTROL).or_insert(never);
             answer
         }))
 }
@@ -798,6 +803,7 @@ async fn channels(State(server): Shared, user: User) -> Json<Value> {
                 "inherit": c.inherit,
                 "afk": c.afk,
                 "parent_id": c.parent,
+                "icon": c.icon,
                 "manageable": access.can(Some(user.0), Permission::ManageChannels, Some(*id)),
             })
         };
@@ -852,6 +858,89 @@ async fn delete_channel(
     Path(channel_id): Path<ChannelId>,
 ) -> Result<StatusCode> {
     user.change(&server, Change::DeleteChannel { channel_id }).await
+}
+
+#[derive(Deserialize)]
+struct NewIcon {
+    /// Base64.
+    png: String,
+}
+
+async fn set_icon(
+    State(server): Shared,
+    user: User,
+    Path(channel_id): Path<ChannelId>,
+    Body(NewIcon { png }): Body<NewIcon>,
+) -> Result<StatusCode> {
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD.decode(png).map_err(|_| Refusal {
+        code: ErrorCode::InvalidRequest,
+        message: "the icon is not Base64".into(),
+    })?;
+    user.change(&server, Change::SetIcon { channel_id, png: Some(png) }).await
+}
+
+async fn remove_icon(
+    State(server): Shared,
+    user: User,
+    Path(channel_id): Path<ChannelId>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::SetIcon { channel_id, png: None }).await
+}
+
+/// Without a login, so that the page can show it as an ordinary picture: only who was told its
+/// hash can ask for it. What is behind a hash never changes.
+async fn icon(State(server): Shared, Path(hash): Path<String>) -> Result<Response> {
+    let headers = [
+        (header::CONTENT_TYPE, "image/png"),
+        (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    Ok((headers, server.icon_png(&hash).await?).into_response())
+}
+
+/// Only for those who can use what they find.
+fn may_search_icons(server: &Server, user: &User) -> Result<()> {
+    let may = |access: &Access| {
+        let can = |channel| access.can(Some(user.0), Permission::ManageChannels, channel);
+        can(None) || access.channels.keys().any(|id| can(Some(*id)))
+    };
+    if server.hub.with_access(may) { Ok(()) } else { Err(DENIED) }
+}
+
+#[derive(Deserialize)]
+struct IconQuery {
+    q: String,
+}
+
+async fn search_icons(
+    State(server): Shared,
+    user: User,
+    Query(IconQuery { q }): Query<IconQuery>,
+) -> Result<Json<Findings>> {
+    may_search_icons(&server, &user)?;
+    Ok(Json(server.icon_search.search(user.0, &q).await?))
+}
+
+#[derive(Deserialize)]
+struct PictureQuery {
+    url: String,
+}
+
+async fn found_picture(
+    State(server): Shared,
+    user: User,
+    Query(PictureQuery { url }): Query<PictureQuery>,
+) -> Result<Response> {
+    may_search_icons(&server, &user)?;
+    let (kind, bytes) = server.icon_search.picture(user.0, &url).await?;
+    // It comes from elsewhere: nothing in it may run, should somebody open it as a page.
+    let headers = [
+        (header::CONTENT_TYPE, kind),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    Ok((headers, bytes).into_response())
 }
 
 async fn rules(State(server): Shared, user: User) -> Result<Json<Value>> {

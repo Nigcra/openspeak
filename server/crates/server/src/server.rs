@@ -16,6 +16,7 @@ use tracing::{error, info, warn};
 
 use crate::access::{Access, Rate, fingerprint, ip_key};
 use crate::hub::{Hub, allow, banned};
+use crate::icon_search::IconSearch;
 use crate::metrics::{Counters, History};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
@@ -129,6 +130,7 @@ pub struct Server {
     used_codes: Mutex<HashMap<AccountId, u64>>,
     /// When each bot may write through the HTTP API again.
     bot_messages: Mutex<HashMap<AccountId, Instant>>,
+    pub icon_search: IconSearch,
 }
 
 #[derive(Clone, Copy)]
@@ -206,6 +208,7 @@ impl Server {
             tokens: Mutex::default(),
             used_codes: Mutex::default(),
             bot_messages: Mutex::default(),
+            icon_search: IconSearch::default(),
         });
         if let Some(mut changes) = changes {
             let server = Arc::downgrade(&server);
@@ -227,6 +230,21 @@ impl Server {
 
     pub fn store(&self) -> Result<&Store, Refusal> {
         self.store.as_ref().ok_or(NO_DATABASE)
+    }
+
+    /// The picture of a channel in Base64, if a channel has one with this hash now.
+    pub async fn icon(&self, hash: &str) -> Option<String> {
+        use base64::Engine;
+        let png = self.icon_png(hash).await.ok()?;
+        Some(base64::engine::general_purpose::STANDARD.encode(png))
+    }
+
+    pub async fn icon_png(&self, hash: &str) -> Result<Vec<u8>, Refusal> {
+        let used = |a: &Access| a.channels.values().any(|c| c.icon.as_deref() == Some(hash));
+        if !self.hub.with_access(used) {
+            return Err(NOT_FOUND);
+        }
+        self.store()?.icon(hash).await?.ok_or(NOT_FOUND)
     }
 
     async fn reload(&self) {

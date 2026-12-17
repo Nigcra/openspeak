@@ -25,6 +25,7 @@ use crate::access::{
     Access, Account, Ban, GroupId, MAX_SCREEN_KBPS, MIN_SCREEN_KBPS, Rate, Rule, StoredChannel,
     Subject, ip_key,
 };
+use crate::icon;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal, refuse};
 use crate::text::valid_name;
 
@@ -106,6 +107,9 @@ pub struct BackupChannel {
     pub inherit: bool,
     pub parent_id: Option<i32>,
     pub afk: bool,
+    /// A PNG; missing in backups from before channels had icons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,6 +262,13 @@ pub enum Change {
     SetParent {
         channel_id: ChannelId,
         parent_id: Option<ChannelId>,
+    },
+    /// Gives it a picture, or with `None` takes it away.
+    SetIcon {
+        channel_id: ChannelId,
+        /// Only whether there is one goes into the audit log.
+        #[serde(rename = "icon", serialize_with = "is_some")]
+        png: Option<Vec<u8>>,
     },
     /// Includes everything inside.
     DeleteChannel {
@@ -699,6 +710,15 @@ impl Store {
         }
     }
 
+    /// The picture of a channel with this hash.
+    pub async fn icon(&self, hash: &str) -> Result<Option<Vec<u8>>, sqlx::Error> {
+        match &self.db {
+            #[cfg(feature = "postgres")]
+            Db::Postgres(pool) => pg::icon(&mut *pool.acquire().await?, hash).await,
+            Db::Sqlite(pool) => lite::icon(&mut *pool.acquire().await?, hash).await,
+        }
+    }
+
     /// Newest first, starting before the entry `before`.
     pub async fn audit_log(
         &self,
@@ -929,6 +949,9 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         Change::SetAfk { channel_id, .. } if !access.channels.contains_key(channel_id) => {
             Err(NOT_FOUND)
         }
+        Change::SetIcon { png: Some(png), .. } if !icon::valid(png) => {
+            invalid("icons are PNG files of 64 x 64 pixels and at most 32 KB")
+        }
         Change::SetParent { channel_id, .. }
             if access.channels.keys().next() == Some(channel_id) =>
         {
@@ -1000,7 +1023,7 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
             can(ManageAccounts) && outranks(Some(*account_id)) && outranks(Some(*profile_id))
         }
         Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
-        Change::RenameChannel { channel_id, .. } => {
+        Change::RenameChannel { channel_id, .. } | Change::SetIcon { channel_id, .. } => {
             access.can(account, ManageChannels, Some(*channel_id))
         }
         // The previous one changes as well.
@@ -1076,6 +1099,7 @@ fn target(change: &Change, access: &Access) -> String {
         Change::RenameChannel { channel_id, .. }
         | Change::SetInherit { channel_id, .. }
         | Change::SetAfk { channel_id, .. }
+        | Change::SetIcon { channel_id, .. }
         | Change::SetParent { channel_id, .. } => channel(channel_id),
         Change::DeleteChannel { channel_id } => {
             let names: Vec<_> = access.subtree(*channel_id).iter().map(channel).collect();

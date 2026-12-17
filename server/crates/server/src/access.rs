@@ -86,6 +86,8 @@ pub struct StoredChannel {
     pub parent: Option<ChannelId>,
     /// Where users who are away are moved to. At most one channel has it.
     pub afk: bool,
+    /// The hash of its picture, which only the database holds.
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,6 +179,7 @@ impl Access {
                         inherit: true,
                         parent: None,
                         afk: false,
+                        icon: None,
                     };
                     (id, channel)
                 })
@@ -501,8 +504,13 @@ mod tests {
         const INNER: ChannelId = 4;
         let nested = |rules: &[Rule], outer_inherits, inner_inherits| {
             let mut access = access(rules);
-            let channel =
-                |inherit, parent| StoredChannel { name: "x".into(), inherit, parent, afk: false };
+            let channel = |inherit, parent| StoredChannel {
+                name: "x".into(),
+                inherit,
+                parent,
+                afk: false,
+                icon: None,
+            };
             access.channels.insert(OUTER, channel(outer_inherits, Some(LOBBY)));
             access.channels.insert(INNER, channel(inner_inherits, Some(OUTER)));
             access

@@ -550,6 +550,117 @@ test("a second administrator logs in with an authenticator app", async ({ page }
   await heading(page, "Test <b>server</b>");
 });
 
+test("channels get icons from a search, a file or the clipboard", async ({ page }) => {
+  // Stands in for the services on the internet.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v16H4z"/></svg>`;
+  const url = "https://thumb.wikimedia.org/flag.svg";
+  await page.route("**/api/v1/icon-search?*", (route) =>
+    route.fulfill({ json: {
+      symbols: [{ title: "sword", svg }],
+      games: null,
+      pictures: [{ title: "flag", url }, { title: "broken", url: `${url}?broken` }],
+    } }));
+  await page.route("**/api/v1/icon-search/picture?*", (route) =>
+    route.request().url().includes("broken")
+      ? route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "" } } })
+      : route.fulfill({ contentType: "image/svg+xml", body: svg }));
+
+  await login(page, "Chef");
+  await open(page, "Channels");
+  const dialog = page.getByRole("dialog");
+  const lobby = page.getByRole("row", { name: /Lobby/ });
+  const start = () => lobby.getByRole("button", { name: "Icon" }).click();
+  const image = lobby.locator("img");
+  /// Red, green, blue and opacity of one pixel of the icon in the list.
+  const pixel = (x: number, y: number) => image.evaluate(async (img: HTMLImageElement, [x, y]) => {
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(img, 0, 0);
+    return [canvas.width, canvas.height, ...context.getImageData(x!, y!, 1, 1).data];
+  }, [x, y]);
+
+  await start();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Choose a picture first.");
+  await expect(dialog.getByLabel("Search for pictures")).toHaveValue("Lobby");
+  await dialog.getByLabel("Search for pictures").fill("sword & shield");
+  await expect(dialog.getByRole("link", { name: "Search in Google Images" }))
+    .toHaveAttribute("href", "https://www.google.com/search?udm=2&q=sword%20%26%20shield");
+  await dialog.getByLabel("Search for pictures").press("Enter");
+  await expect(dialog.getByRole("group", { name: "Games" })).toContainText("does not answer");
+  await expect(dialog.getByRole("button", { name: "broken" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "flag" }).click();
+  await expect(dialog.getByLabel("Zoom")).toBeVisible();
+  await dialog.getByRole("button", { name: "sword" }).click();
+  await dialog.getByLabel("Color of symbols").fill("#ff0000");
+  await expect(dialog.getByLabel("Zoom")).toBeVisible();
+  await picture(page, "5-icon");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(image).toBeVisible();
+  expect(await pixel(32, 32)).toEqual([64, 64, 255, 0, 0, 255]);
+  expect((await pixel(2, 2))[5]).toBe(0);
+
+  // A wide picture, red on the left and blue on the right: the middle is taken, and moving it to
+  // the right shows more of the left.
+  const wide = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 300;
+    canvas.height = 100;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#ff0000";
+    context.fillRect(0, 0, 150, 100);
+    context.fillStyle = "#0000ff";
+    context.fillRect(150, 0, 150, 100);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  await start();
+  await dialog.getByLabel("Own picture").setInputFiles({
+    name: "wide.png", mimeType: "image/png", buffer: Buffer.from(wide, "base64"),
+  });
+  await expect(dialog.getByLabel("Zoom")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => pixel(5, 32)).toEqual([64, 64, 255, 0, 0, 255]);
+  expect(await pixel(58, 32)).toEqual([64, 64, 0, 0, 255, 255]);
+
+  // Copied elsewhere, such as in Google Images.
+  const paste = (kind: string, content: string) => page.evaluate(([kind, content]) => {
+    const data = new DataTransfer();
+    if (kind === "text/plain") data.setData(kind, content!);
+    else data.items.add(new File([Uint8Array.from(atob(content!), (c) => c.charCodeAt(0))], "image.png", { type: kind }));
+    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [kind, content]);
+  await start();
+  await paste("text/plain", "https://example.org/picture.png");
+  await expect(dialog.getByRole("alert")).toContainText("Copy the picture itself, not its address.");
+  await paste("image/png", btoa("no picture"));
+  await expect(dialog.getByRole("alert")).toContainText("no picture the browser can read");
+  await paste("image/png", wide);
+  const cutter = dialog.getByRole("img", { name: "What is in the icon" });
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await cutter.focus();
+  for (let i = 0; i < 60; i++) await cutter.press("ArrowRight");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => pixel(58, 32)).toEqual([64, 64, 255, 0, 0, 255]);
+  await picture(page, "5-channels-with-icons");
+
+  // Other pages show it as well.
+  await open(page, "Overview");
+  await expect(page.locator(".channel-icon")).toHaveCount(1);
+  await open(page, "Channels");
+  await start();
+  await dialog.getByRole("button", { name: "Remove icon" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(image).toHaveCount(0);
+  await open(page, "Audit log");
+  await expect(page.getByRole("row", { name: "Channel icon removed" })).toContainText("Lobby");
+});
+
 test("the server protects the page", async ({ request }) => {
   const page = await request.get(`${address}admin/`);
   const policy = page.headers()["content-security-policy"];
@@ -580,5 +691,11 @@ test.describe("in German, on a phone, in the dark", () => {
       }
       await picture(page, `9-${name}`);
     }
+    await open(page, "Channels");
+    await page.getByRole("button", { name: "Icon", exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("In Google Bilder suchen");
+    expect(await dialog.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
+    await picture(page, "9-Icon");
   });
 });

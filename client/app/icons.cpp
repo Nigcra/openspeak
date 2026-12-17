@@ -40,6 +40,20 @@ QIcon icon(const QString& name, const QColor& color) {
     return result;
 }
 
+QIcon pictureIcon(const QImage& picture, bool faded) {
+    QPixmap pixmap{picture.size()};
+    pixmap.fill(Qt::transparent);
+    QPainter painter{&pixmap};
+    if (faded)
+        painter.setOpacity(0.4);
+    painter.drawImage(0, 0, picture);
+    painter.end();
+    QIcon result{pixmap};
+    // Otherwise it would be tinted where the entry is selected.
+    result.addPixmap(pixmap, QIcon::Selected);
+    return result;
+}
+
 QColor speakingColor() { return darkBackground() ? QColor{0x3d, 0xd6, 0x8c} : QColor{0x0b, 0x7a, 0x4b}; }
 QColor whisperColor() { return darkBackground() ? QColor{0xc4, 0xa7, 0xff} : QColor{0x6d, 0x3f, 0xc4}; }
 QColor cautionColor() { return darkBackground() ? QColor{0xf2, 0xc1, 0x4e} : QColor{0x8a, 0x5a, 0x00}; }

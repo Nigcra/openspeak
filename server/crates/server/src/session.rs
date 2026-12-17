@@ -1,5 +1,6 @@
 //! One client connection, from the WebSocket handshake to the goodbye.
 
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -136,6 +137,7 @@ async fn read(
     replies: &mpsc::WeakSender<ServerMessage>,
 ) {
     let mut paid_until = std::time::Instant::now();
+    let mut sent_icons = HashSet::new();
     while let Some(frame) = next_frame(stream).await {
         // The sound of bots comes many times a second, and is limited by the media part.
         let sound = bot && matches!(frame, Frame::Binary(_));
@@ -173,6 +175,22 @@ async fn read(
             }
             // Answered right here, so that the time measured is that of the line.
             Ok(ClientMessage::Ping { id: ping }) => Err(ServerMessage::Pong { id: ping }),
+            Ok(ClientMessage::GetChannelIcons { icons }) => {
+                let Some(outbox) = replies.upgrade() else { return };
+                for icon in icons {
+                    // Each only once, so that asking again and again costs nothing.
+                    if sent_icons.contains(&icon) {
+                        continue;
+                    }
+                    let Some(png) = server.icon(&icon).await else { continue };
+                    sent_icons.insert(icon.clone());
+                    // Waits while the line is busy, as many together would fill the outbox.
+                    if outbox.send(ServerMessage::ChannelIcon { icon, png }).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(())
+            }
             Ok(message) => handle(message, server, id).await.map_err(refused),
             Err(e) => Err(decode_error(&e)),
         };
@@ -190,7 +208,8 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
         ClientMessage::Hello { .. } | ClientMessage::MediaOffer { .. } => {
             Err(refuse(ErrorCode::BadMessage, "already logged in"))
         }
-        ClientMessage::Ping { .. } => Ok(()), // Answered by the caller.
+        // Answered by the caller.
+        ClientMessage::Ping { .. } | ClientMessage::GetChannelIcons { .. } => Ok(()),
         ClientMessage::Join { channel_id } => server.hub.join(id, channel_id),
         ClientMessage::SetState { muted, deafened, away } => {
             server.hub.set_state(id, muted, deafened, away);

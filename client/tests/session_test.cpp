@@ -130,6 +130,7 @@ TEST_CASE("nonsense from the server is reported, and the session goes on") {
         say(socket, "user_joined", R"({"user":5})");
         say(socket, "user_left", R"({"session_id":"Anna"})");
         say(socket, "channel_removed", "[]");
+        say(socket, "channel_icon", R"({"icon":"x"})");
         say(socket, "something_new", "{}");
         say(socket, "welcome", kWelcome);
     }};
@@ -137,7 +138,7 @@ TEST_CASE("nonsense from the server is reported, and the session goes on") {
     Recorder recorder;
     Session session{to(server), engine, recorder};
     // A second welcome is ignored for the voice connection, but the state is the server's.
-    CHECK(recorder.waitFor([&] { return recorder.welcomes == 2 && recorder.errors.size() == 6; }));
+    CHECK(recorder.waitFor([&] { return recorder.welcomes == 2 && recorder.errors.size() == 7; }));
     CHECK(!recorder.closed);
 }
 

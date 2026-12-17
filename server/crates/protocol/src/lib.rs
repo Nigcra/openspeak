@@ -253,6 +253,10 @@ pub enum ClientMessage {
         session_id: SessionId,
         muted: bool,
     },
+    /// Asks for the pictures of icons, each answered with `ChannelIcon` once per connection.
+    GetChannelIcons {
+        icons: Vec<String>,
+    },
 }
 
 /// A profile's key for one server, and its signature of [`login_message`].
@@ -428,6 +432,12 @@ pub enum ServerMessage {
     ChannelRemoved {
         channel_id: ChannelId,
     },
+    ChannelIcon {
+        /// As in [`Channel::icon`].
+        icon: String,
+        /// A PNG of 64 x 64 pixels in Base64.
+        png: String,
+    },
     /// What the receiver may do. Sent after `Welcome` and after every change.
     Permissions {
         server: Vec<Permission>,
@@ -456,6 +466,9 @@ pub struct Channel {
     /// Where users who are away are moved to. At most one channel has it.
     #[serde(default)]
     pub afk: bool,
+    /// Names its picture: the SHA-256 of the file in hexadecimal. See `GetChannelIcons`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// A STUN server, and a TURN relay if `username` is given. Credentials expire after some hours.

@@ -81,6 +81,8 @@ public:
     const User* self() const;
 
     void join(std::uint32_t channelId);
+    /// The picture of a channel, null without one or until it has arrived.
+    QImage iconOf(const Channel& channel) const { return icons_.value(QByteArray::fromStdString(channel.icon)); }
     bool muted() const { return muted_; }
     bool deafened() const { return deafened_; }
     void setMuted(bool muted);
@@ -196,6 +198,8 @@ Q_SIGNALS:
     void stateChanged();
     /// Users or channels are different from before.
     void serverChanged();
+    /// The picture of a channel has arrived.
+    void iconsChanged();
     void whisperChanged();
     /// Sharing has started or ended, or somebody else is watching.
     void sharingChanged();
@@ -239,6 +243,9 @@ private:
     void sendWhisper();
     void checkWhisper();
     void checkWatching();
+    /// Asks for the pictures of channels that we do not have yet.
+    void requestIcons();
+    void onChannelIcon(const std::string& icon, const std::string& png);
     void endSharing();
     void endCamera();
     void applyScreenVolume(const User& user);
@@ -268,6 +275,8 @@ private:
     bool deafened_ = false;
     bool away_ = false;
     QHash<QString, int> volumes_;
+    QHash<QByteArray, QImage> icons_;  ///< By Channel::icon.
+    std::set<std::string> requestedIcons_;  ///< In this session.
     std::set<std::uint32_t> whisperUsers_;
     std::set<std::uint32_t> whisperChannels_;
 

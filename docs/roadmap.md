@@ -37,6 +37,8 @@ The order puts technical risk first. Each step should leave something usable.
    All of these are done in 0.1.1.
    In 0.1.2: sharing the sound of a screen, with a volume for each screen while watching (done).
 
+   After 0.1.15: icons for channels, found in the web interface without an account (done).
+
    In 0.1.3: encoding screens in H.264 on the graphics card (NVIDIA, AMD, Intel) through Media
    Foundation, with VP9 on the processor when that is not possible or somebody watching cannot
    show H.264 (done, not yet tried on real graphics cards). Then: handing pictures to the graphics

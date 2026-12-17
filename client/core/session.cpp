@@ -53,9 +53,11 @@ User parseUser(const json& j) {
 }
 
 Channel parseChannel(const json& j) {
-    Channel channel{j.at("name"), j.value("temporary", false), std::nullopt, j.value("afk", false)};
+    Channel channel{j.at("name"), j.value("temporary", false), std::nullopt, j.value("afk", false), {}};
     if (const auto parent = j.find("parent_id"); parent != j.end() && !parent->is_null())
         channel.parentId = parent->get<std::uint32_t>();
+    if (const auto icon = j.find("icon"); icon != j.end() && icon->is_string())
+        channel.icon = *icon;
     return channel;
 }
 
@@ -470,6 +472,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             changeServer([&] { state.channels[channel.at("id")] = parseChannel(channel); });
         } else if (type == "channel_removed") {
             changeServer([&] { state.channels.erase(data.at("channel_id").get<std::uint32_t>()); });
+        } else if (type == "channel_icon") {
+            const std::string icon = data.at("icon"), png = data.at("png");
+            notify([&](auto& l) { l.onChannelIcon(icon, png); });
         } else if (type == "permissions") {
             Permissions permissions;
             permissions.server = data.at("server").get<std::set<std::string>>();
@@ -748,6 +753,16 @@ Session::~Session() { impl_->stop(); }
 std::string Session::certificate() const {
     const std::lock_guard lock{impl_->listenerMutex};
     return impl_->shownCertificate;
+}
+
+void Session::requestIcons(const std::vector<std::string>& icons) {
+    // Servers take messages of at most 64 KB.
+    constexpr std::size_t kAtOnce = 200;
+    for (std::size_t i = 0; i < icons.size(); i += kAtOnce) {
+        const auto begin = icons.begin() + static_cast<std::ptrdiff_t>(i);
+        const auto end = begin + static_cast<std::ptrdiff_t>(std::min(kAtOnce, icons.size() - i));
+        impl_->send("get_channel_icons", {{"icons", std::vector<std::string>(begin, end)}});
+    }
 }
 
 void Session::ping() {

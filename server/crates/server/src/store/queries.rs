@@ -1,9 +1,12 @@
 // Queries for both databases: included once for PostgreSQL and once for SQLite, each with its
 // own `Conn` and the constants for what is written differently.
 
+/// Id, name, whether it inherits, parent, whether it is for those who are away, icon.
+type ChannelRow = (i32, String, bool, Option<i32>, bool, Option<String>);
+
 pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
-    let channels: Vec<(i32, String, bool, Option<i32>, bool)> =
-        sqlx::query_as("SELECT id, name, inherit, parent_id, afk FROM channel")
+    let channels: Vec<ChannelRow> =
+        sqlx::query_as("SELECT id, name, inherit, parent_id, afk, icon FROM channel")
             .fetch_all(&mut *db)
             .await?;
     let groups: Vec<(i32, String)> =
@@ -72,9 +75,9 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
     Ok(Access {
         channels: channels
             .into_iter()
-            .map(|(id, name, inherit, parent, afk)| {
+            .map(|(id, name, inherit, parent, afk, icon)| {
                 let parent = parent.map(i32::cast_unsigned);
-                (id.cast_unsigned(), StoredChannel { name, inherit, parent, afk })
+                (id.cast_unsigned(), StoredChannel { name, inherit, parent, afk, icon })
             })
             .collect(),
         groups: groups.into_iter().map(|(id, name)| (id.cast_unsigned(), name)).collect(),
@@ -366,6 +369,15 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
                 .bind(channel_id.cast_signed())
                 .bind(*afk)
         }
+        Change::SetIcon { channel_id, png } => {
+            let hash = match png {
+                Some(png) => Some(put_icon(&mut *db, png).await?),
+                None => None,
+            };
+            sqlx::query("UPDATE channel SET icon = $2 WHERE id = $1")
+                .bind(channel_id.cast_signed())
+                .bind(hash)
+        }
         Change::SetParent { channel_id, parent_id } => {
             sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")
                 .bind(channel_id.cast_signed())
@@ -411,8 +423,16 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             .bind(*allow)
         }
     };
-    if query.execute(db).await?.rows_affected() == 0 {
+    if query.execute(&mut *db).await?.rows_affected() == 0 {
         return Err(NOT_FOUND);
+    }
+    if matches!(change, Change::SetIcon { .. } | Change::DeleteChannel { .. }) {
+        sqlx::query(
+            "DELETE FROM channel_icon
+             WHERE hash NOT IN (SELECT icon FROM channel WHERE icon IS NOT NULL)",
+        )
+        .execute(db)
+        .await?;
     }
     Ok(None)
 }
@@ -488,6 +508,24 @@ pub(super) async fn totp_secret(
         .fetch_optional(db)
         .await?;
     Ok(secret.flatten())
+}
+
+/// Keeps a picture, once however many channels have it, and returns its hash.
+async fn put_icon(db: &mut Conn, png: &[u8]) -> Result<String, sqlx::Error> {
+    let hash = icon::hash(png);
+    sqlx::query("INSERT INTO channel_icon (hash, png) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(&hash)
+        .bind(png)
+        .execute(db)
+        .await?;
+    Ok(hash)
+}
+
+pub(super) async fn icon(db: &mut Conn, hash: &str) -> Result<Option<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT png FROM channel_icon WHERE hash = $1")
+        .bind(hash)
+        .fetch_optional(db)
+        .await
 }
 
 pub(super) async fn audit_log(
@@ -640,10 +678,16 @@ pub(super) async fn backup(db: &mut Conn) -> Result<Backup, sqlx::Error> {
             .await?
             .into_iter()
             .collect();
-    let channels: Vec<(i32, String, bool, Option<i32>, bool)> =
-        sqlx::query_as("SELECT id, name, inherit, parent_id, afk FROM channel ORDER BY id")
+    let channels: Vec<ChannelRow> =
+        sqlx::query_as("SELECT id, name, inherit, parent_id, afk, icon FROM channel ORDER BY id")
             .fetch_all(&mut *db)
             .await?;
+    let icons: BTreeMap<String, Vec<u8>> =
+        sqlx::query_as("SELECT hash, png FROM channel_icon")
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
     type RuleRow = (Option<i32>, Option<i32>, Option<i32>, String, bool);
     let rules: Vec<RuleRow> = sqlx::query_as(
         "SELECT group_id, account_id, channel_id, permission, allow FROM permission_rule",
@@ -684,12 +728,13 @@ pub(super) async fn backup(db: &mut Conn) -> Result<Backup, sqlx::Error> {
             .collect(),
         channels: channels
             .into_iter()
-            .map(|(id, name, inherit, parent_id, afk)| BackupChannel {
+            .map(|(id, name, inherit, parent_id, afk, icon)| BackupChannel {
                 id,
                 name,
                 inherit,
                 parent_id,
                 afk,
+                icon: encode_bytes(icon.and_then(|hash| icons.get(&hash).cloned())),
             })
             .collect(),
         rules: rules
@@ -748,6 +793,7 @@ pub(super) async fn restore(
         "DELETE FROM account",
         "DELETE FROM user_group",
         "DELETE FROM channel",
+        "DELETE FROM channel_icon",
         "DELETE FROM audit_log",
         "DELETE FROM setting",
     ] {
@@ -800,6 +846,17 @@ pub(super) async fn restore(
             .bind(c.afk)
             .execute(&mut *db)
             .await?;
+        if let Some(png) = decode_bytes(c.icon.as_ref())? {
+            if !icon::valid(&png) {
+                return Err(refuse(ErrorCode::InvalidRequest, "the backup is damaged"));
+            }
+            let hash = put_icon(&mut *db, &png).await?;
+            sqlx::query("UPDATE channel SET icon = $2 WHERE id = $1")
+                .bind(c.id)
+                .bind(hash)
+                .execute(&mut *db)
+                .await?;
+        }
     }
     for c in backup.channels.iter().filter(|c| c.parent_id.is_some()) {
         sqlx::query("UPDATE channel SET parent_id = $2 WHERE id = $1")

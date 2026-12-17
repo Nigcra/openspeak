@@ -53,6 +53,7 @@ both!(
     nobody_can_raise_their_own_rights,
     subchannels_belong_to_the_channel_around_them,
     channels_survive_a_restart,
+    channels_have_icons,
     changes_by_the_command_line_reach_a_running_server,
     one_channel_is_for_those_who_are_away,
     new_databases_get_the_afk_channel,
@@ -687,6 +688,104 @@ async fn channels_survive_a_restart(kind: Kind) {
     };
     let names: Vec<_> = channels.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Lobby", "Play"]);
+    db.drop().await;
+}
+
+/// As much of a PNG file of 64 x 64 pixels as the server looks at, in Base64.
+fn icon(content: u8) -> String {
+    use base64::Engine;
+    let part = |kind: &[u8; 4], content: &[u8]| {
+        let length = u32::try_from(content.len()).unwrap().to_be_bytes();
+        [&length[..], kind, content, &[0; 4]].concat()
+    };
+    let header = [0, 0, 0, 64, 0, 0, 0, 64, 8, 6, 0, 0, 0];
+    let start = b"\x89PNG\r\n\x1a\n".to_vec();
+    let parts = [part(b"IHDR", &header), part(b"IDAT", &[content]), part(b"IEND", &[])].concat();
+    base64::engine::general_purpose::STANDARD.encode([start, parts].concat())
+}
+
+async fn channels_have_icons(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Nobody", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let nobody = Api::login(server, "Nobody").await;
+    let mut guest = Signaling::open(server).await;
+    guest.login("guest", None).await;
+
+    let path = format!("/channels/{TALK}/icon");
+    let (red, blue) = (json!({ "png": icon(1) }), json!({ "png": icon(2) }));
+    assert_eq!(nobody.err("PUT", &path, red.clone()).await, "permission_denied");
+    assert_eq!(nobody.err("DELETE", &path, Value::Null).await, "permission_denied");
+    for q in ["/icon-search?q=sword", "/icon-search/picture?url=https://thumb.wikimedia.org/a.png"]
+    {
+        assert_eq!(nobody.err("GET", q, Value::Null).await, "permission_denied");
+    }
+    let elsewhere = "/icon-search/picture?url=http://127.0.0.1/";
+    assert_eq!(api.err("GET", elsewhere, Value::Null).await, "invalid_request");
+    for bad in ["?", "", "PHN2Zy8+"] {
+        assert_eq!(api.err("PUT", &path, json!({ "png": bad })).await, "invalid_request");
+    }
+    assert_eq!(api.err("PUT", "/channels/99/icon", red.clone()).await, "not_found");
+
+    // Everybody learns its name and can then ask for it, but gets it only once.
+    let changed = |m| match m {
+        ServerMessage::ChannelChanged { channel } => Some(channel.icon),
+        _ => None,
+    };
+    api.ok("PUT", &path, red.clone()).await;
+    let first = guest.recv_until(changed).await.unwrap();
+    let ask = ClientMessage::GetChannelIcons {
+        icons: vec!["unknown".into(), first.clone(), first.clone()],
+    };
+    guest.send(&ask).await;
+    guest.send(&ask).await;
+    guest.send(&ClientMessage::Ping { id: 7 }).await;
+    let mut pictures = vec![];
+    guest
+        .recv_until(|m| match m {
+            ServerMessage::ChannelIcon { icon, png } => {
+                pictures.push((icon, png));
+                None
+            }
+            ServerMessage::Pong { id: 7 } => Some(()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(pictures, [(first.clone(), icon(1))]);
+
+    // Two channels with the same picture, of which one gets another.
+    api.ok("PUT", &format!("/channels/{LOBBY}/icon"), red).await;
+    api.ok("PUT", &path, blue).await;
+    let channels = api.get("/channels").await;
+    let second = channels[1]["icon"].as_str().unwrap().to_owned();
+    assert_eq!(channels[0]["icon"], json!(first));
+    assert_ne!(second, first);
+
+    // The backup takes them along, and the pictures in use are the only ones there.
+    let backup = api.get("/backup").await;
+    assert_eq!(backup["channels"][0]["icon"], json!(icon(1)));
+    assert_eq!(backup["channels"][1]["icon"], json!(icon(2)));
+    api.ok("DELETE", &path, Value::Null).await;
+    assert_eq!(api.get("/channels").await[1]["icon"], Value::Null);
+    let mut damaged = backup.clone();
+    damaged["channels"][0]["icon"] = json!("PHN2Zy8+");
+    assert_eq!(api.err("POST", "/restore", damaged).await, "invalid_request");
+    let log = api.get("/audit?limit=1").await;
+    assert_eq!(log[0]["action"], "set_icon");
+    assert_eq!(log[0]["target"], "Talk");
+    assert_eq!(log[0]["details"], json!({ "channel_id": TALK, "icon": false }));
+
+    api.ok("POST", "/restore", backup).await;
+    let again = db.open().await;
+    assert!(again.icon(&first).await.unwrap().is_some());
+    assert!(again.icon(&second).await.unwrap().is_some());
+    let delete = Change::DeleteChannel { channel_id: TALK };
+    again.change(Actor::Console, &delete).await.unwrap();
+    assert!(again.icon(&second).await.unwrap().is_none(), "nobody uses it any more");
+    assert!(again.icon(&first).await.unwrap().is_some());
     db.drop().await;
 }
 

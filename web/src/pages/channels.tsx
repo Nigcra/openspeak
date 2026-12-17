@@ -2,6 +2,7 @@ import { type Channel, type Me, call, useData } from "../api";
 import { indent, nested, pathOf, subtree } from "../channels";
 import { t } from "../i18n";
 import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { ChannelIcon, IconDialog } from "./channel_icon";
 
 export function Channels({ me }: { me: Me }) {
   const channels = useData<Channel[]>("/channels");
@@ -72,6 +73,9 @@ export function Channels({ me }: { me: Me }) {
       </Dialog>,
     );
   };
+
+  const chooseIcon = (channel: Channel) =>
+    show(<IconDialog channel={channel} onClose={close} onSaved={reload} />);
 
   const setAfk = async (channel: Channel, afk: boolean) => {
     await call("PATCH", `/channels/${channel.id}`, { afk });
@@ -145,6 +149,7 @@ export function Channels({ me }: { me: Me }) {
                 {nested(channels).map(({ channel, depth }) => (
                   <tr key={channel.id}>
                     <th scope="row" className="nested" style={indent(depth)}>
+                      <ChannelIcon icon={channel.icon} />
                       {channel.name}
                       {channel === channels[0] && <span className="tag">{t("Users arrive here")}</span>}
                       {channel.afk && <span className="tag">{t("People who are away go here")}</span>}
@@ -182,6 +187,7 @@ export function Channels({ me }: { me: Me }) {
                         <>
                           <button onClick={() => create(channel)}>{t("New subchannel")}</button>
                           <button onClick={() => rename(channel)}>{t("Rename")}</button>
+                          <button onClick={() => chooseIcon(channel)}>{t("Icon")}</button>
                           {channel !== channels[0] && (
                             <button disabled={busy} onClick={() => void run(() => setAfk(channel, !channel.afk))}>
                               {channel.afk ? t("Stop using for people who are away") : t("Use for people who are away")}
