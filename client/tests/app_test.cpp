@@ -1493,6 +1493,32 @@ private Q_SLOTS:
             return red(right, bottom) && (last.width() > last.height()) == upright;
         };
         QTRY_VERIFY(shows(false, false, true));
+
+        // The own picture in the window of the cameras looks as the others see it, not like a mirror.
+        a.showCameras();
+        auto* meeting = a.meetingWindow();
+        QVERIFY(meeting);
+        const auto drawnRed = [&](bool right) {
+            const auto tiles = meeting->tiles();
+            if (tiles.size() != 1 || last.isNull())
+                return false;
+            const auto size = last.size().scaled(tiles[0].size(), Qt::KeepAspectRatio);
+            const QRect target{tiles[0].topLeft() + QPoint{(tiles[0].width() - size.width()) / 2,
+                                                           (tiles[0].height() - size.height()) / 2},
+                               size};
+            const auto shot = meeting->grab().toImage();
+            const auto ratio = shot.devicePixelRatio();
+            const QPoint at = right ? target.topRight() + QPoint{-8, 8} : target.topLeft() + QPoint{8, 8};
+            const auto colour = shot.pixelColor(QPoint{qRound(at.x() * ratio), qRound(at.y() * ratio)});
+            return colour.red() > 200 && colour.green() < 60 && colour.blue() < 60;
+        };
+        QTRY_VERIFY(drawnRed(false) && !drawnRed(true));
+        a.mirrorCamera(true);
+        QTRY_VERIFY(drawnRed(true) && !drawnRed(false));
+        a.mirrorCamera(false);
+        QTRY_VERIFY(drawnRed(false));
+        meeting->close();
+
         a.turnCamera(1);
         last = {};
         QTRY_VERIFY(shows(true, false, false));

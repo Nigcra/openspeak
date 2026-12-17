@@ -216,7 +216,8 @@ void MeetingWindow::paintEvent(QPaintEvent*) {
         draw(rects[i], picture != pictures_.end() ? picture->second : QImage{}, nameIn(people_, shown_[i]), i > 0);
     }
     if (!own_.isNull() && i < rects.size())
-        draw(rects[i], own_.flipped(Qt::Horizontal), tr("You"), true);
+        // As the others see it, so that turning and mirroring look the same everywhere.
+        draw(rects[i], own_, tr("You"), true);
     // Those who do not fit any more.
     const auto hidden = static_cast<int>(people_.size() - shown_.size());
     if (hidden > 0) {
