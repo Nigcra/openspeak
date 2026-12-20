@@ -99,7 +99,17 @@ pub fn profile_key(nickname: &str) -> aws_lc_rs::signature::Ed25519KeyPair {
 
 impl Signaling {
     pub async fn open(server: SocketAddr) -> Self {
-        let ws = tokio_tungstenite::connect_async(format!("ws://{server}/ws")).await.unwrap().0;
+        Self::open_from(server, None).await
+    }
+
+    /// As if from another address, for a server that trusts this one as its proxy.
+    pub async fn open_from(server: SocketAddr, address: Option<&str>) -> Self {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{server}/ws").into_client_request().unwrap();
+        if let Some(address) = address {
+            request.headers_mut().insert("x-forwarded-for", address.parse().unwrap());
+        }
+        let ws = tokio_tungstenite::connect_async(request).await.unwrap().0;
         let mut this = Self { ws, nonce: String::new(), server_id: String::new(), h264: false };
         match this.recv().await {
             Some(ServerMessage::Challenge { nonce, server_id }) => {

@@ -200,6 +200,12 @@ pub enum Change {
         #[serde(rename = "enabled", serialize_with = "is_some")]
         secret: Option<Vec<u8>>,
     },
+    /// Only for the audit log: too many wrong codes came with the right password.
+    LockTwoFactor {
+        account_id: AccountId,
+        /// Where the last one came from.
+        ip: String,
+    },
     CreateBot {
         name: String,
         /// Of the key, which is shown only once.
@@ -1057,8 +1063,11 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         | Change::SetChannelRate { .. }
         | Change::SetMaxUsers { .. }
         | Change::SetMaxScreenKbps { .. }
-        | Change::SetScreenLimit { .. }
-        | Change::Restore { .. } => can(ManageServer),
+        | Change::SetScreenLimit { .. } => can(ManageServer),
+        // Replaces all permissions, and the file holds the secrets of every account.
+        Change::Restore { .. } => can(ManageServer) && can(ManagePermissions),
+        // Never somebody's own decision: the server notes it before anybody is logged in.
+        Change::LockTwoFactor { .. } => account.is_none(),
     }
 }
 
@@ -1086,6 +1095,7 @@ fn target(change: &Change, access: &Access) -> String {
         Change::SetScreenLimit { subject: Subject::Everyone, .. } => String::new(),
         Change::SetPassword { account_id, .. }
         | Change::SetTwoFactor { account_id, .. }
+        | Change::LockTwoFactor { account_id, .. }
         | Change::RenewBotKey { account_id, .. }
         | Change::SetDisabled { account_id, .. }
         | Change::DeleteAccount { account_id } => account_name(access, *account_id),

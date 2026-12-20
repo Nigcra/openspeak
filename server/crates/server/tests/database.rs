@@ -72,6 +72,7 @@ both!(
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
     administrators_can_add_a_code_from_an_app,
+    wrong_codes_lock_the_account_for_every_address,
 );
 
 struct Database {
@@ -1635,11 +1636,26 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
     }
     account(&store, "Admin", Some("Admin")).await;
     account(&store, "Mod", Some("Moderator")).await;
+    account(&store, "Host", None).await;
     let old_key = store.tls_identity().await.unwrap();
     // Asked again, it is the same one: kept in the database.
     assert_eq!(store.tls_identity().await.unwrap().certificate, old_key.certificate);
     let server = start_server_with(None, Some(store)).await;
     let api = Api::login(server, "Admin").await;
+    // Managing the server is not enough for backups, as they hold all secrets and permissions.
+    let host_id = u32::try_from(account_id(&api, "Host").await).unwrap();
+    let rule = |permission: &str, allow: Value| {
+        json!({ "subject": { "kind": "account", "id": host_id }, "channel_id": null,
+            "permission": permission, "allow": allow })
+    };
+    api.ok("PUT", "/rules", rule("manage_server", json!(true))).await;
+    let host = Api::login(server, "Host").await;
+    host.ok("PATCH", "/server", json!({ "max_users": 6 })).await;
+    assert_eq!(host.err("GET", "/backup", Value::Null).await, "permission_denied");
+    let fake = json!({ "openspeak_backup": 1, "accounts": [] });
+    assert_eq!(host.err("POST", "/restore", fake).await, "permission_denied");
+    api.ok("PUT", "/rules", rule("manage_permissions", json!(true))).await;
+    assert_eq!(host.get("/backup").await["openspeak_backup"], 1);
     let mut ws = Signaling::open(server).await;
     let old_server_id = ws.server_id.clone();
     let (me, users) = welcome_of(ws.login("Pia", None).await);
@@ -1791,6 +1807,44 @@ fn app_code_before(secret: &str) -> String {
     let secret = two_factor::decode(secret).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     two_factor::code_at(&secret, now.as_secs() - 30)
+}
+
+async fn wrong_codes_lock_the_account_for_every_address(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let secret = api.ok("POST", "/me/two-factor", Value::Null).await["secret"].clone();
+    let secret = secret.as_str().unwrap().to_owned();
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
+    api.ok("PUT", "/me/two-factor", body).await;
+
+    let anonymous = Api { server, token: String::new() };
+    let login = |code: &str| json!({ "name": "Admin", "password": PASSWORD, "code": code });
+    // A right one forgives the wrong ones before.
+    for _ in 0..4 {
+        assert_eq!(anonymous.err("POST", "/login", login("1")).await, "authentication_failed");
+    }
+    let right = login(&app_code(&secret, 0));
+    let token = anonymous.ok("POST", "/login", right).await["token"].as_str().unwrap().to_owned();
+    let api = Api { server, token };
+
+    for _ in 0..5 {
+        assert_eq!(anonymous.err("POST", "/login", login("1")).await, "authentication_failed");
+    }
+    // Fewer failures than an address may have, and now not even the right code counts.
+    let right = login(&app_code(&secret, 1));
+    assert_eq!(anonymous.err("POST", "/login", right).await, "too_many_attempts");
+    // Who is logged in stays so, and reads why.
+    let log = api.get("/audit").await;
+    let locked: Vec<_> =
+        log.as_array().unwrap().iter().filter(|e| e["action"] == "lock_two_factor").collect();
+    assert_eq!(locked.len(), 1, "{log}");
+    assert_eq!(locked[0]["target"], "Admin");
+    assert_eq!(locked[0]["actor_id"], Value::Null);
+    assert_eq!(locked[0]["details"]["ip"], "127.0.0.1");
+    db.drop().await;
 }
 
 async fn administrators_can_add_a_code_from_an_app(kind: Kind) {

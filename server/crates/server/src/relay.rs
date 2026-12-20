@@ -2,7 +2,7 @@
 //! public address, so that they can connect directly. If that fails, TURN relays their packets,
 //! which stay encrypted between the two clients: the server cannot read them and keeps nothing.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
@@ -113,8 +113,13 @@ impl RelayAddressGenerator for Ports {
         for _ in 0..count {
             let port = ports.start() + self.next.fetch_add(1, Ordering::Relaxed) % count;
             if let Ok(socket) = UdpSocket::bind((self.bind, port)).await {
-                let relays = (self.advertised, ports.clone());
-                let conn = Filtered { socket, relays, relayed: self.relayed.clone() };
+                let conn = Filtered {
+                    socket,
+                    advertised: self.advertised,
+                    local: reachable(self.bind),
+                    ports,
+                    relayed: self.relayed.clone(),
+                };
                 return Ok((Arc::new(conn), SocketAddr::new(self.advertised, port)));
             }
         }
@@ -122,76 +127,71 @@ impl RelayAddressGenerator for Ports {
     }
 }
 
-/// Relays only to other relays of this server and to public addresses. Otherwise anyone
-/// logged in could reach whatever listens on the server itself or in its local network.
+/// Relays only to other relays of this server: both sides of a transfer get one, so that is
+/// enough. Otherwise anyone logged in could reach whatever listens on the server itself or in
+/// its network, or send to the internet in its name.
+///
+/// Such packets stay on this machine. By the advertised address they would come back through a
+/// router or Docker, if at all, and then seem to come from there.
 struct Filtered {
     socket: UdpSocket,
-    relays: (IpAddr, RangeInclusive<u16>),
+    /// Where relays are as clients know them, and as they reach each other here.
+    advertised: IpAddr,
+    local: IpAddr,
+    ports: RangeInclusive<u16>,
     relayed: Arc<AtomicU64>,
 }
 
 impl Filtered {
-    fn allowed(&self, target: SocketAddr) -> bool {
-        let (ip, ports) = &self.relays;
-        (target.ip() == *ip && ports.contains(&target.port())) || public(target.ip())
+    /// Where to send what is meant for `target`, if that is a relay.
+    fn inside(&self, target: SocketAddr) -> Option<SocketAddr> {
+        let relay = target.ip().to_canonical() == self.advertised.to_canonical()
+            && self.ports.contains(&target.port());
+        relay.then(|| SocketAddr::new(self.local, target.port()))
+    }
+
+    /// The relay a packet came from, as clients know it.
+    fn outside(&self, source: SocketAddr) -> Option<SocketAddr> {
+        let relay = source.ip().to_canonical() == self.local.to_canonical()
+            && self.ports.contains(&source.port());
+        relay.then(|| SocketAddr::new(self.advertised, source.port()))
     }
 }
 
-fn public(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
-            !(ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || ip.is_multicast()
-                || ip.is_documentation()
-                // Shared address space of carriers, and 240/4.
-                || (a == 100 && (64..128).contains(&b))
-                || a >= 240
-                || a == 0)
-        }
-        IpAddr::V6(ip) => {
-            let first = ip.segments()[0];
-            !(ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || (first & 0xfe00) == 0xfc00 // unique local
-                || (first & 0xffc0) == 0xfe80) // link local
-        }
+/// How sockets bound to `bind` reach each other.
+fn reachable(bind: IpAddr) -> IpAddr {
+    match bind {
+        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
     }
 }
 
 #[async_trait]
 impl Conn for Filtered {
-    async fn connect(&self, addr: SocketAddr) -> webrtc_util::Result<()> {
-        if !self.allowed(addr) {
-            return Err(webrtc_util::Error::Other("not allowed to relay there".into()));
-        }
-        Conn::connect(&self.socket, addr).await
+    /// The TURN server only uses `recv_from` and `send_to`, as a relay has many peers.
+    async fn connect(&self, _addr: SocketAddr) -> webrtc_util::Result<()> {
+        Err(webrtc_util::Error::Other("relays are not connected".into()))
     }
     async fn recv(&self, buf: &mut [u8]) -> webrtc_util::Result<usize> {
-        Conn::recv(&self.socket, buf).await
+        Ok(self.recv_from(buf).await?.0)
     }
     async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
-        Conn::recv_from(&self.socket, buf).await
-    }
-    async fn send(&self, buf: &[u8]) -> webrtc_util::Result<usize> {
-        match Conn::remote_addr(&self.socket) {
-            Some(addr) if self.allowed(addr) => {
-                self.relayed.fetch_add(buf.len() as u64, Ordering::Relaxed);
-                Conn::send(&self.socket, buf).await
+        loop {
+            let (size, source) = Conn::recv_from(&self.socket, buf).await?;
+            if let Some(source) = self.outside(source) {
+                return Ok((size, source));
             }
-            _ => Ok(buf.len()),
         }
+    }
+    async fn send(&self, _buf: &[u8]) -> webrtc_util::Result<usize> {
+        Err(webrtc_util::Error::Other("relays are not connected".into()))
     }
     async fn send_to(&self, buf: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
-        if !self.allowed(target) {
+        let Some(target) = self.inside(target) else {
             // Dropped like any lost packet.
             return Ok(buf.len());
-        }
+        };
         self.relayed.fetch_add(buf.len() as u64, Ordering::Relaxed);
         Conn::send_to(&self.socket, buf, target).await
     }
@@ -213,34 +213,60 @@ impl Conn for Filtered {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_relays_and_public_addresses_are_reached() {
-        let conn = |ip: &str, port| SocketAddr::new(ip.parse().unwrap(), port);
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        socket.set_nonblocking(true).unwrap();
-        let _rt = tokio::runtime::Builder::new_current_thread().enable_io().build().unwrap();
-        let _guard = _rt.enter();
+    fn ports(advertised: &str) -> Ports {
+        Ports {
+            bind: Ipv4Addr::UNSPECIFIED.into(),
+            advertised: advertised.parse().unwrap(),
+            next: AtomicU16::new(0),
+            ports: Some(39880..=39889),
+            relayed: Arc::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn relays_reach_each_other_by_an_address_this_machine_does_not_have() {
+        // As in a container, or behind a router.
+        let ports = ports("203.0.113.7");
+        let (a, a_addr) = ports.allocate_conn(true, 0).await.unwrap();
+        let (b, b_addr) = ports.allocate_conn(true, 0).await.unwrap();
+        assert_eq!(a_addr.ip(), ports.advertised);
+
+        // Somebody who is no relay is not heard.
+        let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        stranger.send_to(b"stranger", ("127.0.0.1", b_addr.port())).await.unwrap();
+
+        a.send_to(b"file", b_addr).await.unwrap();
+        let mut buf = [0; 32];
+        let received = tokio::time::timeout(Duration::from_secs(5), b.recv_from(&mut buf));
+        let (size, source) = received.await.unwrap().unwrap();
+        assert_eq!((&buf[..size], source), (&b"file"[..], a_addr));
+        assert_eq!(ports.relayed.load(Ordering::Relaxed), 4);
+    }
+
+    #[tokio::test]
+    async fn only_relays_are_reached() {
         let filtered = Filtered {
-            socket: UdpSocket::from_std(socket).unwrap(),
-            relays: ("192.168.1.5".parse().unwrap(), 9880..=9889),
+            socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+            advertised: "192.168.1.5".parse().unwrap(),
+            local: Ipv4Addr::LOCALHOST.into(),
+            ports: 9880..=9889,
             relayed: Arc::default(),
         };
-        for (target, allowed) in [
-            (conn("192.168.1.5", 9885), true),
-            (conn("192.168.1.5", 22), false),
-            (conn("192.168.1.6", 9885), false),
-            (conn("127.0.0.1", 9885), false),
-            (conn("10.0.0.1", 53), false),
-            (conn("100.64.0.1", 53), false),
-            (conn("169.254.169.254", 80), false),
-            (conn("::1", 53), false),
-            (conn("::ffff:127.0.0.1", 53), false),
-            (conn("fd00::1", 53), false),
-            (conn("fe80::1", 53), false),
-            (conn("8.8.8.8", 53), true),
-            (conn("2001:4860:4860::8888", 53), true),
+        let relay = "192.168.1.5:9885".parse().unwrap();
+        assert_eq!(filtered.inside(relay), Some("127.0.0.1:9885".parse().unwrap()));
+        for target in [
+            "192.168.1.5:22",
+            "192.168.1.6:9885",
+            "127.0.0.1:9885",
+            "10.0.0.1:53",
+            "169.254.169.254:80",
+            "8.8.8.8:53",
+            "8.8.8.8:9885",
+            "[64:ff9b::808:808]:53",
+            "[::ffff:127.0.0.1]:9885",
+            "[2001:4860:4860::8888]:53",
         ] {
-            assert_eq!(filtered.allowed(target), allowed, "{target}");
+            assert_eq!(filtered.inside(target.parse().unwrap()), None, "{target}");
         }
     }
 }

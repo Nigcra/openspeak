@@ -21,6 +21,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from websockets.asyncio.client import connect
 
@@ -306,7 +307,11 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(music.player.playing)
             self.assertEqual(await ask("!volume 50"), "Volume 50%")
             self.assertEqual(await ask("!play ../../Windows"), "Nothing called '../../Windows' in the music folder.")
-            self.assertEqual(await ask("!play file:///etc/passwd"), "Only http and https links.")
+            # Links only if whoever runs the bot allows them, and never to files.
+            self.assertEqual(await ask("!play http://192.168.1.1/"),
+                             "Links are turned off here, only files from the music folder.")
+            with mock.patch.object(sys.modules["music"], "LINKS", True):
+                self.assertEqual(await ask("!play file:///etc/passwd"), "Only http and https links.")
             await anna.say(lobby, "!pause")
             self.assertEqual(await ask("!queue"), "Now: Alpha (paused)\n1. Beta")
             await anna.say(lobby, "!resume")

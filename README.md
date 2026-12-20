@@ -145,7 +145,9 @@ Anyone who reaches the server can then join as a guest. To make it private, add
   goes on to `https`.
 - With a certificate of an authority, such as Let's Encrypt, use `--tls-cert cert.pem --tls-key
   key.pem`: clients then trust it without asking. Behind a reverse proxy that encrypts,
-  `--no-tls`. Clients only connect without encryption on the same computer, and clients older
+  `--no-tls` together with `--trusted-proxy <address of the proxy>`: without it, everybody seems to
+  come from the proxy, and limits for logins and bans do not work. The proxy has to pass on the
+  address of the client in `X-Forwarded-For`. Clients only connect without encryption on the same computer, and clients older
   than 0.1.6 are told to update.
 - A shared screen uses up to 12 Mbit/s, enough for 1440p at 60 frames per second, and the
   server sends that to every watcher. The "Server" page of the web interface changes the limit
@@ -156,7 +158,7 @@ Anyone who reaches the server can then join as a guest. To make it private, add
   and `--afk-channel ""` none. With a database it is chosen in the web interface instead.
 - The server can hear and see everything it forwards; there is no end-to-end encryption.
 - `/healthz` is reachable without a password. `/metrics` answers only on the server's own
-  machine, unless `--metrics-token` lets Prometheus in from elsewhere; see
+  machine, and not through a proxy, unless `--metrics-token` lets Prometheus in from elsewhere; see
   [docs/monitoring.md](docs/monitoring.md).
 - The desktop client writes what it does into `%LOCALAPPDATA%\OpenSpeak\logs`, without chat
   text or passwords, and a report there when it crashes. Settings → "Open log folder" shows it;
@@ -200,7 +202,7 @@ permissions work.
 
 The "Server" page downloads a backup: one JSON file with accounts, groups, permissions,
 channels, bans, bots and the audit log, but not who is connected. It holds the password hashes,
-so keep it where only you can read it. Restoring a file replaces all of that in one step:
+the keys of authenticator apps and the key of the certificate, so keep it where only you can read it. Restoring a file replaces all of that in one step:
 
 - The state before is saved first, as `openspeak-before-restore-<time>.json` next to the
   SQLite file.

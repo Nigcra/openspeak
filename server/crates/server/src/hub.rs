@@ -13,7 +13,7 @@ use openspeak_protocol::{
 };
 use tokio::sync::mpsc;
 
-use crate::access::{Access, Ban, Rate, StoredChannel};
+use crate::access::{Access, Ban, Rate, StoredChannel, ip_key};
 use crate::metrics::Counts;
 use crate::refusal::{DENIED, Refusal, refuse};
 use crate::relay::Relay;
@@ -26,6 +26,11 @@ const FIRST_TEMPORARY: ChannelId = 1 << 31;
 
 /// People and channels somebody may whisper to at once.
 const MAX_WHISPER_TARGETS: usize = 64;
+
+/// The last quarter of the places is not for addresses with this many connections, so that one
+/// person with a script cannot take them all. Not a limit for every address: a whole party may
+/// come through one router.
+const CROWD: usize = 5;
 
 /// Files somebody has offered and that can still be accepted or are being sent. The oldest one
 /// is withdrawn when there are more.
@@ -230,8 +235,25 @@ impl Hub {
                 "nicknames have 1 to 32 printable characters",
             ));
         }
-        if state.sessions.len() >= state.max_users(self.max_users) {
+        let max_users = state.max_users(self.max_users);
+        if state.sessions.len() >= max_users {
             return Err(refuse(ErrorCode::ServerFull, "the server is full"));
+        }
+        // Accounts with a password or a key were made by somebody in charge. This computer is
+        // not limited, as for logins.
+        let known = account.is_some_and(|a| !a.profile());
+        if !known
+            && state.sessions.len() >= max_users - max_users / 4
+            && !ip.to_canonical().is_loopback()
+        {
+            let address = ip_key(ip);
+            let same = state.sessions.values().filter(|s| ip_key(s.ip) == address).count();
+            if same >= CROWD {
+                return Err(refuse(
+                    ErrorCode::ServerFull,
+                    "the last places are not for addresses with many connections",
+                ));
+            }
         }
         let folded = nickname.to_lowercase();
         if state.sessions.values().any(|s| s.user.nickname.to_lowercase() == folded) {

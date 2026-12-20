@@ -48,7 +48,7 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | `manage_permissions` | | Groups, memberships, rules. Includes the ability to get any right |
 | `view_audit_log` | | Read the audit log |
 | `mute_users` | | Keep others from being heard until they leave, see below |
-| `manage_server` | | Change how many may connect at once, and make and restore backups |
+| `manage_server` | | Change the settings of the server. With `manage_permissions` also make and restore backups |
 
 ## How rules are combined
 
@@ -109,6 +109,8 @@ previous channel.
 - Kicking, banning, disabling or deleting somebody needs every server-wide permission that
   person has. Resetting a password needs their permissions in all channels as well.
 - Creating an account in a group needs `manage_permissions`, not only `manage_accounts`.
+- Backups need `manage_server` and `manage_permissions`: they hold the secrets of every account,
+  and restoring one replaces all permissions.
 - A change after which nobody could manage permissions any more is refused.
 - Whoever has access to the server machine can always repair things with
   `openspeak-server account`.
@@ -125,12 +127,13 @@ A ban holds the profile or account, whatever name the person uses, and nobody el
 address. Somebody who deletes their profile can come back as a new one; on servers that should
 not allow that, give the rights to speak and write only to groups, and put people into them.
 
-Behind a reverse proxy, set `--trusted-proxy`, so that the audit log shows the real addresses.
+Behind a reverse proxy, set `--trusted-proxy`, so that the audit log shows the real addresses and
+limits count for each of them.
 
 ## Audit log
 
 Every change to accounts, groups, rules, channels and bans is recorded in the same transaction
 that makes it, together with who did it: if it cannot be recorded, it does not happen. Kicks are
 recorded as well, temporary channels and moving users are not. Entries contain the addresses of
-banned people, but never passwords, bot keys or their hashes. They are kept until somebody deletes them
+banned people, and the one wrong codes of an authenticator app came from, but never passwords, bot keys or their hashes. They are kept until somebody deletes them
 from the table `audit_log`.

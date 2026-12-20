@@ -14,6 +14,7 @@ function title({ action, details }: AuditEntry): string {
     renew_bot_key: "Bot key renewed",
     set_password: "Password changed",
     set_two_factor: details.enabled ? "Authenticator app set up" : "Authenticator app turned off",
+    lock_two_factor: "Locked for 15 minutes: too many wrong codes, with the right password",
     set_disabled: details.disabled ? "Account disabled" : "Account enabled",
     delete_account: "Account deleted",
     set_membership: details.member ? "Added to group" : "Removed from group",
@@ -63,6 +64,8 @@ function more({ action, details }: AuditEntry): string {
       const until = minutes ? durationText(minutes * 60) : t("Forever");
       return [until, details.ip, details.reason].filter(Boolean).join(", ");
     }
+    case "lock_two_factor":
+      return String(details.ip);
     case "kick":
       return String(details.reason);
     case "set_message_rate":
@@ -120,7 +123,9 @@ export function Audit() {
                         <td>
                           {entry.actor_id === null && entry.actor === "server console"
                             ? t("server console")
-                            : entry.actor}
+                            : entry.action === "lock_two_factor"
+                              ? t("somebody not logged in")
+                              : entry.actor}
                         </td>
                         <td>{title(entry)}</td>
                         <td>{entry.target}</td>

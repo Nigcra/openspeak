@@ -39,8 +39,8 @@ server restarts.
 | `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
 | `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000), `max_screen_kbps` (500 to 50000), `message_rate` or `channel_rate` (`{"count": 0 to 1000, "seconds": 1 to 3600}`, a count of 0 for no limit), one at a time | `manage_server` |
-| `GET /backup` | | `manage_server` |
-| `POST /restore` | a backup, as `GET /backup` gives it | `manage_server` |
+| `GET /backup` | | `manage_server` and `manage_permissions` |
+| `POST /restore` | a backup, as `GET /backup` gives it | `manage_server` and `manage_permissions` |
 | `POST /sessions/{id}/move` | `channel_id` | `move_users` where they are and where they go |
 | `POST /sessions/{id}/kick` | `reason` (optional) | `kick` |
 | `POST /sessions/{id}/ban` | `reason`, `minutes` (both optional) | `ban` |
@@ -99,8 +99,9 @@ server restarts.
   Creating a temporary channel counts as changing the channel. Beyond these, fixed limits
   disconnect a client that sends more than 200 messages of any kind in 10 seconds, or tells
   everybody about more than 20 changes (muted, away, sharing, camera) in 10 seconds. Each
-  address may log in 30 times a minute and bring 30 new profiles an hour; this computer is not
-  limited.
+  address may log in 30 times a minute and bring 100 new profiles an hour; this computer is not
+  limited. The last quarter of the places is only for addresses with fewer than 5 connections,
+  bots, and accounts with a password.
 - `screen-limit` lets the screens of an account or of a group's members use something else than
   `max_screen_kbps`. An account's own limit comes first, then the highest of its groups, then the
   server's. `GET /accounts` and `GET /groups` show it as `screen_kbps`, null if there is none.
@@ -116,7 +117,8 @@ server restarts.
   `otpauth://` `uri` and `qr`, the QR code of the URI as rows of booleans (true is dark) without
   the white border. Nothing is stored until `PUT /me/two-factor` confirms it with a code from
   the app and the password. Then `POST /login` without `code` answers 401 with
-  `two_factor_required`; each code works once. Turning it on or off ends all logins of the
+  `two_factor_required`; each code works once. After 5 wrong codes, from whatever addresses,
+  the account takes none for 15 minutes (`too_many_attempts`), which the audit log shows. Turning it on or off ends all logins of the
   account. `DELETE /accounts/{id}/two-factor` turns it off for somebody who lost their phone,
   not for oneself; on the server machine, `openspeak-server account reset-two-factor <name>`
   does the same. With an app, the account can no longer connect with its password in the

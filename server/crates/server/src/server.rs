@@ -31,8 +31,14 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 /// Logins over the WebSocket per address: everybody sees each one come and go, so connecting
 /// again and again would flood them. Enough for a crowd behind one router.
 const LOGIN_RATE: Rate = Rate { count: 30, seconds: 60 };
-/// New profiles per address, each of which is stored for good.
-const PROFILE_RATE: Rate = Rate { count: 30, seconds: 60 * 60 };
+/// New profiles per address, each of which is stored for good. A whole party may come for the
+/// first time through one router.
+const PROFILE_RATE: Rate = Rate { count: 100, seconds: 60 * 60 };
+/// Wrong codes from an authenticator app per account, whatever addresses they come from, and
+/// how long after the last one the account takes no more. Only who knows the password gets
+/// this far, so nobody else can lock somebody out.
+const MAX_WRONG_CODES: u32 = 5;
+const CODE_LOCK: Duration = Duration::from_secs(15 * 60);
 const TOKEN_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 /// Messages a bot may send through the HTTP API at once, and how long until one more is possible.
 const BOT_BURST: u32 = 10;
@@ -128,6 +134,8 @@ pub struct Server {
     /// The time step of the last code from an authenticator app each account used: a code
     /// somebody saw over a shoulder must not work a second time.
     used_codes: Mutex<HashMap<AccountId, u64>>,
+    /// When the last wrong code for each account came, and how many, see [`MAX_WRONG_CODES`].
+    wrong_codes: Mutex<HashMap<AccountId, (Instant, u32)>>,
     /// When each bot may write through the HTTP API again.
     bot_messages: Mutex<HashMap<AccountId, Instant>>,
     pub icon_search: IconSearch,
@@ -207,6 +215,7 @@ impl Server {
             new_profiles: Mutex::default(),
             tokens: Mutex::default(),
             used_codes: Mutex::default(),
+            wrong_codes: Mutex::default(),
             bot_messages: Mutex::default(),
             icon_search: IconSearch::default(),
         });
@@ -461,6 +470,8 @@ impl Server {
         ip: IpAddr,
     ) -> Result<(), Refusal> {
         let Some(secret) = self.store()?.totp_secret(account).await? else {
+            // Turned off in between, perhaps for a new phone.
+            self.wrong_codes().remove(&account);
             return Ok(());
         };
         let Some(code) = code.filter(|c| !c.trim().is_empty()) else {
@@ -468,18 +479,47 @@ impl Server {
             return Err(refuse(ErrorCode::TwoFactorRequired, message));
         };
         self.check_attempts(ip)?;
-        self.count_failure(ip);
-        let wrong = || refuse(ErrorCode::AuthenticationFailed, "wrong code");
-        let step = two_factor::check(&secret, code).ok_or_else(wrong)?;
-        {
-            let mut used = self.used_codes.lock().unwrap_or_else(PoisonError::into_inner);
-            if used.get(&account).is_some_and(|last| step <= *last) {
-                return Err(wrong());
+        // Counted in advance, like passwords.
+        let count = {
+            let mut wrong = self.wrong_codes();
+            wrong.retain(|_, (last, _)| last.elapsed() < CODE_LOCK);
+            let (last, count) = wrong.entry(account).or_insert((Instant::now(), 0));
+            if *count >= MAX_WRONG_CODES {
+                return Err(refuse(
+                    ErrorCode::TooManyAttempts,
+                    "too many wrong codes for this account, try again in 15 minutes",
+                ));
             }
-            used.insert(account, step);
+            *last = Instant::now();
+            *count += 1;
+            *count
+        };
+        self.count_failure(ip);
+        if !self.use_code(account, &secret, code) {
+            if count == MAX_WRONG_CODES {
+                warn!(account, %ip, "too many wrong codes from an authenticator app");
+                // Somebody knows the password, which the owner should hear about.
+                let change = Change::LockTwoFactor { account_id: account, ip: ip_key(ip) };
+                if let Err(e) = self.change(Actor::Guest, change).await {
+                    error!("cannot record the wrong codes: {}", e.message);
+                }
+            }
+            return Err(refuse(ErrorCode::AuthenticationFailed, "wrong code"));
         }
+        self.wrong_codes().remove(&account);
         self.forgive(ip);
         Ok(())
+    }
+
+    /// Whether the code is right and was not used before.
+    fn use_code(&self, account: AccountId, secret: &[u8], code: &str) -> bool {
+        let Some(step) = two_factor::check(secret, code) else { return false };
+        let mut used = self.used_codes.lock().unwrap_or_else(PoisonError::into_inner);
+        if used.get(&account).is_some_and(|last| step <= *last) {
+            return false;
+        }
+        used.insert(account, step);
+        true
     }
 
     pub async fn kick(&self, by: SessionId, id: SessionId, reason: &str) -> Result<(), Refusal> {
@@ -651,6 +691,10 @@ impl Server {
 
     fn failures(&self) -> MutexGuard<'_, HashMap<String, (Instant, u32)>> {
         self.failures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wrong_codes(&self) -> MutexGuard<'_, HashMap<AccountId, (Instant, u32)>> {
+        self.wrong_codes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn tokens(&self) -> MutexGuard<'_, HashMap<String, Token>> {

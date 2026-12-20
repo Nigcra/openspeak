@@ -1,14 +1,16 @@
-"""Plays music in its channel, from a folder and from web streams such as radio.
+"""Plays music in its channel, from a folder and, if allowed, from web streams such as radio.
 
     OPENSPEAK_ADDRESS=voice.example.org:9870 OPENSPEAK_BOT_KEY=osbot_… \\
     OPENSPEAK_MUSIC=/home/me/Music python music.py
 
-    !play <part of a file name>   or   !play https://…   adds to the queue
+    !play <part of a file name>   adds to the queue
     !queue   !skip   !pause   !resume   !stop   !volume 50
 
 Needs ffmpeg, and the permissions to speak and write in its channel; OPENSPEAK_CHANNEL names
 the channel to wait in. Only files in the music folder can be played, so that nobody can make
-the bot read anything else. Play only what you are allowed to play to others.
+the bot read anything else. OPENSPEAK_MUSIC_LINKS=1 also allows !play https://…, such as radio.
+Then everybody in the channel can make this computer open any address, also of devices in its
+own network. Play only what you are allowed to play to others.
 """
 
 import asyncio
@@ -25,6 +27,7 @@ bot = Bot(os.environ["OPENSPEAK_ADDRESS"], key=os.environ["OPENSPEAK_BOT_KEY"],
 FOLDER = Path(os.environ.get("OPENSPEAK_MUSIC", "music")).resolve()
 SOUNDS = {".mp3", ".ogg", ".opus", ".flac", ".wav", ".m4a", ".aac", ".wma"}
 MAX_QUEUE = 50
+LINKS = os.environ.get("OPENSPEAK_MUSIC_LINKS") == "1"
 
 queue: list[tuple[str, str]] = []  # (what to play, how to call it)
 now_playing: str | None = None
@@ -76,12 +79,16 @@ async def go_to_channel():
 @bot.command("play")
 async def play(message, arguments):
     if not arguments:
-        await message.reply("What? !play <part of a file name> or !play https://…")
+        links = " or !play https://…" if LINKS else ""
+        await message.reply(f"What? !play <part of a file name>{links}")
         return
     if len(queue) >= MAX_QUEUE:
         await message.reply("The queue is full.")
         return
     if "://" in arguments:
+        if not LINKS:
+            await message.reply("Links are turned off here, only files from the music folder.")
+            return
         if not arguments.lower().startswith(("http://", "https://")):
             await message.reply("Only http and https links.")
             return

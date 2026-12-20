@@ -33,7 +33,7 @@ export const permissionTexts: Record<Permission, Text> = {
   manage_permissions: "Manage groups and permissions",
   view_audit_log: "Read the audit log",
   mute_users: "Mute others",
-  manage_server: "Change server settings and make backups",
+  manage_server: "Change server settings",
 };
 
 // Subjects as values of a select element: "everyone", "group:1" or "account:1".

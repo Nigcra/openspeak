@@ -383,6 +383,13 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    // Also on this machine alone, as that is where a proxy next to the server connects.
+    if args.no_tls && args.trusted_proxy.is_none() {
+        warn!(
+            "--no-tls without --trusted-proxy: behind a proxy, everybody seems to come from its \
+             address, so limits for logins and bans do not work; pass the address of the proxy"
+        );
+    }
     if !ip.is_loopback() {
         if args.no_tls {
             warn!("--no-tls: clients only connect if a proxy in front encrypts the connections");

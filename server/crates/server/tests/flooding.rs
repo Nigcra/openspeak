@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Client, LOBBY, Signaling, start_server};
+use common::{Client, LOBBY, Signaling, start_server, start_server_config};
 use openspeak_protocol::{ClientMessage, ErrorCode, ServerMessage};
 
 /// Reads until the server closes the connection; the last error is why.
@@ -100,4 +100,32 @@ async fn temporary_channels_count_as_changing_the_channel() {
     // Joining is limited the same way, as it was already used up.
     a.ws.send(&ClientMessage::Join { channel_id: LOBBY }).await;
     assert_eq!(a.ws.error().await, ErrorCode::TooManyChannelChanges);
+}
+
+#[tokio::test]
+async fn one_address_does_not_take_the_last_places() {
+    let server = start_server_config(None, None, |c| {
+        c.trusted_proxy = Some([127, 0, 0, 1].into());
+        c.max_users = 12;
+    })
+    .await;
+    let enter = async |name: String, address: &str| {
+        let mut ws = Signaling::open_from(server, Some(address)).await;
+        match ws.login(&name, None).await {
+            ServerMessage::Welcome { .. } => Ok(ws),
+            ServerMessage::Error { code, .. } => Err(code),
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut inside = vec![];
+    // Three quarters are for anybody, also for a party behind one router.
+    for n in 0..9 {
+        inside.push(enter(format!("script {n}"), "203.0.113.5").await.unwrap());
+    }
+    assert_eq!(enter("script 9".into(), "203.0.113.5").await.err(), Some(ErrorCode::ServerFull));
+    // The others still get in, as many as there are places.
+    for n in 0..3 {
+        inside.push(enter(format!("guest {n}"), "198.51.100.7").await.unwrap());
+    }
+    assert_eq!(enter("late".into(), "198.51.100.8").await.err(), Some(ErrorCode::ServerFull));
 }

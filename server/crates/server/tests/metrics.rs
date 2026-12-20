@@ -83,6 +83,12 @@ async fn others_need_the_token() {
     let elsewhere = "X-Forwarded-For: 203.0.113.5\r\n";
     assert_eq!(get_metrics(proxied, elsewhere).await.0, 401, "nobody else without a token");
 
+    // Also if nobody told the server about the proxy.
+    let server = start_server(None).await;
+    for header in [elsewhere, "X-Real-IP: 203.0.113.5\r\n", "Via: 1.1 proxy\r\n"] {
+        assert_eq!(get_metrics(server, header).await.0, 401, "{header}");
+    }
+
     let server = start_server_config(None, None, |c| c.metrics_token = Some("s3cret".into())).await;
     assert_eq!(get_metrics(server, "").await.0, 401, "with a token, even here");
     assert_eq!(get_metrics(server, "Authorization: Bearer wrong\r\n").await.0, 401);

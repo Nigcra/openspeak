@@ -249,7 +249,7 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
 The two clients try to reach each other directly first, which works in the same network and through
 most routers. If that fails, the data goes through the TURN relay of the server, still encrypted, so
 that the server cannot read it. A connection to the relay can only reach other relay addresses of
-the server and public addresses, never its own network.
+the server, so both clients need one; nothing is sent on to the internet or its own network.
 
 Accepting again starts a new attempt. Every recipient of a channel offer gets a connection of its
 own, so the sender uploads the file once for each of them.

@@ -292,6 +292,11 @@ const de = {
   // Errors of the server
   "wrong account name or password": "Kontoname oder Passwort ist falsch.",
   "wrong code": "Der Code ist falsch.",
+  "too many wrong codes for this account, try again in 15 minutes":
+    "Zu viele falsche Codes für dieses Konto. Versuche es in 15 Minuten noch einmal.",
+  "Locked for 15 minutes: too many wrong codes, with the right password":
+    "15 Minuten gesperrt: zu viele falsche Codes, mit dem richtigen Passwort",
+  "somebody not logged in": "jemand ohne Anmeldung",
   "wrong code; is the clock of the phone right?":
     "Der Code ist falsch. Geht die Uhr des Handys richtig?",
   "enter the code from your authenticator app": "Gib den Code aus deiner Authenticator-App ein.",
@@ -361,7 +366,7 @@ const de = {
   "Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.":
     "Ziehe Leute auf einen Channel, um sie zu verschieben, und Channels auf Channels, um sie hineinzulegen. Lege einen Channel hier ab, um ihn auf die oberste Ebene zu holen.",
   "Mute others": "Andere stummschalten",
-  "Change server settings and make backups": "Servereinstellungen ändern und Backups machen",
+  "Change server settings": "Servereinstellungen ändern",
   Muted: "Stummgeschaltet",
   "Allowed to speak again": "Darf wieder sprechen",
   "Most people at once changed": "Höchstzahl gleichzeitiger Leute geändert",
@@ -374,8 +379,8 @@ const de = {
     "Konten, Gruppen, Rechte, Channels, Sperren und das Protokoll werden durch die aus der Datei ersetzt. Alle Verbundenen werden kurz getrennt, und du musst dich neu anmelden. Der Stand davor wird in einer Datei neben der Datenbank aufbewahrt.",
   "Backup file": "Backup-Datei",
   Backup: "Backup",
-  "The file holds the password hashes of all accounts. Keep it where only you can read it.":
-    "Die Datei enthält die Passwort-Hashes aller Konten. Bewahre sie so auf, dass nur du sie lesen kannst.",
+  "The file holds everything secret about this server: the password hashes of all accounts, the keys of their authenticator apps and the key of the certificate. Whoever has it can pretend to be this server. Keep it where only you can read it, and do not send it to anybody.":
+    "Die Datei enthält alles Geheime dieses Servers: die Passwort-Hashes aller Konten, die Schlüssel ihrer Authenticator-Apps und den Schlüssel des Zertifikats. Wer sie hat, kann sich als dieser Server ausgeben. Bewahre sie so auf, dass nur du sie lesen kannst, und schick sie niemandem.",
   "Download backup": "Backup herunterladen",
   "Backup restored": "Backup wiederhergestellt",
   "Sharing screens was turned off when the server started.":

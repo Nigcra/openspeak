@@ -3,6 +3,22 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
+## Unveröffentlicht
+
+- **Sicherheit:** Nach fünf falschen Codes aus der Authenticator-App ist die Anmeldung für das
+  Konto 15 Minuten gesperrt, egal von wo die Versuche kommen. Das Protokoll zeigt es an.
+- **Backups:** Sie herunterzuladen und einzuspielen braucht jetzt auch das Recht, Rechte zu
+  verwalten, denn die Datei enthält alles Geheime des Servers.
+- **Volle Server:** Einer allein kann nicht mehr alle Plätze belegen. Das letzte Viertel ist für
+  Adressen mit weniger als fünf Verbindungen, Bots und Konten mit Passwort. Dafür dürfen mehr neue
+  Leute auf einmal über denselben Router kommen.
+- **Dateien über den Server:** Das Relay leitet nur noch zwischen den Clients weiter, nicht mehr ins
+  Internet.
+- **Reverse-Proxy:** Der Server warnt beim Start, wenn `--trusted-proxy` fehlt.
+- **Musik-Bot:** Links spielt das Beispiel nur noch, wenn man es mit `OPENSPEAK_MUSIC_LINKS=1`
+  erlaubt.
+- **Firewall-Regel:** Der Installer öffnet für alle Benutzer nur noch UDP.
+
 ## 0.1.16
 
 - **Icons für Channels:** Channels können jetzt ein eigenes Bild haben, das alle im Channelbaum

@@ -1,0 +1,50 @@
+# Known security holes in the libraries of the server and the web interface. On its own and
+# every week, as they are found without anything changing here. The libraries of the client come
+# with vcpkg and Qt, which neither tool knows.
+name: Audit
+on:
+  push:
+    branches: [main]
+    paths: [server/Cargo.lock, web/package-lock.json, .github/workflows/audit.yml]
+  pull_request:
+    paths: [server/Cargo.lock, web/package-lock.json, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          cargo install cargo-audit --version 0.23.0 --locked
+      - name: Check the server
+        working-directory: server
+        run: cargo audit
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 26.15.0
+      - name: Check the web interface
+        working-directory: web
+        run: npm audit

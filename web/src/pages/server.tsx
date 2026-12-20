@@ -289,7 +289,7 @@ export function Server({ me }: { me: Me }) {
                 </p>
               )}
               {may("manage_server") && <FloodLimits />}
-              {may("manage_server") && <Backups />}
+              {may("manage_server") && may("manage_permissions") && <Backups />}
             </>
           );
         }}
@@ -500,7 +500,7 @@ function Backups() {
       {open}
       <h2 id="backups">{t("Backup")}</h2>
       <p className="quiet">
-        {t("The file holds the password hashes of all accounts. Keep it where only you can read it.")}
+        {t("The file holds everything secret about this server: the password hashes of all accounts, the keys of their authenticator apps and the key of the certificate. Whoever has it can pretend to be this server. Keep it where only you can read it, and do not send it to anybody.")}
       </p>
       <div className="actions">
         <button disabled={busy} onClick={() => void save()}>{t("Download backup")}</button>

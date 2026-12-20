@@ -235,7 +235,10 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             .await?;
             return created(id);
         }
-        Change::Kick { .. } | Change::Mute { .. } | Change::Restore { .. } => return Ok(None),
+        Change::Kick { .. }
+        | Change::Mute { .. }
+        | Change::LockTwoFactor { .. }
+        | Change::Restore { .. } => return Ok(None),
         Change::SetServerName { name } => sqlx::query(
             "INSERT INTO setting (name, value) VALUES ('server_name', $1)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",

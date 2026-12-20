@@ -95,9 +95,10 @@ await bot.play("jingle.ogg")  # elsewhere: waits until it has ended
   YouTube, Spotify or similar services: their terms forbid it.
 
 [examples/music.py](../bots/python/examples/music.py) is a music bot with a queue: `!play` with
-part of a file name from its music folder or a link, `!queue`, `!skip`, `!pause`, `!resume`,
+part of a file name from its music folder, `!queue`, `!skip`, `!pause`, `!resume`,
 `!stop` and `!volume 50`. It only plays files from its folder, so that nobody can make it read
-anything else.
+anything else. `OPENSPEAK_MUSIC_LINKS=1` also allows links, such as radio: then everybody in the
+channel can make the bot's computer open any address, also of devices in its own network.
 
 ## In other languages
 

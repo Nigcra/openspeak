@@ -150,7 +150,11 @@ async fn metrics(
             .and_then(|h| h.to_str().ok())
             .and_then(|h| h.strip_prefix("Bearer "))
             .is_some_and(|given| bool::from(given.as_bytes().ct_eq(token.as_bytes()))),
-        None => ip.is_loopback(),
+        // A proxy on this machine passes on requests from anywhere.
+        None => {
+            let proxied = ["x-forwarded-for", "x-real-ip", "forwarded", "via"];
+            ip.is_loopback() && !proxied.iter().any(|name| headers.contains_key(*name))
+        }
     };
     if !allowed {
         return (StatusCode::UNAUTHORIZED, "set --metrics-token and send it as a bearer token\n")

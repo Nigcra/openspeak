@@ -303,9 +303,16 @@ async fn edit_server(
     }
 }
 
-/// Everything in the database, to download. Holds password hashes.
+/// Backups hold the secrets of every account and replace all permissions, so they are only for
+/// those who can get any right anyway.
+fn may_back_up(server: &Server, user: &User) -> Result<()> {
+    user.read(server, &[Permission::ManageServer], |_| ())?;
+    user.read(server, &[Permission::ManagePermissions], |_| ())
+}
+
+/// Everything in the database, to download.
 async fn backup(State(server): Shared, user: User) -> Result<Response> {
-    user.read(&server, &[Permission::ManageServer], |_| ())?;
+    may_back_up(&server, &user)?;
     let backup = server.store()?.backup().await?;
     let name = format!("attachment; filename=\"openspeak-backup-{}.json\"", backup.created_at);
     let mut response = Json(backup).into_response();
@@ -321,7 +328,7 @@ async fn restore(
     request: axum::extract::Request,
 ) -> Result<Json<Value>> {
     // Before the upload is read, which may be large, and the database is saved for it.
-    user.read(&server, &[Permission::ManageServer], |_| ())?;
+    may_back_up(&server, &user)?;
     let Body(backup) = Body::<Backup>::from_request(request, &server).await?;
     let saved_as = server.restore(Actor::Account(user.0), &backup).await?;
     Ok(Json(json!({ "saved_as": saved_as })))
