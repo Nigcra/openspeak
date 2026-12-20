@@ -66,7 +66,13 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 // After windows.h, which it needs.
+#include <d3d11_4.h>
 #include <psapi.h>
+#include <wrl/client.h>
+
+#include "core/gpu_frame_windows.hpp"
+// A macro of the Windows headers, a name here.
+#undef small
 #endif
 
 #include "app/log_file.hpp"
@@ -1726,6 +1732,73 @@ private Q_SLOTS:
         QCOMPARE(boxed.pixel(4, 4), qRgb(0, 0, 0));
         QVERIFY(difference(boxed.pixel(kWidth / 2 + 20, kHeight / 2 + 20), qRgb(230, 60, 40)) <= 4);
     }
+
+#ifdef Q_OS_WIN
+    void picturesOnTheCardAreDrawnFromThere() {
+        constexpr int kWidth = 320, kHeight = 180;
+        QImage original{kWidth, kHeight, QImage::Format_RGB32};
+        original.fill(QColor{30, 120, 200});
+        QPainter{&original}.fillRect(0, 0, kWidth / 2, kHeight / 2, QColor{230, 60, 40});
+        Microsoft::WRL::ComPtr<ID3D11Device> card;
+        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                     nullptr, 0, D3D11_SDK_VERSION, &card, nullptr, nullptr)))
+            QSKIP("no graphics card");
+        Microsoft::WRL::ComPtr<ID3D11Multithread> protection;
+        QVERIFY(SUCCEEDED(card.As(&protection)));
+        protection->SetMultithreadProtected(TRUE);
+        D3D11_TEXTURE2D_DESC wanted{};
+        wanted.Width = kWidth;
+        wanted.Height = kHeight;
+        wanted.MipLevels = wanted.ArraySize = wanted.SampleDesc.Count = 1;
+        wanted.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        wanted.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const D3D11_SUBRESOURCE_DATA data{original.constBits(), static_cast<UINT>(original.bytesPerLine()), 0};
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        QVERIFY(SUCCEEDED(card->CreateTexture2D(&wanted, &data, &texture)));
+        std::shared_ptr<const GpuFrame> converted;
+        std::unique_ptr<SharedFramePool> pool;
+        try {
+            converted = GpuConverter{card.Get()}.convert(texture.Get(), 4096, 4096);
+            pool = std::make_unique<SharedFramePool>(card.Get());
+        } catch (const std::exception& e) {
+            QSKIP(e.what());
+        }
+        QVERIFY(converted);
+        const auto shared = pool->copy(dynamic_cast<const D3dFrame&>(*converted).texture(), 0, kWidth, kHeight);
+        QVERIFY(shared);
+        const auto onCard = std::make_shared<Picture>(shared);
+        QCOMPARE(onCard->size(), QSize(kWidth, kHeight));
+
+        VideoView view;
+        view.setWindowFlag(Qt::FramelessWindowHint);
+        view.resize(QSize{kWidth, kHeight} / view.devicePixelRatioF());
+        view.show();
+        if (!QTest::qWaitForWindowExposed(&view))
+            QSKIP("no desktop to draw on");
+        view.setTiles({{QRect{0, 0, kWidth, kHeight}, onCard}});
+        const auto drawn = view.grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+        if (drawn.isNull())
+            QSKIP("no graphics interface for drawing here");
+        QCOMPARE(view.copiedOnCard(), 1);
+        // As if it had been uploaded: read from the card, which is what the program does when
+        // copying there does not work.
+        const auto& expected = onCard->image();
+        QVERIFY(!expected.isNull());
+        int largest = 0;
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x)
+                if ((x < kWidth / 2 - 2 || x > kWidth / 2 + 1) && (y < kHeight / 2 - 2 || y > kHeight / 2 + 1)) {
+                    const auto a = drawn.pixel(x, y), b = expected.pixel(x, y);
+                    largest = std::max({largest, std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                        std::abs(qBlue(a) - qBlue(b))});
+                }
+        QVERIFY2(largest <= 3, qPrintable(QString::number(largest)));
+        // The next picture in the same texture of the pool is copied again.
+        view.setTiles({{QRect{0, 0, kWidth, kHeight}, std::make_shared<Picture>(shared)}});
+        view.grabFramebuffer();
+        QCOMPARE(view.copiedOnCard(), 2);
+    }
+#endif
 
     void screenWindowDrawsWithTheGraphicsCard() {
         ScreenWindow window;

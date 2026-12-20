@@ -1,11 +1,11 @@
-#include "core/h264_codec.hpp"
+﻿#include "core/h264_codec.hpp"
 
 #include <windows.h>
 
 #include <initguid.h>  // Before the others: defines their GUIDs in this file.
 
 #include <codecapi.h>
-#include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi.h>
 #include <mfapi.h>
 #include <mferror.h>
@@ -649,7 +649,7 @@ struct H264Decoder::Impl {
             transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
     }
 
-    bool start() {
+    bool start(bool onCard) {
         auto found = findTransform(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT, MFVideoFormat_H264,
                                    MFVideoFormat_NV12);
         if (!found.transform)
@@ -659,6 +659,8 @@ struct H264Decoder::Impl {
         // Otherwise it holds frames back to reorder them, which screens never need.
         if (SUCCEEDED(transform->GetAttributes(&attributes)))
             attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
+        if (onCard && !useCard(attributes.Get()))
+            return false;
         ComPtr<IMFMediaType> input;
         if (FAILED(MFCreateMediaType(&input)))
             return false;
@@ -670,6 +672,51 @@ struct H264Decoder::Impl {
         transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
         transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
         return true;
+    }
+
+    /// A device of its own, as Qt's is used on another thread; pictures go to whoever draws them
+    /// through textures both can open.
+    bool useCard(IMFAttributes* attributes) {
+        UINT32 aware = 0;
+        if (!attributes || FAILED(attributes->GetUINT32(MF_SA_D3D11_AWARE, &aware)) || !aware)
+            return false;
+        constexpr UINT kFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, kFlags, nullptr, 0,
+                                     D3D11_SDK_VERSION, &device, nullptr, nullptr)))
+            return false;
+        ComPtr<ID3D11Multithread> multithread;
+        // The decoder works with it on threads of its own.
+        if (SUCCEEDED(device.As(&multithread)))
+            multithread->SetMultithreadProtected(TRUE);
+        UINT token = 0;
+        if (FAILED(MFCreateDXGIDeviceManager(&token, &manager)) || FAILED(manager->ResetDevice(device.Get(), token)) ||
+            FAILED(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(manager.Get()))))
+            return false;
+        try {
+            pool = std::make_unique<SharedFramePool>(device.Get());
+        } catch (const std::exception&) {
+            return false;
+        }
+        return true;
+    }
+
+    /// Nothing if the picture is in ordinary memory after all, or while too many are in use.
+    std::shared_ptr<const GpuFrame> onCard(IMFSample* sample, bool& inMemory) const {
+        inMemory = false;
+        ComPtr<IMFMediaBuffer> buffer;
+        ComPtr<IMFDXGIBuffer> texture;
+        if (FAILED(sample->GetBufferByIndex(0, &buffer)) || FAILED(buffer.As(&texture))) {
+            inMemory = true;
+            return nullptr;
+        }
+        ComPtr<ID3D11Texture2D> resource;
+        UINT subresource = 0;
+        check(texture->GetResource(IID_PPV_ARGS(&resource)), "cannot read the picture");
+        check(texture->GetSubresourceIndex(&subresource), "cannot read the picture");
+        const auto width = static_cast<int>(shownWidth) & ~1, height = static_cast<int>(shownHeight) & ~1;
+        if (width < 2 || height < 2)
+            throw std::runtime_error("a picture of the wrong size");
+        return pool->copy(resource.Get(), subresource, width, height);
     }
 
     /// NV12, and what the picture looks like in it.
@@ -733,16 +780,19 @@ struct H264Decoder::Impl {
 
     ComPtr<IMFTransform> transform;
     UINT32 codedWidth = 0, codedHeight = 0, shownWidth = 0, shownHeight = 0, pitch = 0;
+    ComPtr<ID3D11Device> device;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    std::unique_ptr<SharedFramePool> pool;
 };
 
 H264Decoder::H264Decoder(std::unique_ptr<Impl> impl) : impl_{std::move(impl)} {}
 H264Decoder::~H264Decoder() = default;
 
-std::unique_ptr<H264Decoder> H264Decoder::create() {
+std::unique_ptr<H264Decoder> H264Decoder::create(bool onCard) {
     if (!startMediaFoundation())
         return nullptr;
     auto impl = std::make_unique<Impl>();
-    if (!impl->start())
+    if (!impl->start(onCard))
         return nullptr;
     return std::unique_ptr<H264Decoder>{new H264Decoder{std::move(impl)}};
 }
@@ -792,7 +842,17 @@ H264Decoder::Result H264Decoder::decode(std::span<const std::uint8_t> data) {
             }
             if (FAILED(processed))
                 return result;
-            result.frame = s.picture(out ? out.Get() : produced.Get());
+            auto* picture = out ? out.Get() : produced.Get();
+            bool inMemory = true;
+            if (s.pool) {
+                result.card = s.onCard(picture, inMemory);
+                if (result.card)
+                    result.frame.reset();
+            }
+            if (inMemory) {
+                result.frame = s.picture(picture);
+                result.card.reset();
+            }
         }
         result.ok = true;
     } catch (const std::exception&) {

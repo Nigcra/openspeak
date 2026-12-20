@@ -66,8 +66,9 @@ private:
 
 class H264Decoder {
 public:
-    /// Nothing where Windows cannot decode H.264, as in its "N" editions.
-    static std::unique_ptr<H264Decoder> create();
+    /// Nothing where Windows cannot decode H.264, as in its "N" editions. With `onCard`, it
+    /// decodes with the graphics card and leaves the pictures there; nothing if it cannot.
+    static std::unique_ptr<H264Decoder> create(bool onCard = false);
     /// Whether `create` works here. Checked once.
     static bool available();
     ~H264Decoder();
@@ -77,6 +78,8 @@ public:
     struct Result {
         bool ok = false;  ///< False for broken data, after which only a key frame helps.
         std::optional<VideoFrame> frame;
+        /// Instead of `frame` when decoding on the card, see gpu_frame_windows.hpp: a SharedFrame.
+        std::shared_ptr<const GpuFrame> card;
     };
     /// One frame in Annex B, with start codes.
     Result decode(std::span<const std::uint8_t> data);

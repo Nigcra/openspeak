@@ -157,33 +157,7 @@ public:
     ID3D11Texture2D* texture() const override { return slot_.texture.Get(); }
     const Slot& slot() const { return slot_; }
 
-    VideoFrame read() const override {
-        D3D11_TEXTURE2D_DESC wanted{};
-        slot_.texture->GetDesc(&wanted);
-        wanted.Usage = D3D11_USAGE_STAGING;
-        wanted.BindFlags = 0;
-        wanted.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        ComPtr<ID3D11Texture2D> readable;
-        check(pool_->device->CreateTexture2D(&wanted, nullptr, &readable), "cannot read the picture");
-        ComPtr<ID3D11DeviceContext> context;
-        pool_->device->GetImmediateContext(&context);
-        context->CopyResource(readable.Get(), slot_.texture.Get());
-        D3D11_MAPPED_SUBRESOURCE pixels{};
-        check(context->Map(readable.Get(), 0, D3D11_MAP_READ, 0, &pixels), "cannot read the picture");
-        VideoFrame frame{pool_->width, pool_->height};
-        const auto w = static_cast<std::size_t>(frame.width), h = static_cast<std::size_t>(frame.height);
-        const auto* from = static_cast<const std::uint8_t*>(pixels.pData);
-        for (std::size_t row = 0; row < h; ++row)
-            std::memcpy(&frame.y[row * w], from + row * pixels.RowPitch, w);
-        from += h * pixels.RowPitch;
-        for (std::size_t row = 0; row < h / 2; ++row)
-            for (std::size_t x = 0; x < w / 2; ++x) {
-                frame.u[row * (w / 2) + x] = from[row * pixels.RowPitch + 2 * x];
-                frame.v[row * (w / 2) + x] = from[row * pixels.RowPitch + 2 * x + 1];
-            }
-        context->Unmap(readable.Get(), 0);
-        return frame;
-    }
+    VideoFrame read() const override { return readNv12(pool_->device.Get(), slot_.texture.Get(), pool_->width, pool_->height); }
 
 private:
     std::shared_ptr<Pool> pool_;
@@ -191,6 +165,36 @@ private:
 };
 
 }  // namespace
+
+VideoFrame readNv12(ID3D11Device* device, ID3D11Texture2D* texture, int width, int height) {
+    D3D11_TEXTURE2D_DESC wanted{};
+    texture->GetDesc(&wanted);
+    wanted.Usage = D3D11_USAGE_STAGING;
+    wanted.BindFlags = 0;
+    wanted.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    wanted.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> readable;
+    check(device->CreateTexture2D(&wanted, nullptr, &readable), "cannot read the picture");
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    context->CopyResource(readable.Get(), texture);
+    D3D11_MAPPED_SUBRESOURCE pixels{};
+    check(context->Map(readable.Get(), 0, D3D11_MAP_READ, 0, &pixels), "cannot read the picture");
+    VideoFrame frame{width, height};
+    const auto w = static_cast<std::size_t>(frame.width), h = static_cast<std::size_t>(frame.height);
+    const auto* from = static_cast<const std::uint8_t*>(pixels.pData);
+    for (std::size_t row = 0; row < h; ++row)
+        std::memcpy(&frame.y[row * w], from + row * pixels.RowPitch, w);
+    // The colours follow all rows of the texture, which may be more than the picture has.
+    from += static_cast<std::size_t>(wanted.Height) * pixels.RowPitch;
+    for (std::size_t row = 0; row < h / 2; ++row)
+        for (std::size_t x = 0; x < w / 2; ++x) {
+            frame.u[row * (w / 2) + x] = from[row * pixels.RowPitch + 2 * x];
+            frame.v[row * (w / 2) + x] = from[row * pixels.RowPitch + 2 * x + 1];
+        }
+    context->Unmap(readable.Get(), 0);
+    return frame;
+}
 
 struct GpuConverter::Impl {
     ComPtr<ID3D11Device> device;

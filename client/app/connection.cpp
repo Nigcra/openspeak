@@ -203,11 +203,17 @@ Connection::Connection(Audio& audio, QObject* parent) : QObject{parent}, audio_{
     clock_.start();
     retry_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &Connection::start);
-    screen_.setViewer([this](std::uint32_t sharer, const VideoFrame& frame) { onPicture(sharer, frame); });
+    screen_.setViewer([this](std::uint32_t sharer, VideoFrame frame) {
+        onPicture(sharer, std::make_shared<Picture>(std::move(frame)));
+    });
+    screen_.setCardViewer([this](std::uint32_t sharer, std::shared_ptr<const GpuFrame> frame) {
+        onPicture(sharer, std::make_shared<Picture>(std::move(frame)));
+    });
 }
 
 Connection::~Connection() {
     screen_.setViewer({});
+    screen_.setCardViewer({});
     stop();
 }
 
@@ -473,8 +479,7 @@ void Connection::endScreens() {
 }
 
 /// Called on another thread. Pictures that the user interface has no time for are skipped.
-void Connection::onPicture(std::uint32_t sharer, const VideoFrame& frame) {
-    auto picture = std::make_shared<Picture>(frame);
+void Connection::onPicture(std::uint32_t sharer, std::shared_ptr<Picture> picture) {
     // Screens are converted by whoever draws them, on the graphics card if it can. Webcams are
     // small and shown as images, converted here and not in the user interface.
     if ((sharer & kCamera) != 0 && picture->image().isNull())

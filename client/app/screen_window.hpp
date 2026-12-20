@@ -44,6 +44,8 @@ public:
     /// Whether pictures are drawn with the graphics card, where it can. Otherwise, and where it
     /// cannot, with the processor.
     void setGpu(bool allowed);
+    /// Whether pictures that stay on the graphics card can be drawn from there.
+    static bool canDrawFromCard();
     /// Whether they are drawn with the graphics card now, as far as known before it drew.
     bool drawsWithGpu() const;
     /// Where each screen is drawn, in the order of screens().

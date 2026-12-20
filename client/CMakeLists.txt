@@ -36,7 +36,8 @@ add_library(openspeak_core STATIC
     core/voice_processor.cpp)
 if(WIN32)
     # H.264 through Media Foundation, which drives the encoders of graphics cards.
-    target_sources(openspeak_core PRIVATE core/gpu_frame_windows.cpp core/h264_codec_windows.cpp)
+    target_sources(openspeak_core PRIVATE core/gpu_frame_windows.cpp core/h264_codec_windows.cpp
+                   core/shared_frame_windows.cpp)
     target_link_libraries(openspeak_core PRIVATE d3d11 d3dcompiler dxgi dxguid mfplat mfuuid ole32)
     # Windows "N" editions come without Media Foundation; OpenSpeak must start there all the same
     # and encode in VP9, so its DLL is loaded only when it is used, and only if it is there.

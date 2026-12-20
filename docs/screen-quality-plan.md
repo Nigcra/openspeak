@@ -90,6 +90,20 @@ Text mit 15 Bildern pro Sekunde. Ein voller Lauf dauert dort 14 Minuten; `--clip
 Dekodieren und Zeichnen auf der Grafikkarte, siehe „Immer über die Grafikkarte“ unten. Bringt am
 meisten Entlastung und durch einen besseren Skalierfilter auch Schärfe (Befund 2).
 
+Stand (20.12.2026):
+
+- **Zeichnen** (9f94e7b): Bildschirme zeichnet ein `QRhiWidget` mit Direct3D 11. Es wandelt NV12
+  in einem Shader um, vergrößert bikubisch und verkleinert mit Mittelwert über die Fläche.
+  Beschriftungen und Webcams liegen in einem durchsichtigen Widget darüber. Fällt die Grafikkarte
+  aus, zeichnet wieder `QPainter`.
+- **Dekodieren**: Der H.264-Decoder bekommt ein eigenes D3D11-Gerät. Seine Bilder kopiert er in
+  Texturen, die das Gerät von Qt öffnen kann (NT-Handle, Keyed Mutex), und Qt kopiert sie auf der
+  Karte in eine eigene NV12-Textur. Kann die Karte nicht dekodieren oder nicht teilen, geht alles
+  über den Prozessor wie bisher. Beides hängt an „Grafikkarte verwenden“.
+- Auf der VM getestet: Teilen der Texturen, Öffnen auf einem zweiten Gerät, Zeichnen daraus. Der
+  Decoder selbst lehnt die Grafikkarte der VM ab; ob er auf echter Hardware Bilder auf der Karte
+  liefert, zeigt erst der RTX-PC (im Log: „screens: decoding H.264 on the graphics card“).
+
 ### Schritt 3: Netz
 
 - Die Bitrate soll schon auf wachsende Verzögerung reagieren, ähnlich wie WebRTCs Transport-wide CC,

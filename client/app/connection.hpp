@@ -252,7 +252,7 @@ private:
     void endCamera();
     void applyScreenVolume(const User& user);
     void endScreens();
-    void onPicture(std::uint32_t sharer, const VideoFrame& frame);
+    void onPicture(std::uint32_t sharer, std::shared_ptr<Picture> picture);
     void onWelcome(const ServerState& server);
     void onFileOffered(const FileOffer& offer);
     void onFilePeer(const FilePeer& peer);

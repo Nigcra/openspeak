@@ -33,6 +33,8 @@ public:
     using PacketSink = std::function<void(const std::vector<std::byte>&)>;
     /// Called on a background thread. `sharer` is a session id.
     using Viewer = std::function<void(std::uint32_t sharer, VideoFrame frame)>;
+    /// Like Viewer, for pictures that stay on the graphics card; on Windows a SharedFrame.
+    using CardViewer = std::function<void(std::uint32_t sharer, std::shared_ptr<const GpuFrame> frame)>;
 
     struct Stats {
         std::uint64_t framesSent = 0;
@@ -81,6 +83,11 @@ public:
     /// Who gets to see the screens of others. Once this returns, the previous one is not
     /// called any more.
     void setViewer(Viewer viewer);
+    /// Gets the pictures that the graphics card decoded, if decodeOnCard is on; without one they
+    /// go to the Viewer, read into ordinary memory.
+    void setCardViewer(CardViewer viewer);
+    /// Whether H.264 is decoded with the graphics card where it can. Off at first.
+    void setDecodeOnCard(bool onCard);
 
     /// `screen` sends our own video, and each of `views` our requests for what we receive
     /// there: one for every screen we can watch at once.

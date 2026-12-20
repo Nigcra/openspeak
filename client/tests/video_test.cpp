@@ -969,4 +969,181 @@ TEST_CASE("pictures of another graphics card than the encoder's go through ordin
     CHECK(!sharer.stats().onCard);
     CHECK(!sharer.wantsGpuFrames());
 }
+TEST_CASE("pictures of decoders can be opened by whoever draws them") {
+    const auto card = device(D3D_DRIVER_TYPE_HARDWARE);
+    if (!card) {
+        MESSAGE("no graphics card");
+        return;
+    }
+    std::unique_ptr<GpuConverter> converter;
+    std::unique_ptr<SharedFramePool> pool;
+    try {
+        converter = std::make_unique<GpuConverter>(card.Get());
+        pool = std::make_unique<SharedFramePool>(card.Get());
+    } catch (const std::exception& e) {
+        MESSAGE(e.what());
+        return;
+    }
+    const auto pixels = screen(1281, 721, 3);
+    const auto converted = converter->convert(upload(card.Get(), pixels, 1281, 721).Get(), 1920, 1080);
+    REQUIRE(converted);
+    const auto* source = dynamic_cast<const D3dFrame*>(converted.get());
+    REQUIRE(source);
+    const auto expected = converted->read();
+    // Smaller than the texture it comes from, as decoders hand out pictures in larger ones.
+    const auto shared = pool->copy(source->texture(), 0, expected.width - 2, expected.height - 2);
+    REQUIRE(shared);
+    CHECK(shared->width() == expected.width - 2);
+    CHECK(shared->height() == expected.height - 2);
+    const auto got = shared->read();
+    REQUIRE(got.width == expected.width - 2);
+    for (int row = 0; row < got.height; row += 37)
+        for (int column = 0; column < got.width; column += 11)
+            REQUIRE(got.y[static_cast<std::size_t>(row) * got.width + column] ==
+                    expected.y[static_cast<std::size_t>(row) * expected.width + column]);
+    for (int row = 0; row < got.height / 2; row += 17)
+        for (int column = 0; column < got.width / 2; column += 7) {
+            REQUIRE(got.u[static_cast<std::size_t>(row) * (got.width / 2) + column] ==
+                    expected.u[static_cast<std::size_t>(row) * (expected.width / 2) + column]);
+            REQUIRE(got.v[static_cast<std::size_t>(row) * (got.width / 2) + column] ==
+                    expected.v[static_cast<std::size_t>(row) * (expected.width / 2) + column]);
+        }
+
+    // Another device opens it, as the one that draws does.
+    const auto other = device(D3D_DRIVER_TYPE_HARDWARE);
+    REQUIRE(other);
+    ComPtr<ID3D11Device1> opener;
+    REQUIRE(SUCCEEDED(other.As(&opener)));
+    ComPtr<ID3D11Texture2D> opened;
+    REQUIRE(SUCCEEDED(opener->OpenSharedResource1(shared->shared(), IID_PPV_ARGS(&opened))));
+    ComPtr<IDXGIKeyedMutex> mutex;
+    REQUIRE(SUCCEEDED(opened.As(&mutex)));
+    REQUIRE(mutex->AcquireSync(0, 1000) == S_OK);
+    const auto there = readNv12(other.Get(), opened.Get(), got.width, got.height);
+    mutex->ReleaseSync(0);
+    CHECK(there.y == got.y);
+    CHECK(there.u == got.u);
+    CHECK(there.v == got.v);
+
+    // Textures are used again, and whoever keeps too many gets no more for a while.
+    const auto id = shared->texture_id();
+    std::vector<std::shared_ptr<const SharedFrame>> kept;
+    kept.push_back(shared);
+    for (int i = 0; i < 30; ++i)
+        if (auto more = pool->copy(source->texture(), 0, got.width, got.height))
+            kept.push_back(std::move(more));
+    CHECK(kept.size() < 30);
+    for (std::size_t i = 1; i < kept.size(); ++i)
+        CHECK(kept[i]->texture_id() != id);
+    kept.clear();
+    CHECK(pool->copy(source->texture(), 0, got.width, got.height));
+}
+
+TEST_CASE("H.264 decoded with the graphics card looks as decoded with the processor") {
+    const auto encoder = H264Encoder::create(true);
+    if (!encoder || !H264Decoder::available()) {
+        MESSAGE("no H.264 here");
+        return;
+    }
+    const auto onCard = H264Decoder::create(true);
+    if (!onCard) {
+        MESSAGE("the graphics card does not decode H.264 here");
+        return;
+    }
+    const auto onProcessor = H264Decoder::create();
+    REQUIRE(onProcessor);
+    encoder->setTarget(4000, 30);
+    int fromCard = 0, fromMemory = 0;
+    for (int i = 0; i < 20; ++i) {
+        const auto out = encoder->encode(scrolled(1282, 722, i * 4), i * 33, i == 0);
+        if (!out)
+            continue;
+        auto card = onCard->decode(out->data);
+        const auto processor = onProcessor->decode(out->data);
+        REQUIRE(card.ok);
+        REQUIRE(processor.ok);
+        if (!processor.frame)
+            continue;
+        VideoFrame got;
+        if (card.card) {
+            ++fromCard;
+            got = card.card->read();
+        } else if (card.frame) {
+            ++fromMemory;
+            got = std::move(*card.frame);
+        } else {
+            continue;
+        }
+        REQUIRE(got.width == processor.frame->width);
+        REQUIRE(got.height == processor.frame->height);
+        CHECK(psnr(got, *processor.frame) > 45);
+    }
+    MESSAGE(fromCard << " pictures stayed on the graphics card, " << fromMemory << " came in ordinary memory");
+    CHECK(fromCard + fromMemory >= 18);
+}
+
+TEST_CASE("screens decoded with the graphics card reach whoever draws from there") {
+    allowSoftwareH264(true);
+    struct Reset {
+        ~Reset() { allowSoftwareH264(false); }
+    } reset;
+    if (!H264Encoder::create(true) || !ScreenEngine::canShowH264()) {
+        MESSAGE("no H.264 here");
+        return;
+    }
+    const bool cardDecodes = H264Decoder::create(true) != nullptr;
+    ScreenEngine sharer, viewer;
+    sharer.setSinks([&](const Packet& p) { viewer.receiveVideo(0, forwarded(p)); }, {});
+    viewer.setSinks([](const Packet&) {}, {[&](const Packet& p) { sharer.receiveFeedback(p); }});
+    std::mutex mutex;
+    std::condition_variable changed;
+    int inMemory = 0, onCard = 0, light = -1;
+    viewer.setViewer([&](std::uint32_t, VideoFrame frame) {
+        const std::lock_guard lock{mutex};
+        ++inMemory;
+        light = frame.y[frame.y.size() / 2];
+        changed.notify_all();
+    });
+    viewer.setCardViewer([&](std::uint32_t, std::shared_ptr<const GpuFrame> frame) {
+        CHECK(dynamic_cast<const SharedFrame*>(frame.get()));
+        const auto read = frame->read();
+        const std::lock_guard lock{mutex};
+        ++onCard;
+        light = read.y[read.y.size() / 2];
+        changed.notify_all();
+    });
+    const auto show = [&](int brightness) {
+        const std::vector<std::uint8_t> pixels(640 * 360 * 4, static_cast<std::uint8_t>(brightness));
+        sharer.submit(pixels.data(), 640 * 4, 640, 360);
+    };
+    const auto waitFor = [&](int brightness) {
+        const int wanted = 16 + brightness * 219 / 255;
+        std::unique_lock lock{mutex};
+        return changed.wait_for(lock, 5s, [&] { return std::abs(light - wanted) < 8; });
+    };
+    viewer.setDecodeOnCard(true);
+    sharer.setH264Watchers(true);
+    sharer.share({30, 1920, 1080});
+    sharer.setWatched(true);
+    show(100);
+    REQUIRE(waitFor(100));
+    CHECK(viewer.codecOf(7) == VideoCodec::H264);
+    {
+        const std::lock_guard lock{mutex};
+        MESSAGE(onCard << " on the graphics card, " << inMemory << " in ordinary memory");
+        CHECK((onCard > 0) == cardDecodes);
+    }
+    // Switched off, they come in ordinary memory again.
+    viewer.setDecodeOnCard(false);
+    std::this_thread::sleep_for(100ms);
+    {
+        const std::lock_guard lock{mutex};
+        onCard = inMemory = 0;
+    }
+    show(200);
+    REQUIRE(waitFor(200));
+    const std::lock_guard lock{mutex};
+    CHECK(inMemory > 0);
+    CHECK(onCard == 0);
+}
 #endif

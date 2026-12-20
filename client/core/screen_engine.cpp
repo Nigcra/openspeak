@@ -278,17 +278,24 @@ struct ScreenEngine::Impl {
             }
             auto& [view, frame] = arrivedFrame;
             std::optional<VideoFrame> picture;
+            std::shared_ptr<const GpuFrame> card;
             bool broken = false;
             try {
                 if (frame.codec == VideoCodec::H264) {
                     auto& decoder = h264Decoders[view];
                     if (!decoder)
-                        decoder = H264Decoder::create();
+                        decoder = createH264Decoder();
                     auto decoded = decoder ? decoder->decode(frame.data) : H264Decoder::Result{};
                     broken = !decoded.ok;
                     picture = std::move(decoded.frame);
-                    if (!broken && !picture)
-                        continue;  // It may come with the next frame.
+                    card = std::move(decoded.card);
+                    if (card && !hasCardViewer()) {
+                        picture = card->read();
+                        card.reset();
+                    }
+                    // It may come with the next frame, or all on the card are still in use.
+                    if (!broken && !picture && !card)
+                        continue;
                 } else {
                     auto it = decoders.find(view);
                     if (it == decoders.end())
@@ -299,7 +306,7 @@ struct ScreenEngine::Impl {
             } catch (const std::exception&) {
                 broken = true;  // Treated like broken data.
             }
-            if (broken || !picture) {
+            if (broken || (!picture && !card)) {
                 decoders.erase(view);
                 h264Decoders.erase(view);
                 const std::lock_guard lock{viewMutex};
@@ -323,9 +330,32 @@ struct ScreenEngine::Impl {
             const std::lock_guard lock{viewerMutex};
             ++framesSeen;
             codecs[frame.sharer] = frame.codec;
-            if (viewer)
+            if (card) {
+                if (cardViewer)
+                    cardViewer(frame.sharer, std::move(card));
+            } else if (viewer) {
                 viewer(frame.sharer, std::move(*picture));
+            }
         }
+    }
+
+    bool hasCardViewer() {
+        const std::lock_guard lock{viewerMutex};
+        return static_cast<bool>(cardViewer);
+    }
+
+    std::unique_ptr<H264Decoder> createH264Decoder() {
+        if (decodeOnCard && !decodeOnCardFailed && hasCardViewer()) {
+            if (auto decoder = H264Decoder::create(true)) {
+                if (!std::exchange(cardTold, true))
+                    log::info("screens: decoding H.264 on the graphics card");
+                return decoder;
+            }
+            // Trying again for every screen would only cost time.
+            decodeOnCardFailed = true;
+            log::info("screens: the graphics card cannot decode H.264 here, the processor does it");
+        }
+        return H264Decoder::create();
     }
 
     // The own screen.
@@ -370,6 +400,9 @@ struct ScreenEngine::Impl {
     std::atomic<std::uint64_t> bytesReceived{0};
     mutable std::mutex viewerMutex;
     Viewer viewer;
+    CardViewer cardViewer;
+    std::atomic<bool> decodeOnCard{false};
+    bool decodeOnCardFailed = false, cardTold = false;  ///< Only for the thread that decodes.
     std::map<std::uint32_t, VideoCodec> codecs;
     std::atomic<std::uint64_t> framesSeen{0};
 
@@ -491,6 +524,21 @@ std::optional<VideoCodec> ScreenEngine::codecOf(std::uint32_t sharer) const {
 void ScreenEngine::setViewer(Viewer viewer) {
     const std::lock_guard lock{impl_->viewerMutex};
     impl_->viewer = std::move(viewer);
+}
+
+void ScreenEngine::setCardViewer(CardViewer viewer) {
+    const std::lock_guard lock{impl_->viewerMutex};
+    impl_->cardViewer = std::move(viewer);
+}
+
+void ScreenEngine::setDecodeOnCard(bool onCard) {
+    if (impl_->decodeOnCard.exchange(onCard) == onCard)
+        return;
+    const std::lock_guard lock{impl_->viewMutex};
+    // From the next key frame on, which those who watch ask for when a decoder starts anew.
+    impl_->resetDecoders = true;
+    for (auto& assembler : impl_->assemblers)
+        assembler.restart();
 }
 
 void ScreenEngine::setSinks(PacketSink screen, std::vector<PacketSink> views) {

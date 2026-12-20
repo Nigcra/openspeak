@@ -669,6 +669,7 @@ void MainWindow::applySettings(const Settings& settings) {
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);
     connection_.screen().setHardware(settings_.screenHardware);
+    connection_.screen().setDecodeOnCard(settings_.screenHardware && ScreenWindow::canDrawFromCard());
     for (const auto& window : screenWindows_)
         window->setGpu(settings_.screenHardware);
     cameraCapture_.setTurn(settings_.cameraDegrees, settings_.cameraMirror);

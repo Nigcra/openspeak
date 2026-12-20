@@ -385,6 +385,14 @@ QImage ScreenWindow::picture(std::optional<std::uint32_t> sharer) const {
     return pictures_[it - screens_.begin()]->image();
 }
 
+bool ScreenWindow::canDrawFromCard() {
+#ifdef Q_OS_WIN
+    return !qEnvironmentVariableIsSet("OPENSPEAK_NO_GPU_VIEW");
+#else
+    return false;
+#endif
+}
+
 void ScreenWindow::setGpu(bool allowed) {
     allowed = allowed && !qEnvironmentVariableIsSet("OPENSPEAK_NO_GPU_VIEW");
     if (allowed == gpuAllowed_)

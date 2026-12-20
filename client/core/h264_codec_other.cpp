@@ -23,7 +23,7 @@ const std::string& H264Encoder::name() const {
 struct H264Decoder::Impl {};
 H264Decoder::H264Decoder(std::unique_ptr<Impl> impl) : impl_{std::move(impl)} {}
 H264Decoder::~H264Decoder() = default;
-std::unique_ptr<H264Decoder> H264Decoder::create() { return nullptr; }
+std::unique_ptr<H264Decoder> H264Decoder::create(bool) { return nullptr; }
 bool H264Decoder::available() { return false; }
 H264Decoder::Result H264Decoder::decode(std::span<const std::uint8_t>) { return {}; }
 
