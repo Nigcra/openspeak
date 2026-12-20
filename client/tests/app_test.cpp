@@ -1679,7 +1679,9 @@ private Q_SLOTS:
         dialog.show();
         dialog.findChild<QListWidget*>()->setCurrentRow(2);
         QCOMPARE(dialog.quality().fps, 15);
-        QCOMPARE(dialog.quality().maxHeight, 1080);
+        // Small text stays readable only in its own size.
+        QCOMPARE(dialog.quality().maxWidth, 3840);
+        QCOMPARE(dialog.quality().maxHeight, 2160);
         // As much as the server allows, and no more.
         auto* bitrate = dialog.findChild<QDoubleSpinBox*>("bitrate");
         QCOMPARE(bitrate->value(), 12.0);

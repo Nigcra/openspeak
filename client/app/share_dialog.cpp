@@ -52,10 +52,12 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, int server
     resolution_->setObjectName("resolution");
     resolution_->addItem(tr("Up to 1080p"), 1080);
     resolution_->addItem(tr("Up to 1440p"), 1440);
+    // Small text stays readable only in its own size: made smaller, its strokes run together.
+    resolution_->addItem(tr("Original size (up to 4K)"), 2160);
     // What was chosen last time.
     const QSettings settings;
     quality_->setCurrentIndex(std::max(0, quality_->findData(settings.value("share/fps", 15).toInt())));
-    resolution_->setCurrentIndex(std::max(0, resolution_->findData(settings.value("share/height", 1080).toInt())));
+    resolution_->setCurrentIndex(std::max(0, resolution_->findData(settings.value("share/height", 2160).toInt())));
     sound_ = new QCheckBox{tr("Share sound")};
     sound_->setObjectName("shareSound");
     sound_->setToolTip(tr("Of a window, the sound of its program. Of a whole screen, everything your "

@@ -38,6 +38,8 @@ using namespace std::chrono_literals;
 constexpr std::uint8_t kSps = 7, kPps = 8, kSei = 6, kDelimiter = 9;
 /// Nobody has a screen like this, but the network may claim so.
 constexpr UINT32 kMaxSide = 8192;
+/// The coarsest quantizer for a picture that is the same as the one before; see H264Tuning.
+constexpr int kRefine = 51;
 
 void check(HRESULT result, const char* what) {
     if (FAILED(result))
@@ -230,6 +232,7 @@ struct H264Encoder::Impl {
         width = height = 0;
         inputsWanted = 0;
         ready.clear();
+        refining = false;
     }
 
     /// With `card`, pictures come as textures of it, otherwise in ordinary memory.
@@ -260,8 +263,12 @@ struct H264Encoder::Impl {
                   "the encoder cannot use this graphics card");
         }
         transform.As(&api);
-        setCodecValue(api.Get(), CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
-        setCodecValue(api.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(kbps) * 1000);
+        setCodecValue(api.Get(), CODECAPI_AVEncCommonRateControlMode,
+                      static_cast<UINT32>(tuning.rateControl.value_or(eAVEncCommonRateControlMode_CBR)));
+        if (tuning.qualityVsSpeed)
+            setCodecValue(api.Get(), CODECAPI_AVEncCommonQualityVsSpeed,
+                          static_cast<UINT32>(std::clamp(*tuning.qualityVsSpeed, 0, 100)));
+        setRate();
         // Each picture out at once, as receivers are waiting for it.
         setCodecFlag(api.Get(), CODECAPI_AVLowLatencyMode, true);
         if (attributes)
@@ -280,6 +287,7 @@ struct H264Encoder::Impl {
         MFSetAttributeRatio(output.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         output->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
         output->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
+        describeColors(output.Get());
         check(transform->SetOutputType(0, output.Get(), 0), "the encoder takes no H.264 of this size");
 
         ComPtr<IMFMediaType> input;
@@ -290,6 +298,7 @@ struct H264Encoder::Impl {
         MFSetAttributeRatio(input.Get(), MF_MT_FRAME_RATE, fps, 1);
         MFSetAttributeRatio(input.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         input->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        describeColors(input.Get());
         check(transform->SetInputType(0, input.Get(), 0), "the encoder takes no pictures of this size");
 
         check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0), "the encoder does not start");
@@ -300,6 +309,30 @@ struct H264Encoder::Impl {
         device = card;
         if (ComPtr<IMFMediaType> type; SUCCEEDED(transform->GetOutputCurrentType(0, &type)))
             readParameterSets(type.Get());
+    }
+
+    /// As fromBgra() makes them. Written into the stream, so that players other than ours, such as
+    /// browsers, show the same colors.
+    static void describeColors(IMFMediaType* type) {
+        type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+        type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+        type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+        type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+    }
+
+    /// The bitrate, and with a variable one the most it may reach.
+    void setRate() {
+        const auto mode = tuning.rateControl.value_or(eAVEncCommonRateControlMode_CBR);
+        const auto most = static_cast<UINT32>(kbps) * 1000;
+        const bool variable = mode == eAVEncCommonRateControlMode_PeakConstrainedVBR ||
+                              mode == eAVEncCommonRateControlMode_Quality ||
+                              mode == eAVEncCommonRateControlMode_LowDelayVBR;
+        setCodecValue(api.Get(), CODECAPI_AVEncCommonMeanBitRate, variable ? most / 5 * 4 : most);
+        if (variable)
+            setCodecValue(api.Get(), CODECAPI_AVEncCommonMaxBitRate, most);
+        if (tuning.bufferMs)
+            setCodecValue(api.Get(), CODECAPI_AVEncCommonBufferSize,
+                          static_cast<UINT32>(static_cast<std::uint64_t>(most) * std::clamp(*tuning.bufferMs, 1, 5000) / 1000));
     }
 
     void readParameterSets(IMFMediaType* type) {
@@ -476,15 +509,59 @@ struct H264Encoder::Impl {
     ComPtr<ID3D11Device> device;  ///< Where pictures are; nothing for ordinary memory.
     int width = 0, height = 0;
     int kbps = 2000, fps = 15, startedFps = 15;
+    H264Tuning tuning;
     int inputsWanted = 0;
     std::int64_t lastInputMs = 0;
     std::deque<Output> ready;
     std::vector<std::uint8_t> parameterSets;
+    /// The picture before, to know whether the next one is the same.
+    VideoFrame previous;
+    std::weak_ptr<const GpuFrame> previousCard;
+    bool refining = false;
+    int changes = 0;   ///< Pictures that differed from the one before, since the last key frame.
+    int stillFor = 0;  ///< Pictures that were the same, since the last that differed.
+
+    bool same(const VideoFrame& frame) {
+        const bool unchanged = !previous.empty() && previous.width == frame.width &&
+                               previous.height == frame.height && previous.y == frame.y && previous.u == frame.u &&
+                               previous.v == frame.v;
+        if (!unchanged)
+            previous = frame;
+        previousCard.reset();
+        return unchanged;
+    }
+
+    /// One on the card is the same if it is the very same frame: the screen engine repeats it so.
+    bool same(const std::shared_ptr<const GpuFrame>& frame) {
+        const bool unchanged = previousCard.lock() == frame;
+        previousCard = frame;
+        previous = {};
+        return unchanged;
+    }
+
+    /// A finer quantizer for a picture that did not change, the usual one otherwise.
+    void refineIf(bool unchanged) {
+        const int coarsest = tuning.refine.value_or(kRefine);
+        if (unchanged == refining || coarsest >= 51)
+            return;
+        refining = unchanged;
+        setCodecValue(api.Get(), CODECAPI_AVEncVideoMaxQP, static_cast<UINT32>(unchanged ? coarsest : 51));
+    }
 
     template <typename Frame>
     std::optional<EncodedFrame> encode(const Frame& frame, int frameWidth, int frameHeight, ID3D11Device* card,
                                        std::int64_t ms, bool key) {
         try {
+            // Comparing pictures in memory costs time, which only these settings make worth it.
+            const bool unchanged = (tuning.refine || tuning.refresh) && same(frame);
+            if (!unchanged)
+                ++changes;
+            else if (tuning.refresh && changes > 0 && ++stillFor >= *tuning.refresh)
+                key = true;  // Sharp again at once, after moving.
+            if (!unchanged)
+                stillFor = 0;
+            if (key)
+                changes = stillFor = 0;
             bool started = false;
             if (!transform || width != frameWidth || height != frameHeight || device.Get() != card) {
                 start(frameWidth, frameHeight, card);
@@ -498,6 +575,7 @@ struct H264Encoder::Impl {
                 if (!api || FAILED(api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant)))
                     start(frameWidth, frameHeight, card);
             }
+            refineIf(unchanged && !key && !started);
             lastInputMs = ms;
             const auto input = inputSample(frame);
             input->SetSampleTime(ms * 10'000);
@@ -549,7 +627,13 @@ void H264Encoder::setTarget(int kbps, int fps) {
     if (kbps == s.kbps)
         return;
     s.kbps = kbps;
-    setCodecValue(s.api.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(kbps) * 1000);
+    if (s.api)
+        s.setRate();
+}
+
+void H264Encoder::setTuning(const H264Tuning& tuning) {
+    impl_->tuning = tuning;
+    impl_->close();
 }
 
 std::optional<EncodedFrame> H264Encoder::encode(const VideoFrame& frame, std::int64_t ms, bool key) {

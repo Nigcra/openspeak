@@ -1774,6 +1774,10 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Bis 1440p</translation>
     </message>
     <message>
+        <source>Original size (up to 4K)</source>
+        <translation>Originalgröße (bis 4K)</translation>
+    </message>
+    <message>
         <source>Share sound</source>
         <translation>Ton teilen</translation>
     </message>

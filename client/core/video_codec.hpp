@@ -32,6 +32,12 @@ public:
     /// encoder skips the frame to stay within the bitrate. `ms` has to increase.
     std::optional<EncodedFrame> encode(const VideoFrame& frame, std::int64_t ms, bool key);
 
+    /// How much effort goes into each picture, from 5 (sharpest) to 9 (fastest). By itself the
+    /// encoder takes the sharpest that keeps up with the frame rate, as far as the frame rate allows.
+    int speed() const;
+    /// A fixed one instead, for measuring. Nothing goes back to choosing by itself.
+    void setSpeed(std::optional<int> speed);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

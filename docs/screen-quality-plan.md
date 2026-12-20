@@ -1,8 +1,8 @@
 # Plan: Bessere Qualität beim Bildschirm-Teilen
 
-Stand: 20.12.2026, Version 0.1.17. Es ist noch nichts davon gebaut. Die Befunde sind im Code
-geprüft. Wie viel jeder Schritt bringt, muss sich in Schritt 0 und auf echten Grafikkarten zeigen:
-Die Entwicklungs-VM hat keine.
+Stand: 20.12.2026, Version 0.1.17. Schritt 0 und 1 sind gebaut, noch in keiner Version (siehe
+„Ergebnisse“). Die Befunde sind im Code geprüft. NVENC, AMF und Quick Sync sind noch nicht gemessen:
+Die Entwicklungs-VM hat keine Grafikkarte.
 
 ## Ziel
 
@@ -29,6 +29,49 @@ der Bitrate, die der Server erlaubt (Vorgabe 12 Mbit/s). Zuschauen soll den Proz
 7. **Farbe in halber Auflösung (4:2:0).** Farbiger Text, etwa rot auf dunkel, bekommt Farbsäume.
 8. **Die Bitrate richtet sich nur nach Paketverlust** (über 10 % → 20 % weniger,
    `client/core/screen_engine.cpp`). Ein volles Netz fällt erst auf, wenn Pakete fehlen.
+
+## Ergebnisse von Schritt 0 und 1
+
+Gemessen mit `openspeak-quality` (`client/tests/quality_bench.cpp`) auf der VM, Bildschirm 2560x1440,
+Text mit 15 Bildern pro Sekunde. Ein voller Lauf dauert dort 14 Minuten; `--clips`, `--codecs`,
+`--sizes` und `--kbps` grenzen ihn ein. PSNR über Rot, Grün und Blau gegen das Original in dessen Größe.
+
+| | vorher | nachher |
+|---|---|---|
+| Stehender Text nach 1 s, VP9, 4 Mbit/s | 36,9 dB | 46,5 dB |
+| Stehender Text nach 3 s, VP9, 4 Mbit/s | 41,7 dB | 49,3 dB |
+| 1 s nach dem Scrollen, VP9, 4 Mbit/s | 43,5 dB | 47,7 dB |
+| Stehender Text nach 3 s, VP9, 2 Mbit/s | 39,8 dB | 46,2 dB |
+
+- **Verkleinern ist der größte Verlust:** 1440p als 1080p gesendet erreicht selbst ohne Codec nur
+  21 dB (SSIM 0,92), in Originalgröße 52 dB. Der Share-Dialog bietet deshalb „Originalgröße (bis 4K)“
+  an, voreingestellt für alle, die noch nichts gewählt haben. Auch beim Spiel mit 60 Bildern ist die
+  Originalgröße besser (VP9, 12 Mbit/s: 37,0 dB statt 33,5 dB). Kodiert VP9 auf dem Prozessor, kostet
+  sie aber Zeit: 1440p mit 60 Bildern braucht auf der VM 26 ms pro Bild, also werden Bilder ausgelassen.
+- **Nachschärfen (VP9):** Ein Bild, das sich nicht geändert hat, darf einen feineren Quantizer
+  nutzen. Wie fein, richtet sich nach den Bits pro Pixel: Bei zu wenig Bandbreite würden die
+  scharfen Bilder so groß, dass beim nächsten Scrollen fast alle Bilder ausfallen (bei 0,5 Mbit/s
+  gemessen). Unter 0,2 Bit pro Pixel und Sekunde bleibt es wie bisher.
+- **VP9-Stufe:** Der Encoder nimmt die schärfste Stufe, die mit der Bildrate mithält (15 Bilder:
+  bis 5, 30: bis 7, 60: bis 8), und wird schneller, sobald ein Bild mehr als 60 % seiner Zeit braucht.
+- **Farbiger Text** kommt wegen der halben Farbauflösung (4:2:0) nicht über ~31 dB, auch ohne Codec.
+  Die Helligkeit ist fast perfekt (SSIM 0,999). Abhilfe nur mit 4:4:4 (siehe „Später“).
+- **H.264:** Farbangaben stehen jetzt im Datenstrom. Ratensteuerung, Qualität/Tempo, Puffer,
+  Nachschärfen (`refine`) und ein Key-Frame nach Stillstand (`refresh`) sind einstellbar, aber
+  nicht verändert. Der Software-Encoder von Windows ignoriert das Nachschärfen, und der Key-Frame
+  hilft bei ihm nicht. Er ist beim Scrollen ohnehin schlecht (17 dB bei 4 Mbit/s), wird aber in der
+  App nicht benutzt. Was NVENC daraus macht, muss auf einer echten Grafikkarte gemessen werden:
+
+  ```
+  openspeak-quality --codecs vp9,h264 --gpu --csv nvenc.csv
+  openspeak-quality --codecs h264 --gpu --h264 refine=24
+  openspeak-quality --codecs h264 --gpu --h264 rc=1,quality=80
+  ```
+
+  In der App lassen sich dieselben Werte mit der Umgebungsvariable `OPENSPEAK_H264_TUNING`
+  ausprobieren, zum Beispiel `refine=24,quality=80`.
+- **Offen aus Schritt 1:** Vorrang von Auflösung oder Bildrate unter Last. Das braucht eine
+  verlässliche Schätzung der Bandbreite und wandert deshalb in Schritt 3.
 
 ## Schritte
 

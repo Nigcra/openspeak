@@ -6,6 +6,7 @@
 #include <vpx/vpx_encoder.h>
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <thread>
 
@@ -14,6 +15,24 @@ namespace {
 
 /// Nobody has a screen like this, but the network may claim so.
 constexpr unsigned kMaxSide = 8192;
+
+/// The sharpest speed for a frame rate: more effort at 30 or 60 per second costs the cores that games
+/// and videos need, and these get H.264 from the graphics card where there is one.
+int sharpest(int fps) { return fps >= 60 ? 8 : fps >= 30 ? 7 : 5; }
+/// Where choosing starts: fast enough for most computers.
+int firstSpeed(int fps) { return fps >= 60 ? 8 : fps >= 30 ? 7 : 6; }
+constexpr int kFastest = 9;
+/// The coarsest quantizer for pictures that change.
+constexpr unsigned kCoarsest = 56;
+
+/// The coarsest for a picture that is the same as the one before. Text that stands still is then
+/// sharp after a second instead of after several. With few bits for each pixel it has to be coarser,
+/// or the sharp pictures take so long that the next moving ones are left out. Measured with
+/// tests/quality_bench.cpp: at 1440p, 4 Mbit/s reach 46 dB after a second instead of 37.
+unsigned refineQuantizer(int kbps, int width, int height) {
+    const double bitsPerPixel = kbps * 1000.0 / (static_cast<double>(width) * height);
+    return bitsPerPixel >= 0.8 ? 16 : bitsPerPixel >= 0.4 ? 24 : bitsPerPixel >= 0.2 ? 40 : kCoarsest;
+}
 
 /// Half of the machine stays free for whatever is being shown.
 unsigned threads(int limit) {
@@ -44,7 +63,7 @@ struct VideoEncoder::Impl {
         config.rc_end_usage = VPX_CBR;
         config.rc_target_bitrate = static_cast<unsigned>(kbps);
         config.rc_min_quantizer = 4;
-        config.rc_max_quantizer = 56;
+        config.rc_max_quantizer = kCoarsest;
         config.rc_undershoot_pct = 50;
         config.rc_overshoot_pct = 50;
         config.rc_buf_sz = 1000;
@@ -55,8 +74,7 @@ struct VideoEncoder::Impl {
         if (vpx_codec_enc_init(&codec, vpx_codec_vp9_cx(), &config, 0) != VPX_CODEC_OK)
             throw std::runtime_error("cannot start the video encoder");
         open = true;
-        // The fastest setting is needed for 60 per second, and costs a little sharpness.
-        vpx_codec_control(&codec, VP8E_SET_CPUUSED, fps >= 60 ? 9 : 8);
+        vpx_codec_control(&codec, VP8E_SET_CPUUSED, speed);
         // As many as the width allows, so that every thread has its part of the picture.
         vpx_codec_control(&codec, VP9E_SET_TILE_COLUMNS, 3);
         vpx_codec_control(&codec, VP9E_SET_ROW_MT, 1);
@@ -69,20 +87,62 @@ struct VideoEncoder::Impl {
         vpx_codec_control(&codec, VP8E_SET_MAX_INTRA_BITRATE_PCT, 40u * static_cast<unsigned>(fps));
     }
 
+    void setSpeed(int value) {
+        if (value == speed)
+            return;
+        speed = value;
+        if (open)
+            vpx_codec_control(&codec, VP8E_SET_CPUUSED, speed);
+        average = 0;
+        timed = 0;
+        worst = 0;
+    }
+
+    /// Learns from how long a picture took. Only pictures that follow closely count: a picture that
+    /// did not change is repeated rarely and is quick, which says nothing about moving ones.
+    void timeTaken(double ms, std::int64_t at, bool key) {
+        const auto since = at - lastMs;
+        lastMs = at;
+        if (fixed || key || since > 2000 / fps)
+            return;
+        const double budget = 1000.0 / fps;
+        ++timed;
+        average += (ms - average) / std::min(timed, 8);
+        worst = std::max(worst, ms);
+        // Too slow is noticed at once, as pictures are left out then.
+        if (speed < kFastest && timed >= 4 && average > budget * 0.6) {
+            setSpeed(speed + 1);
+            return;
+        }
+        // More effort only after a few seconds that left plenty of time.
+        if (speed > sharpest(fps) && timed >= 4 * fps && average < budget * 0.3 && worst < budget * 0.6)
+            setSpeed(speed - 1);
+    }
+
     vpx_codec_ctx_t codec{};
     vpx_codec_enc_cfg_t config{};
     bool open = false;
     int kbps = 2000;
     int fps = 15;
+    int speed = firstSpeed(15);
+    std::optional<int> fixed;
+    double average = 0;  ///< Milliseconds for the last pictures that counted.
+    double worst = 0;
+    int timed = 0;  ///< Pictures that counted since the speed changed.
+    std::int64_t lastMs = -1'000'000;
+    VideoFrame previous;  ///< To know whether the next picture is the same.
 };
 
 VideoEncoder::VideoEncoder() : impl_{std::make_unique<Impl>()} {}
 VideoEncoder::~VideoEncoder() = default;
 
 void VideoEncoder::setTarget(int kbps, int fps) {
-    if (fps != impl_->fps)
+    fps = std::max(fps, 1);
+    if (fps != impl_->fps) {
         impl_->close();
-    impl_->fps = fps;
+        impl_->fps = fps;
+        impl_->setSpeed(impl_->fixed.value_or(firstSpeed(fps)));
+    }
     if (kbps == impl_->kbps)
         return;
     impl_->kbps = kbps;
@@ -108,11 +168,23 @@ std::optional<EncodedFrame> VideoEncoder::encode(const VideoFrame& frame, std::i
     image.stride[VPX_PLANE_Y] = frame.width;
     image.stride[VPX_PLANE_U] = image.stride[VPX_PLANE_V] = frame.width / 2;
     image.cs = VPX_CS_BT_709;
+    const bool same = !key && s.previous.width == frame.width && s.previous.height == frame.height &&
+                      s.previous.y == frame.y && s.previous.u == frame.u && s.previous.v == frame.v;
+    if (!same)
+        s.previous = frame;
+    const unsigned most = same ? refineQuantizer(s.kbps, frame.width, frame.height) : kCoarsest;
+    if (most != s.config.rc_max_quantizer) {
+        s.config.rc_max_quantizer = most;
+        vpx_codec_enc_config_set(&s.codec, &s.config);
+    }
+    const auto begin = std::chrono::steady_clock::now();
     if (vpx_codec_encode(&s.codec, &image, ms, static_cast<unsigned long>(1000 / s.fps),
                          key ? VPX_EFLAG_FORCE_KF : 0, VPX_DL_REALTIME) != VPX_CODEC_OK) {
         s.close();
         return std::nullopt;
     }
+    s.timeTaken(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(), ms,
+                key);
     std::optional<EncodedFrame> result;
     vpx_codec_iter_t iterator = nullptr;
     while (const auto* packet = vpx_codec_get_cx_data(&s.codec, &iterator)) {
@@ -124,6 +196,13 @@ std::optional<EncodedFrame> VideoEncoder::encode(const VideoFrame& frame, std::i
                               static_cast<std::uint32_t>(ms * 90)};
     }
     return result;
+}
+
+int VideoEncoder::speed() const { return impl_->speed; }
+
+void VideoEncoder::setSpeed(std::optional<int> speed) {
+    impl_->fixed = speed ? std::optional{std::clamp(*speed, 0, kFastest)} : std::nullopt;
+    impl_->setSpeed(impl_->fixed.value_or(firstSpeed(impl_->fps)));
 }
 
 struct VideoDecoder::Impl {

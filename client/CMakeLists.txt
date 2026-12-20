@@ -19,6 +19,7 @@ add_library(openspeak_core STATIC
     core/audio_device.cpp
     core/audio_engine.cpp
     core/file_transfer.cpp
+    core/h264_tuning.cpp
     core/jitter_buffer.cpp
     core/key_watcher.cpp
     core/log.cpp
@@ -81,7 +82,15 @@ add_test(NAME unit COMMAND openspeak-tests)
 add_executable(openspeak-e2e tests/e2e.cpp)
 target_link_libraries(openspeak-e2e PRIVATE openspeak_core)
 
-set(targets openspeak_core openspeak-cli openspeak-tests openspeak-e2e)
+# Compares how good shared screens look with each codec and setting; takes minutes, so it is not
+# part of ctest either. See tests/quality_bench.cpp.
+add_executable(openspeak-quality tests/quality_bench.cpp)
+target_link_libraries(openspeak-quality PRIVATE openspeak_core)
+if(WIN32)
+    target_link_libraries(openspeak-quality PRIVATE d3d11 winmm)
+endif()
+
+set(targets openspeak_core openspeak-cli openspeak-tests openspeak-e2e openspeak-quality)
 
 # Finds memory errors in tests, which otherwise only crash now and then. In its own build
 # folder: cmake --preset windows -B build-asan -DOPENSPEAK_SANITIZE=ON

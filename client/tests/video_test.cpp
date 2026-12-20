@@ -237,6 +237,75 @@ TEST_CASE("a 1440p screen in motion is encoded quickly") {
     CHECK(encodeMs < 25);
 }
 
+TEST_CASE("a screen that stands still becomes sharp within a second") {
+    // As the screen engine sends it: the same picture again five times a second.
+    const auto still = [](int kbps) {
+        VideoEncoder encoder;
+        VideoDecoder decoder;
+        encoder.setTarget(kbps, 15);
+        const auto frame = scrolled(1280, 720, 0);
+        std::vector<double> quality;
+        std::size_t largest = 0;
+        for (int i = 0; i <= 5; ++i) {
+            const auto encoded = encoder.encode(frame, i * 200, i == 0);
+            // With few bits, it may leave out one to stay within them.
+            REQUIRE((encoded || i > 0));
+            if (!encoded)
+                continue;
+            if (i > 0)
+                largest = std::max(largest, encoded->data.size());
+            const auto decoded = decoder.decode(encoded->data);
+            REQUIRE(decoded);
+            quality.push_back(psnr(frame, *decoded));
+        }
+        MESSAGE(kbps << " kbps: " << quality.front() << " dB at first, " << quality.back()
+                     << " dB after a second, largest repetition " << largest / 1000 << " kB");
+        return std::pair{quality.back() - quality.front(), largest};
+    };
+    const auto [better, largest] = still(1000);
+    CHECK(better > 4);
+    // With few bits it stays as it was, rather than sending pictures that take long to arrive.
+    const auto [poor, poorLargest] = still(150);
+    CHECK(poor < better);
+    CHECK(poorLargest < largest);
+}
+
+TEST_CASE("VP9 takes more effort when there is time for it") {
+    VideoEncoder encoder;
+    encoder.setTarget(1000, 15);
+    const int first = encoder.speed();
+    CHECK(first >= 5);
+    CHECK(first <= 9);
+    // Small pictures take hardly any time, so after a few seconds it may take more.
+    for (int i = 0; i < 200; ++i)
+        encoder.encode(scrolled(320, 180, i * 3), i * 67, i == 0);
+    CHECK(encoder.speed() == 5);
+    // Each frame rate has its own range, and a fixed speed stays.
+    encoder.setTarget(1000, 60);
+    CHECK(encoder.speed() == 8);
+    encoder.setSpeed(9);
+    for (int i = 0; i < 400; ++i)
+        encoder.encode(scrolled(320, 180, i * 3), 20000 + i * 17, false);
+    CHECK(encoder.speed() == 9);
+    encoder.setSpeed(std::nullopt);
+    CHECK(encoder.speed() == 8);
+}
+
+TEST_CASE("settings for H.264 are read from text") {
+    const auto tuning = H264Tuning::parse("rc=1,quality=80,buffer=250,refine=24,refresh=2");
+    CHECK(tuning.rateControl == 1);
+    CHECK(tuning.qualityVsSpeed == 80);
+    CHECK(tuning.bufferMs == 250);
+    CHECK(tuning.refine == 24);
+    CHECK(tuning.refresh == 2);
+    CHECK(tuning.describe() == "rc=1,quality=80,buffer=250,refine=24,refresh=2");
+    const auto odd = H264Tuning::parse("quality=x,,rc=3,nonsense,buffer=12ms");
+    CHECK(odd.rateControl == 3);
+    CHECK_FALSE(odd.qualityVsSpeed);
+    CHECK_FALSE(odd.bufferMs);
+    CHECK(H264Tuning{}.describe() == "default");
+}
+
 TEST_CASE("frames are put together in spite of loss and disorder") {
     VideoPacketizer sender{42};
     VideoAssembler receiver;

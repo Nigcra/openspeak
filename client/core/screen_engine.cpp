@@ -135,6 +135,12 @@ struct ScreenEngine::Impl {
                 h264 = H264Encoder::create(softwareH264());
                 if (h264) {
                     log::info("screens: encoding H.264 with " + h264->name());
+                    // For trying settings of the encoder with real games, see tests/quality_bench.cpp.
+                    if (const char* tuning = std::getenv("OPENSPEAK_H264_TUNING")) {
+                        const auto parsed = H264Tuning::parse(tuning);
+                        h264->setTuning(parsed);
+                        log::info("screens: H.264 settings " + parsed.describe());
+                    }
                 } else {
                     log::info("screens: no graphics card encodes H.264 here, staying with VP9");
                     const std::lock_guard lock{mutex};

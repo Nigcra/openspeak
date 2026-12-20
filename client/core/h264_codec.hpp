@@ -5,12 +5,35 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "core/gpu_frame.hpp"
 #include "core/video_codec.hpp"
 #include "core/video_frame.hpp"
 
 namespace openspeak {
+
+/// Settings of the encoder, to find out which ones look best on which graphics card. What is not
+/// given stays as OpenSpeak sets it (constant bitrate) or as the driver has it.
+struct H264Tuning {
+    /// As eAVEncCommonRateControlMode: 0 constant bitrate, 1 variable up to the target, 3 quality,
+    /// 4 variable with low delay. Variable ones aim at 4/5 of the target, which they never exceed.
+    std::optional<int> rateControl;
+    std::optional<int> qualityVsSpeed;  ///< 0 fastest to 100 sharpest.
+    /// How far the size of single pictures may differ from the average, in milliseconds of the
+    /// bitrate. More gives sharper pictures that take longer to arrive.
+    std::optional<int> bufferMs;
+    /// The coarsest quantizer (0 to 51) for a picture that is the same as the one before, so that
+    /// text which stands still becomes sharp soon. 51 leaves it to the encoder.
+    std::optional<int> refine;
+    /// A key frame once a picture that changed stayed the same this many times, as the screen
+    /// engine repeats it five times a second. Key frames are sharp at once, and large.
+    std::optional<int> refresh;
+
+    /// From text like "rc=1,quality=80,buffer=250,refine=24,refresh=2"; whatever it does not understand stays unset.
+    static H264Tuning parse(std::string_view text);
+    std::string describe() const;
+};
 
 /// H.264 from the graphics card, through Windows' Media Foundation. Elsewhere there is none.
 /// Like VideoEncoder, but only to be used on the thread that created it.
@@ -24,6 +47,8 @@ public:
     H264Encoder& operator=(const H264Encoder&) = delete;
 
     void setTarget(int kbps, int fps);
+    /// Comes into effect with a new stream, which begins with the next picture.
+    void setTuning(const H264Tuning& tuning);
     /// Frames may have any size. Begins key frames with the parameter sets, each alone.
     /// Encoders of graphics cards may finish a picture only after the next one came: then this
     /// gives the oldest finished one, with its own time, and `more` the others, in order.
