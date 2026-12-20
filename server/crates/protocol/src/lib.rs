@@ -349,10 +349,11 @@ pub enum ServerMessage {
         session_id: SessionId,
         silenced: bool,
     },
-    /// Has become an administrator, or is none any more.
-    UserAdmin {
+    /// The symbols next to somebody's name have changed.
+    UserBadges {
         session_id: SessionId,
         admin: bool,
+        badges: Vec<Badge>,
     },
     /// The server has a new name, given by an administrator.
     ServerRenamed {
@@ -438,7 +439,7 @@ pub enum ServerMessage {
         channel_id: ChannelId,
     },
     ChannelIcon {
-        /// As in [`Channel::icon`].
+        /// As in [`Channel::icon`] and [`Badge::icon`].
         icon: String,
         /// A PNG of 64 x 64 pixels in Base64.
         png: String,
@@ -521,6 +522,20 @@ pub struct User {
     #[serde(default)]
     pub silenced: bool,
     /// May manage permissions, and with that get any right.
+    #[serde(default)]
+    pub admin: bool,
+    /// Of their groups that have a picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<Badge>,
+}
+
+/// A group that shows next to the names of its members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Badge {
+    pub name: String,
+    /// Like [`Channel::icon`].
+    pub icon: String,
+    /// The group is what makes administrators, so its picture can stand for that.
     #[serde(default)]
     pub admin: bool,
 }

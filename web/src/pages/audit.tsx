@@ -21,6 +21,7 @@ function title({ action, details }: AuditEntry): string {
     create_group: "Group created",
     rename_group: "Group renamed",
     delete_group: "Group deleted",
+    set_group_icon: details.icon ? "Group icon changed" : "Group icon removed",
     create_channel: "Channel created",
     rename_channel: "Channel renamed",
     set_inherit: details.inherit ? "Channel made public" : "Channel made private",

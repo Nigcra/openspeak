@@ -79,6 +79,9 @@ pub struct BackupGroup {
     pub id: i32,
     pub name: String,
     pub name_key: String,
+    /// A PNG; missing in backups from before groups had icons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -246,6 +249,13 @@ pub enum Change {
     },
     DeleteGroup {
         group_id: GroupId,
+    },
+    /// Gives it a picture, shown next to its members, or with `None` takes it away.
+    SetGroupIcon {
+        group_id: GroupId,
+        /// As in `SetIcon`.
+        #[serde(rename = "icon", serialize_with = "is_some")]
+        png: Option<Vec<u8>>,
     },
     CreateChannel {
         name: String,
@@ -955,7 +965,9 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         Change::SetAfk { channel_id, .. } if !access.channels.contains_key(channel_id) => {
             Err(NOT_FOUND)
         }
-        Change::SetIcon { png: Some(png), .. } if !icon::valid(png) => {
+        Change::SetIcon { png: Some(png), .. } | Change::SetGroupIcon { png: Some(png), .. }
+            if !icon::valid(png) =>
+        {
             invalid("icons are PNG files of 64 x 64 pixels and at most 32 KB")
         }
         Change::SetParent { channel_id, .. }
@@ -1050,6 +1062,7 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         | Change::CreateGroup { .. }
         | Change::RenameGroup { .. }
         | Change::DeleteGroup { .. }
+        | Change::SetGroupIcon { .. }
         | Change::SetInherit { .. }
         // Changes who can get in, as other permissions apply afterwards.
         | Change::SetParent { .. }
@@ -1105,7 +1118,9 @@ fn target(change: &Change, access: &Access) -> String {
         Change::SetMembership { account_id, group_id, .. } => {
             format!("{}, {}", account_name(access, *account_id), group(group_id))
         }
-        Change::RenameGroup { group_id, .. } | Change::DeleteGroup { group_id } => group(group_id),
+        Change::RenameGroup { group_id, .. }
+        | Change::DeleteGroup { group_id }
+        | Change::SetGroupIcon { group_id, .. } => group(group_id),
         Change::RenameChannel { channel_id, .. }
         | Change::SetInherit { channel_id, .. }
         | Change::SetAfk { channel_id, .. }

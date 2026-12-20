@@ -2371,10 +2371,52 @@ private Q_SLOTS:
         picture(anna, QStringLiteral("9-permissions"));
 
         // Everybody sees who is an administrator.
-        QVERIFY(!anna.item(QStringLiteral("Chef"))->icon(3).isNull());
-        QVERIFY(!anna.item(QStringLiteral("Chef"))->toolTip(3).isEmpty());
-        QVERIFY(guest.item(QStringLiteral("Anna"))->icon(3).isNull());
-        QVERIFY(!anna.get<QTreeWidget>("tree")->isColumnHidden(3));
+        const auto badges = [](Window& w, const char* name) {
+            return w.item(QString::fromUtf8(name))->data(3, Qt::AccessibleTextRole).toString();
+        };
+        const auto administrator = QCoreApplication::translate("openspeak::app::ServerPage", "Administrator");
+        QCOMPARE(badges(anna, "Chef"), administrator);
+        QCOMPARE(badges(guest, "Anna"), QString{});
+        auto* tree = anna.get<QTreeWidget>("tree");
+        QVERIFY(!tree->isColumnHidden(3));
+
+        // Groups have pictures, which stand next to their members. That of the group of
+        // administrators replaces the usual symbol.
+        const auto png = [](const QColor& color) {
+            QImage square{64, 64, QImage::Format_ARGB32};
+            square.fill(color);
+            QBuffer file;
+            file.open(QIODevice::WriteOnly);
+            square.save(&file, "PNG");
+            return QByteArray{"{\"png\": \"" + file.data().toBase64() + "\"}"};
+        };
+        const auto group = api("POST", QStringLiteral("/groups"), json("{'name': 'Raid <b>'}")).object()[u"id"].toInt();
+        QVERIFY(group);
+        const auto groupIcon = QStringLiteral("/groups/%1/icon");
+        api("PUT", groupIcon.arg(group), png(Qt::magenta));
+        api("PUT", QStringLiteral("/accounts/%1/groups/%2").arg(chefAccount).arg(group));
+        QTRY_COMPARE(badges(anna, "Chef"), administrator + QStringLiteral(", Raid <b>"));
+        {
+            const auto shot = tree->viewport()->grab().toImage();
+            const auto row = tree->visualItemRect(anna.item(QStringLiteral("Chef"))).center().y();
+            const auto right = tree->header()->sectionViewportPosition(3) + tree->header()->sectionSize(3);
+            const auto scale = shot.devicePixelRatio();
+            QCOMPARE(shot.pixelColor(static_cast<int>((right - 15) * scale), static_cast<int>(row * scale)),
+                     QColor{Qt::magenta});
+        }
+        picture(anna, QStringLiteral("9-groups"));
+        api("PUT", groupIcon.arg(adminGroup), png(Qt::cyan));
+        QTRY_COMPARE(badges(anna, "Chef"), QStringLiteral("Admin, Raid <b>"));
+        {
+            // Somebody who comes later sees them as well.
+            Window later;
+            later.login(port_, QStringLiteral("Spät"));
+            QTRY_VERIFY_WITH_TIMEOUT(later.item(QStringLiteral("Chef")), 10000);
+            QTRY_COMPARE(badges(later, "Chef"), QStringLiteral("Admin, Raid <b>"));
+        }
+        api("DELETE", groupIcon.arg(adminGroup));
+        api("DELETE", QStringLiteral("/groups/%1").arg(group));
+        QTRY_COMPARE(badges(anna, "Chef"), administrator);
 
         // Muted by a moderator: everybody sees it, and Anna is told why nobody hears her.
         chef.connection().muteUser(who(chef, "Anna"), true);

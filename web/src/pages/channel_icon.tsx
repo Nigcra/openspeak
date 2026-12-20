@@ -1,4 +1,4 @@
-// Choosing the icon of a channel: from a search, a file, or a picture copied elsewhere.
+// Choosing the icon of a channel or group: from a search, a file, or a picture copied elsewhere.
 
 import { type DragEvent, type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { type Findings, type Found, type FoundSymbol, call, download } from "../api";
@@ -7,12 +7,11 @@ import { type Text, t } from "../i18n";
 import { Dialog, ErrorNote, Field, useAction } from "../ui";
 
 interface Named {
-  id: number;
   name: string;
   icon?: string | null;
 }
 
-/// In front of the name of a channel, which says everything to those who do not see it.
+/// In front of the name of a channel or group, which says everything to those who do not see it.
 export const ChannelIcon = ({ icon }: { icon?: string | null }) =>
   icon ? <img className="channel-icon" src={`/api/v1/icons/${icon}`} alt="" /> : null;
 
@@ -24,9 +23,9 @@ const loadFound = async (found: Found | FoundSymbol) =>
     ? new Blob([found.svg], { type: "image/svg+xml" })
     : (await download(`/icon-search/picture?url=${encodeURIComponent(found.url)}`)).blob;
 
-export function IconDialog(props: { channel: Named; onClose: () => void; onSaved: () => void }) {
-  const { channel } = props;
-  const [query, setQuery] = useState(channel.name);
+export function IconDialog(props: { of: Named; path: string; onClose: () => void; onSaved: () => void }) {
+  const { of, path } = props;
+  const [query, setQuery] = useState(of.name);
   const [findings, setFindings] = useState<Findings>();
   const [color, setColor] = useState(COLOR);
   const [file, setFile] = useState<Blob>();
@@ -106,13 +105,13 @@ export function IconDialog(props: { channel: Named; onClose: () => void; onSaved
 
   return (
     <Dialog
-      title={t("Icon of {name}", { name: channel.name })}
+      title={t("Icon of {name}", { name: of.name })}
       action={t("Save")}
       wide
       onClose={props.onClose}
       onSubmit={async () => {
         if (!picture) throw new Error(t("Choose a picture first."));
-        await call("PUT", `/channels/${channel.id}/icon`, { png: await iconOf(picture, cut) });
+        await call("PUT", path, { png: await iconOf(picture, cut) });
         props.onSaved();
       }}
     >
@@ -177,11 +176,11 @@ export function IconDialog(props: { channel: Named; onClose: () => void; onSaved
               {(a) => <input {...a} type="color" value={color} onChange={(e) => setColor(e.target.value)} />}
             </Field>
           )}
-          {channel.icon && (
+          {of.icon && (
             <button type="button" disabled={choose.busy}
               onClick={() =>
                 void choose.run(async () => {
-                  await call("DELETE", `/channels/${channel.id}/icon`);
+                  await call("DELETE", path);
                   props.onSaved();
                   props.onClose();
                 })

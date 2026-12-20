@@ -64,6 +64,7 @@ both!(
     names_of_profiles_with_rights_are_protected,
     a_new_profile_takes_over_an_old_one,
     administrators_are_marked,
+    groups_have_icons,
     the_web_interface_moderates_who_is_connected,
     how_many_may_connect_is_kept,
     the_limit_for_screens_is_kept_and_reaches_everyone,
@@ -1343,13 +1344,83 @@ async fn administrators_are_marked(kind: Kind) {
     let group = groups.as_array().unwrap().iter().find(|g| g["name"] == "Admin").unwrap();
     let path = format!("/accounts/{id}/groups/{}", group["id"]);
     let marked = |m| match m {
-        ServerMessage::UserAdmin { session_id, admin } => Some((session_id, admin)),
+        ServerMessage::UserBadges { session_id, admin, .. } => Some((session_id, admin)),
         _ => None,
     };
     api.ok("PUT", &path, json!({})).await;
     assert_eq!(guest.ws.recv_until(marked).await, (member.id, true));
     api.ok("DELETE", &path, json!({})).await;
     assert_eq!(guest.ws.recv_until(marked).await, (member.id, false));
+}
+
+async fn groups_have_icons(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let moderator = Api::login(server, "Mod").await;
+    let member = enter(server, "Mod").await;
+    let admin = enter(server, "Admin").await;
+    let mut guest = Client::connect(server, "guest").await;
+    let groups = api.get("/groups").await;
+    let group = |name: &str| {
+        let found = groups.as_array().unwrap().iter().find(|g| g["name"] == name).unwrap();
+        format!("/groups/{}", found["id"])
+    };
+    let path = format!("{}/icon", group("Moderator"));
+    let red = json!({ "png": icon(1) });
+    // Moderators manage channels, but not groups.
+    assert_eq!(moderator.err("PUT", &path, red.clone()).await, "permission_denied");
+    assert_eq!(moderator.err("DELETE", &path, Value::Null).await, "permission_denied");
+    assert_eq!(api.err("PUT", &path, json!({ "png": "PHN2Zy8+" })).await, "invalid_request");
+    assert_eq!(api.err("PUT", "/groups/99/icon", red.clone()).await, "not_found");
+
+    // Everybody learns of it at once and can ask for the picture.
+    let changed = |m| match m {
+        ServerMessage::UserBadges { session_id, badges, .. } => Some((session_id, badges)),
+        _ => None,
+    };
+    api.ok("PUT", &path, red.clone()).await;
+    let (who, badges) = guest.ws.recv_until(changed).await;
+    assert_eq!((who, badges.len()), (member.id, 1));
+    assert_eq!((badges[0].name.as_str(), badges[0].admin), ("Moderator", false));
+    let hash = badges[0].icon.clone();
+    guest.ws.send(&ClientMessage::GetChannelIcons { icons: vec![hash.clone()] }).await;
+    let png = |m| match m {
+        ServerMessage::ChannelIcon { icon, png } => Some((icon, png)),
+        _ => None,
+    };
+    assert_eq!(guest.ws.recv_until(png).await, (hash.clone(), icon(1)));
+    api.ok("PUT", &format!("{}/icon", group("Admin")), json!({ "png": icon(2) })).await;
+    let (who, badges) = guest.ws.recv_until(changed).await;
+    assert_eq!((who, badges[0].admin), (admin.id, true));
+    // The name shows as well.
+    api.ok("PATCH", &group("Moderator"), json!({ "name": "Helpers" })).await;
+    assert_eq!(guest.ws.recv_until(changed).await.1[0].name, "Helpers");
+
+    // A channel with the same picture keeps it when the group loses it, and the other way round.
+    let talk = format!("/channels/{TALK}/icon");
+    let used = async || db.open().await.icon(&hash).await.unwrap().is_some();
+    api.ok("PUT", &talk, red.clone()).await;
+    api.ok("DELETE", &path, Value::Null).await;
+    assert_eq!(guest.ws.recv_until(changed).await, (member.id, vec![]));
+    assert!(used().await);
+    api.ok("PUT", &path, red).await;
+    api.ok("DELETE", &talk, Value::Null).await;
+    assert!(used().await);
+
+    let backup = api.get("/backup").await;
+    let kept = backup["groups"].as_array().unwrap().iter().find(|g| g["name"] == "Helpers");
+    assert_eq!(kept.unwrap()["icon"], json!(icon(1)));
+    api.ok("DELETE", &group("Moderator"), Value::Null).await;
+    assert!(!used().await, "nobody uses it any more");
+    api.ok("POST", "/restore", backup).await;
+    assert!(used().await);
+    let groups = Api::login(server, "Admin").await.get("/groups").await;
+    let again = groups.as_array().unwrap().iter().find(|g| g["name"] == "Helpers").unwrap();
+    assert_eq!(again["icon"], json!(hash));
 }
 
 async fn the_web_interface_moderates_who_is_connected(kind: Kind) {

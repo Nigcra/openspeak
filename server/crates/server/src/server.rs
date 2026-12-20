@@ -241,7 +241,7 @@ impl Server {
         self.store.as_ref().ok_or(NO_DATABASE)
     }
 
-    /// The picture of a channel in Base64, if a channel has one with this hash now.
+    /// A picture in Base64, if a channel or group has the one with this hash now.
     pub async fn icon(&self, hash: &str) -> Option<String> {
         use base64::Engine;
         let png = self.icon_png(hash).await.ok()?;
@@ -249,8 +249,7 @@ impl Server {
     }
 
     pub async fn icon_png(&self, hash: &str) -> Result<Vec<u8>, Refusal> {
-        let used = |a: &Access| a.channels.values().any(|c| c.icon.as_deref() == Some(hash));
-        if !self.hub.with_access(used) {
+        if !self.hub.with_access(|access| access.uses_icon(hash)) {
             return Err(NOT_FOUND);
         }
         self.store()?.icon(hash).await?.ok_or(NOT_FOUND)

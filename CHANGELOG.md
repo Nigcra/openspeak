@@ -7,6 +7,9 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
 - **Admins erkennen:** Wer Administrator ist, trägt jetzt im Channelbaum und in der Weboberfläche ein
   kleines goldenes Schild neben dem Namen. Server und Client brauchen dafür die neue Version.
+- **Icons für Gruppen:** Gruppen können ein eigenes Bild bekommen, das neben den Namen ihrer
+  Mitglieder steht. Klicke in der Weboberfläche unter „Gruppen“ auf „Icon“; suchen, hochladen und
+  einfügen geht wie bei Channels. Hat die Admin-Gruppe ein eigenes Bild, ersetzt es das Schild.
 - **Sicherheit:** Nach fünf falschen Codes aus der Authenticator-App ist die Anmeldung für das
   Konto 15 Minuten gesperrt, egal von wo die Versuche kommen. Das Protokoll zeigt es an.
 - **Backups:** Sie herunterzuladen und einzuspielen braucht jetzt auch das Recht, Rechte zu

@@ -1,6 +1,7 @@
 import { type Account, type Group, type Me, call, useData } from "../api";
 import { t } from "../i18n";
 import { Dialog, ErrorNote, Loaded, NameField, Page, textOf, useDialog } from "../ui";
+import { ChannelIcon, IconDialog } from "./channel_icon";
 import { ScreenLimitDialog, screenLimitText } from "./screen_limit";
 
 export function Groups({ me }: { me: Me }) {
@@ -20,6 +21,9 @@ export function Groups({ me }: { me: Me }) {
         onChanged={groups.reload}
       />,
     );
+
+  const chooseIcon = (group: Group) =>
+    show(<IconDialog of={group} path={`/groups/${group.id}/icon`} onClose={close} onSaved={groups.reload} />);
 
   const edit = (group?: Group) =>
     show(
@@ -82,7 +86,10 @@ export function Groups({ me }: { me: Me }) {
               <tbody>
                 {groups.map((group) => (
                   <tr key={group.id}>
-                    <th scope="row">{group.name}</th>
+                    <th scope="row">
+                      <ChannelIcon icon={group.icon} />
+                      {group.name}
+                    </th>
                     <td>
                       {accounts.data
                         ?.filter((a) => a.groups.includes(group.id))
@@ -98,6 +105,9 @@ export function Groups({ me }: { me: Me }) {
                       {mayLimit && (
                         <button onClick={() => limitScreens(group)}>{t("Screen limit")}</button>
                       )}
+                      <button title={t("Shown next to the names of its members")} onClick={() => chooseIcon(group)}>
+                        {t("Icon")}
+                      </button>
                       <button onClick={() => edit(group)}>{t("Rename")}</button>
                       <button onClick={() => remove(group)}>{t("Delete")}</button>
                     </td>

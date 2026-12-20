@@ -19,6 +19,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -29,7 +30,9 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTextDocument>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -77,11 +80,17 @@ constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
 constexpr int kScreenColumn = 1;
 constexpr int kCameraColumn = 2;
-constexpr int kAdminColumn = 3;  ///< Hidden while no administrator is there.
+constexpr int kBadgeColumn = 3;  ///< Hidden while nobody has any.
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
 constexpr int kNoteRole = Qt::UserRole + 2;   ///< Shown on the right, not in the native look.
 constexpr int kOwnRole = Qt::UserRole + 3;    ///< Whether we are in this channel.
 constexpr int kWatchRole = Qt::UserRole + 4;  ///< Whether their screen can be watched by a button.
+constexpr int kBadgesRole = Qt::UserRole + 5;      ///< List of icons, from left to right.
+constexpr int kBadgeNamesRole = Qt::UserRole + 6;  ///< What each of them means.
+constexpr int kBadgeSize = 18;
+constexpr int kBadgeStep = kBadgeSize + 4;
+/// More would leave no room for the name. All are named when pointing at the last one.
+constexpr int kMaxBadges = 5;
 constexpr int kMaxReason = 200;
 /// Below this width, the buttons for microphone and sound are symbols only.
 constexpr int kNarrowBelow = 440;
@@ -89,6 +98,42 @@ constexpr int kNarrowBelow = 440;
 constexpr int kWideFrom = 760;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
 constexpr int kWhispererMs = 3000;
+
+/// Draws the symbols of somebody's groups in a row, at the right edge, and names the one under
+/// the pointer.
+class BadgeDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        const auto badges = index.data(kBadgesRole).toList();
+        for (qsizetype i = 0; i < badges.size(); ++i)
+            badges[i].value<QIcon>().paint(painter, place(option.rect, i, badges.size()));
+    }
+
+    bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
+                   const QModelIndex& index) override {
+        const auto count = index.data(kBadgesRole).toList().size();
+        const auto names = index.data(kBadgeNamesRole).toStringList();
+        for (qsizetype i = 0; event->type() == QEvent::ToolTip && i < count; ++i) {
+            const auto badge = place(option.rect, i, count).adjusted(-2, -4, 2, 4);
+            if (badge.contains(event->pos())) {
+                // The last one also stands for those there is no room for.
+                const auto text = i + 1 < count ? names.value(i) : names.mid(i).join(u'\n');
+                QToolTip::showText(event->globalPos(), Qt::convertFromPlainText(text), view->viewport(), badge);
+                return true;
+            }
+        }
+        return QStyledItemDelegate::helpEvent(event, view, option, index);
+    }
+
+private:
+    static QRect place(const QRect& cell, qsizetype index, qsizetype count) {
+        return {cell.right() + 1 - 6 - static_cast<int>(count - index) * kBadgeStep + kBadgeStep - kBadgeSize,
+                cell.top() + (cell.height() - kBadgeSize) / 2, kBadgeSize, kBadgeSize};
+    }
+};
 
 /// The tree, where people can be dragged onto channels to move them.
 class ChannelTree : public QTreeWidget {
@@ -283,9 +328,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree_->header()->resizeSection(kScreenColumn, 30);
     tree_->header()->setSectionResizeMode(kCameraColumn, QHeaderView::Fixed);
     tree_->header()->resizeSection(kCameraColumn, 30);
-    tree_->header()->setSectionResizeMode(kAdminColumn, QHeaderView::Fixed);
-    tree_->header()->resizeSection(kAdminColumn, 30);
-    tree_->setColumnHidden(kAdminColumn, true);
+    tree_->header()->setSectionResizeMode(kBadgeColumn, QHeaderView::Fixed);
+    tree_->setColumnHidden(kBadgeColumn, true);
+    tree_->setItemDelegateForColumn(kBadgeColumn, new BadgeDelegate{tree_});
     tree_->setAccessibleName(tr("Channels and people"));
     tree_->setExpandsOnDoubleClick(false);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -764,6 +809,7 @@ void ServerPage::rebuildTree() {
     userItems_.clear();
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
+    qsizetype most = 0;  // Symbols next to one name.
     const auto add = [&](const auto& self_, QTreeWidgetItem* parent, std::uint32_t id) -> void {
         const auto& info = server.channels.at(id);
         auto* channel = new QTreeWidgetItem{parent, kChannel};
@@ -841,10 +887,27 @@ void ServerPage::rebuildTree() {
                 item->setToolTip(kCameraColumn, text);
                 item->setData(kCameraColumn, Qt::AccessibleTextRole, text);
             }
-            if (user.admin) {
-                item->setIcon(kAdminColumn, icon(QStringLiteral("admin"), cautionColor()));
-                item->setToolTip(kAdminColumn, tr("Administrator"));
-                item->setData(kAdminColumn, Qt::AccessibleTextRole, tr("Administrator"));
+            QVariantList badges;
+            QStringList names;
+            // Unless the picture of their group says so.
+            if (user.admin && std::ranges::none_of(user.badges, &Badge::admin)) {
+                badges << icon(QStringLiteral("admin"), cautionColor());
+                names << tr("Administrator");
+            }
+            for (const auto& badge : user.badges) {
+                // Until the picture is there, which takes a moment.
+                const auto picture = connection_.iconOf(badge);
+                if (picture.isNull())
+                    continue;
+                if (badges.size() < kMaxBadges)
+                    badges << pictureIcon(picture, false);
+                names << QString::fromStdString(badge.name);
+            }
+            if (!badges.isEmpty()) {
+                most = std::max(most, badges.size());
+                item->setData(kBadgeColumn, kBadgesRole, badges);
+                item->setData(kBadgeColumn, kBadgeNamesRole, names);
+                item->setData(kBadgeColumn, Qt::AccessibleTextRole, names.join(QStringLiteral(", ")));
             }
             if (currentType == kUser && currentId == userId)
                 tree_->setCurrentItem(item);
@@ -855,7 +918,9 @@ void ServerPage::rebuildTree() {
     };
     for (const auto id : server.channelsIn(std::nullopt))
         add(add, tree_->invisibleRootItem(), id);
-    tree_->setColumnHidden(kAdminColumn, std::ranges::none_of(server.users, [](const auto& u) { return u.second.admin; }));
+    tree_->setColumnHidden(kBadgeColumn, most == 0);
+    if (most > 0)
+        tree_->header()->resizeSection(kBadgeColumn, static_cast<int>(most) * kBadgeStep + 8);
     updateSpeaking();
 }
 

@@ -54,7 +54,7 @@ Losing the media connection ends the session as well.
 | `kick` | `session_id`, `reason` (optional) | |
 | `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
 | `mute_user` | `session_id`, `muted` | Keeps somebody from being heard until they leave, or lets them be heard again |
-| `get_channel_icons` | `icons`: [`icon` of a Channel] | Each is answered with `channel_icon`, once per connection; unknown ones are not |
+| `get_channel_icons` | `icons`: [`icon` of a Channel or badge] | Each is answered with `channel_icon`, once per connection; unknown ones are not |
 
 `password` is the server password, if the server has one. `account_password` logs in to the
 account called `nickname` and makes the server password unnecessary. See
@@ -90,7 +90,7 @@ unique regardless of case.
 | `user_moved` | `session_id`, `channel_id` |
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
-| `user_admin` | `session_id`, `admin`: has become an administrator, or is none any more |
+| `user_badges` | `session_id`, `admin`, `badges`: as in User, after either has changed |
 | `user_sharing` | `session_id`, `sharing` |
 | `user_camera` | `session_id`, `camera` |
 | `server_renamed` | `name`: what the server is called from now on, after an administrator renamed it |
@@ -117,7 +117,7 @@ Before a channel is removed, everybody in it is moved.
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`, `silenced` (muted by a moderator), `admin` (has `manage_permissions` server-wide). The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`, `silenced` (muted by a moderator), `admin` (has `manage_permissions` server-wide), `badges` [{`name`, `icon`, `admin`}] (their groups that have a picture, which `icon` names as for channels; `admin` if the group allows `manage_permissions`; missing without any). Clients mark administrators with a symbol of their own unless one of the badges has `admin`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,

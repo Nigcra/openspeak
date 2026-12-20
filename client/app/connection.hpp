@@ -83,6 +83,7 @@ public:
     void join(std::uint32_t channelId);
     /// The picture of a channel, null without one or until it has arrived.
     QImage iconOf(const Channel& channel) const { return icons_.value(QByteArray::fromStdString(channel.icon)); }
+    QImage iconOf(const Badge& badge) const { return icons_.value(QByteArray::fromStdString(badge.icon)); }
     bool muted() const { return muted_; }
     bool deafened() const { return deafened_; }
     void setMuted(bool muted);
@@ -275,7 +276,7 @@ private:
     bool deafened_ = false;
     bool away_ = false;
     QHash<QString, int> volumes_;
-    QHash<QByteArray, QImage> icons_;  ///< By Channel::icon.
+    QHash<QByteArray, QImage> icons_;  ///< By Channel::icon and Badge::icon.
     std::set<std::string> requestedIcons_;  ///< In this session.
     std::set<std::uint32_t> whisperUsers_;
     std::set<std::uint32_t> whisperChannels_;

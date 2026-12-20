@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv6Addr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use openspeak_protocol::{AccountId, ChannelId, ChannelPermissions, Permission};
+use openspeak_protocol::{AccountId, Badge, ChannelId, ChannelPermissions, Permission};
 use serde::{Deserialize, Serialize};
 
 pub type GroupId = u32;
@@ -32,6 +32,8 @@ pub struct Access {
     pub max_screen_kbps: Option<u32>,
     /// What the screens of a group's members may use instead, in kbit/s.
     pub group_screen_kbps: BTreeMap<GroupId, u32>,
+    /// The pictures of groups, like [`StoredChannel::icon`].
+    pub group_icons: BTreeMap<GroupId, String>,
     /// How many text messages and offered files somebody may send, if set in the database.
     pub message_rate: Option<Rate>,
     /// How often somebody may change the channel themselves, if set in the database.
@@ -323,6 +325,33 @@ impl Access {
     /// Whether somebody is shown to others as an administrator.
     pub fn administrator(&self, account: Option<AccountId>) -> bool {
         account.is_some() && self.can(account, Permission::ManagePermissions, None)
+    }
+
+    /// The groups of somebody that have a picture.
+    pub fn badges(&self, account: Option<AccountId>) -> Vec<Badge> {
+        let Some(account) = account.and_then(|id| self.accounts.get(&id)) else { return vec![] };
+        let makes_admins = |group| {
+            self.rules.iter().any(|r| {
+                r.subject == Subject::Group(group)
+                    && r.channel_id.is_none()
+                    && r.permission == Permission::ManagePermissions
+                    && r.allow
+            })
+        };
+        let badge = |group: &GroupId| {
+            Some(Badge {
+                name: self.groups.get(group)?.clone(),
+                icon: self.group_icons.get(group)?.clone(),
+                admin: makes_admins(*group),
+            })
+        };
+        account.groups.iter().filter_map(badge).collect()
+    }
+
+    /// Whether a channel or group has the picture with this hash.
+    pub fn uses_icon(&self, hash: &str) -> bool {
+        self.channels.values().any(|c| c.icon.as_deref() == Some(hash))
+            || self.group_icons.values().any(|icon| icon == hash)
     }
 
     fn covers(&self, actor: AccountId, target: Option<AccountId>, channel: Option<u32>) -> bool {

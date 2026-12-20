@@ -75,6 +75,7 @@ struct Connection::Listener : SessionListener {
     void onUserJoined(const User& user) override {
         post([user](Connection& c) {
             c.server_.users[user.sessionId] = user;
+            c.requestIcons();
             c.audio_.engine().setUserVolume(user.sessionId,
                                             static_cast<float>(c.volumeOf(user)) / 100);
             c.applyScreenVolume(user);
@@ -94,6 +95,7 @@ struct Connection::Listener : SessionListener {
     void onUserChanged(const User& user) override {
         post([user](Connection& c) {
             const auto before = std::exchange(c.server_.users[user.sessionId], user);
+            c.requestIcons();
             const bool self = user.sessionId == c.server_.ownSessionId;
             if (self && user.sharing && !before.sharing && c.wantsToShare_) {
                 c.shareRequested_ = false;
@@ -1028,14 +1030,19 @@ void Connection::onWelcome(const ServerState& server) {
 void Connection::requestIcons() {
     std::set<QByteArray> used;
     std::vector<std::string> missing;
-    for (const auto& [id, channel] : server_.channels) {
-        if (channel.icon.empty())
-            continue;
-        auto key = QByteArray::fromStdString(channel.icon);
-        if (!icons_.contains(key) && requestedIcons_.insert(channel.icon).second)
-            missing.push_back(channel.icon);
+    const auto need = [&](const std::string& icon) {
+        if (icon.empty())
+            return;
+        auto key = QByteArray::fromStdString(icon);
+        if (!icons_.contains(key) && requestedIcons_.insert(icon).second)
+            missing.push_back(icon);
         used.insert(std::move(key));
-    }
+    };
+    for (const auto& [id, channel] : server_.channels)
+        need(channel.icon);
+    for (const auto& [id, user] : server_.users)
+        for (const auto& badge : user.badges)
+            need(badge.icon);
     // Those the server has sent in this session stay, as it would not send them again.
     icons_.removeIf([&](const auto& it) {
         return !used.contains(it.key()) && !requestedIcons_.contains(it.key().toStdString());
@@ -1050,7 +1057,7 @@ void Connection::onChannelIcon(const std::string& icon, const std::string& png) 
         return;
     auto file = QByteArray::fromBase64(QByteArray::fromStdString(png));
     if (QCryptographicHash::hash(file, QCryptographicHash::Sha256).toHex() != key) {
-        log::warning("the server sent another picture than that of a channel");
+        log::warning("the server sent another picture than the one asked for");
         return;
     }
     // The size is checked before anything is unpacked: a small file can hold a huge picture.
@@ -1058,7 +1065,7 @@ void Connection::onChannelIcon(const std::string& icon, const std::string& png) 
     QImageReader reader{&buffer, "png"};
     const QImage image = reader.size() == QSize{64, 64} ? reader.read() : QImage{};
     if (image.isNull()) {
-        log::warning("the picture of a channel cannot be read");
+        log::warning("the picture of a channel or group cannot be read");
         return;
     }
     icons_.insert(key, image);

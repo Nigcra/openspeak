@@ -405,7 +405,7 @@ const de = {
   "Limit for shared screens changed": "Grenze für geteilte Bildschirme geändert",
   "a screen may use between 500 and 50000 kbit/s":
     "ein Bildschirm darf zwischen 0,5 und 50 Mbit/s nutzen",
-  // Icons of channels
+  // Icons of channels and groups
   Icon: "Icon",
   "Icon of {name}": "Icon von {name}",
   "Search for pictures": "Bilder suchen",
@@ -436,6 +436,9 @@ const de = {
   "Remove icon": "Icon entfernen",
   "Channel icon changed": "Channel-Icon geändert",
   "Channel icon removed": "Channel-Icon entfernt",
+  "Group icon changed": "Gruppen-Icon geändert",
+  "Group icon removed": "Gruppen-Icon entfernt",
+  "Shown next to the names of its members": "Steht neben den Namen der Mitglieder",
   "too many searches in a short time, wait a minute": "Zu viele Suchen in kurzer Zeit. Warte eine Minute.",
   "this picture cannot be loaded, choose another one":
     "Dieses Bild lässt sich nicht laden. Wähle ein anderes.",

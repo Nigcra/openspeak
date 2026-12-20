@@ -33,6 +33,14 @@ constexpr int kMaxViews = 10;
 /// Enough for a sharp face; the server allows at most 2500.
 constexpr int kCameraKbps = 1500;
 
+std::vector<Badge> parseBadges(const json& j) {
+    std::vector<Badge> badges;
+    if (const auto list = j.find("badges"); list != j.end() && list->is_array())
+        for (const auto& b : *list)
+            badges.push_back({b.at("name").get<std::string>(), b.at("icon").get<std::string>(), b.value("admin", false)});
+    return badges;
+}
+
 User parseUser(const json& j) {
     User user;
     user.sessionId = j.at("session_id");
@@ -48,6 +56,7 @@ User parseUser(const json& j) {
     user.silenced = j.value("silenced", false);
     user.camera = j.value("camera", false);
     user.admin = j.value("admin", false);
+    user.badges = parseBadges(j);
     if (const auto it = j.find("fingerprint"); it != j.end() && it->is_string())
         user.fingerprint = *it;
     return user;
@@ -382,8 +391,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             });
         } else if (type == "user_silenced") {
             changeUser(data, [&](User& u) { u.silenced = data.at("silenced"); });
-        } else if (type == "user_admin") {
-            changeUser(data, [&](User& u) { u.admin = data.at("admin"); });
+        } else if (type == "user_badges") {
+            changeUser(data, [&](User& u) {
+                u.admin = data.at("admin");
+                u.badges = parseBadges(data);
+            });
         } else if (type == "user_sharing") {
             const bool sharing = data.at("sharing");
             if (screen && !sharing && data.at("session_id") == ownSessionId())

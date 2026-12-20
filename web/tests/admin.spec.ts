@@ -362,6 +362,49 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
     if (admin) await picture(page, "11-administrator");
   }
 
+  // Groups have pictures, shown next to their members.
+  const red = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 80;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#ff0000";
+    context.fillRect(0, 0, 80, 80);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  const form = page.getByRole("dialog");
+  const join = async (member: boolean) => {
+    await open(page, "Accounts");
+    await row(page, "Clara").getByRole("button", { name: "Change groups" }).click();
+    await form.getByLabel("Moderator", { exact: true }).setChecked(member);
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toHaveCount(0);
+  };
+  await join(true);
+  await open(page, "Groups");
+  await row(page, "Moderator").getByRole("button", { name: "Icon" }).click();
+  await expect(form.getByLabel("Search for pictures")).toHaveValue("Moderator");
+  await form.getByLabel("Own picture").setInputFiles({
+    name: "red.png", mimeType: "image/png", buffer: Buffer.from(red, "base64"),
+  });
+  await expect(form.getByLabel("Zoom")).toBeVisible();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(row(page, "Moderator").locator("img")).toHaveCount(1);
+  await picture(page, "12-groups");
+  await open(page, "Server");
+  const moderator = node("Clara").getByRole("img", { name: "Moderator" });
+  await expect(moderator).toBeVisible();
+  await expect.poll(() => moderator.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(64);
+  await picture(page, "13-group-icon");
+  await open(page, "Groups");
+  await row(page, "Moderator").getByRole("button", { name: "Icon" }).click();
+  await form.getByRole("button", { name: "Remove icon" }).click();
+  await expect(form).toHaveCount(0);
+  await join(false);
+  await open(page, "Audit log");
+  await expect(page.getByRole("row", { name: "Group icon removed" })).toContainText("Moderator");
+  await open(page, "Server");
+
   // Moving: by the menu, and by dragging onto a channel.
   const dialog = page.getByRole("dialog");
   await menu("David", "Move…");

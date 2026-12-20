@@ -5,7 +5,7 @@ import { type DragEvent, type ReactNode, useState } from "react";
 import { ApiError, type Channel, type Me, type Status, call, download, forgetLogin, useData } from "../api";
 import { subtree } from "../channels";
 import { t } from "../i18n";
-import { AdminBadge, Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { Badges, Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
 import { Durations } from "./accounts";
 import { ChannelIcon, IconDialog } from "./channel_icon";
 
@@ -66,7 +66,7 @@ export function Server({ me }: { me: Me }) {
     );
 
   const chooseIcon = (channel: Place) =>
-    show(<IconDialog channel={channel} onClose={close} onSaved={reload} />);
+    show(<IconDialog of={channel} path={`/channels/${channel.id}/icon`} onClose={close} onSaved={reload} />);
 
   const remove = (channel: Place) =>
     show(
@@ -245,7 +245,7 @@ export function Server({ me }: { me: Me }) {
                           onDragStart={(e) => e.dataTransfer.setData(PERSON, String(person.session_id))}
                         >
                           <span className="name">{person.nickname}</span>
-                          {person.admin && <AdminBadge />}
+                          <Badges user={person} />
                           {person.bot && <span className="tag">{t("bot")}</span>}
                           {person.silenced && <span className="tag warn">{t("muted by a moderator")}</span>}
                           {(person.deafened || person.muted) && (

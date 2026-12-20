@@ -72,6 +72,8 @@ export interface Group {
   name: string;
   /// What the screens of its members may use in kbit/s, instead of the server's limit.
   screen_kbps: number | null;
+  /// Names its picture at `/icons/{hash}`.
+  icon: string | null;
 }
 export interface Channel {
   id: number;
@@ -157,6 +159,8 @@ export interface Status {
     /// Muted by a moderator.
     silenced: boolean;
     admin: boolean;
+    /// Groups that have a picture; `admin` if it makes administrators.
+    badges?: { name: string; icon: string; admin: boolean }[];
   }[];
 }
 export interface Explanation {

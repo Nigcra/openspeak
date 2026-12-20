@@ -50,6 +50,8 @@ server restarts.
 | `PATCH /groups/{id}` | `name` | `manage_permissions` |
 | `DELETE /groups/{id}` | | `manage_permissions` |
 | `PUT /groups/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
+| `PUT /groups/{id}/icon` | `png`, as for channels | `manage_permissions` |
+| `DELETE /groups/{id}/icon` | | `manage_permissions` |
 | `GET /channels` | | |
 | `POST /channels` | `name`, `parent_id` (optional) | `manage_channels`, for a subchannel in the one around it |
 | `PATCH /channels/{id}` | `name` | `manage_channels` in the channel |
@@ -59,8 +61,8 @@ server restarts.
 | `PUT /channels/{id}/icon` | `png`: 64 x 64 pixels, at most 32 KB, in Base64 | `manage_channels` in the channel |
 | `DELETE /channels/{id}/icon` | | `manage_channels` in the channel |
 | `GET /icons/{hash}` | | nothing, not even a login: only who was told the hash can ask |
-| `GET /icon-search?q=` | | `manage_channels` in any channel |
-| `GET /icon-search/picture?url=` | | `manage_channels` in any channel |
+| `GET /icon-search?q=` | | `manage_channels` in any channel, or `manage_permissions` |
+| `GET /icon-search/picture?url=` | | `manage_channels` in any channel, or `manage_permissions` |
 | `DELETE /channels/{id}` | | `manage_channels` in the channel and all of its subchannels |
 | `GET /rules` | | `manage_permissions` |
 | `PUT /rules` | `subject`, `channel_id`, `permission`, `allow` | `manage_permissions` |
@@ -73,7 +75,7 @@ server restarts.
 - A rule's `subject` is `{"kind": "everyone"}`, `{"kind": "group", "id": 1}` or
   `{"kind": "account", "id": 1}`. `channel_id` is null for server-wide rules. `allow` is true,
   false, or null to remove the rule. All fields have to be present.
-- `icon` of a channel is the SHA-256 of its picture, for `/icons/{hash}`, or null.
+- `icon` of a channel or group is the SHA-256 of its picture, for `/icons/{hash}`, or null.
 - `/icon-search` asks three services that need neither an account nor a key: Iconify for `symbols`
   (`title`, `svg`), the Steam store for `games` and Wikimedia Commons for `pictures` (both `title`,
   `url`). A list is null if its service does not answer. Only what was searched for goes there, from

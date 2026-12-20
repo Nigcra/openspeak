@@ -395,7 +395,7 @@ class Bot:
                 user.muted = data.get("muted", user.muted)
                 user.deafened = data.get("deafened", user.deafened)
                 user.away = data.get("away", user.away)
-        elif kind == "user_admin":
+        elif kind == "user_badges":
             user = self.users.get(data["session_id"])
             if user:
                 user.admin = data.get("admin", user.admin)

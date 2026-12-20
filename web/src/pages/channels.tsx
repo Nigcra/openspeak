@@ -75,7 +75,7 @@ export function Channels({ me }: { me: Me }) {
   };
 
   const chooseIcon = (channel: Channel) =>
-    show(<IconDialog channel={channel} onClose={close} onSaved={reload} />);
+    show(<IconDialog of={channel} path={`/channels/${channel.id}/icon`} onClose={close} onSaved={reload} />);
 
   const setAfk = async (channel: Channel, afk: boolean) => {
     await call("PATCH", `/channels/${channel.id}`, { afk });

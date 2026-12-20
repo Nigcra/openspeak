@@ -17,6 +17,13 @@ class AudioEngine;
 class ScreenEngine;
 class ScreenSound;
 
+/// A group that shows its picture next to the names of its members.
+struct Badge {
+    std::string name;
+    std::string icon;  ///< Like Channel::icon.
+    bool admin = false;  ///< The group makes administrators, so its picture stands for that.
+};
+
 struct User {
     std::uint32_t sessionId = 0;
     std::string nickname;
@@ -32,6 +39,7 @@ struct User {
     bool silenced = false;  ///< Muted by a moderator: not heard until they leave.
     bool camera = false;  ///< Their webcam can be watched by those in the same channel.
     bool admin = false;  ///< May manage permissions, and with that get any right.
+    std::vector<Badge> badges;
 };
 
 /// The id of somebody's webcam in Session::watch and ScreenEngine::Viewer: their session id
@@ -188,7 +196,7 @@ public:
     }
     /// The answer to Session::ping came after this many milliseconds.
     virtual void onPong(double milliseconds) { (void)milliseconds; }
-    /// The picture behind a Channel::icon, as the server sent it: supposedly a PNG file in Base64.
+    /// The picture behind a Channel::icon or Badge::icon, as the server sent it: supposedly a PNG file in Base64.
     virtual void onChannelIcon(const std::string& icon, const std::string& png) {
         (void)icon;
         (void)png;
@@ -237,7 +245,7 @@ public:
     std::string certificate() const;
 
     void join(std::uint32_t channelId);
-    /// Asks for the pictures behind Channel::icon, see SessionListener::onChannelIcon. The server
+    /// Asks for the pictures behind Channel::icon and Badge::icon, see SessionListener::onChannelIcon. The server
     /// sends each only once per session.
     void requestIcons(const std::vector<std::string>& icons);
     /// Measures the time to the server and back, see SessionListener::onPong. Does nothing on

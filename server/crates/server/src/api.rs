@@ -65,6 +65,7 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/messages", post(bot_message))
         .route("/groups", get(groups).post(create_group))
         .route("/groups/{id}", patch(rename_group).delete(delete_group))
+        .route("/groups/{id}/icon", put(set_group_icon).delete(remove_group_icon))
         .route("/groups/{id}/screen-limit", put(set_group_screen_limit))
         .route("/channels", get(channels).post(create_channel))
         .route("/channels/{id}", patch(edit_channel).delete(delete_channel))
@@ -769,7 +770,12 @@ async fn groups(State(server): Shared, user: User) -> Result<Json<Value>> {
     let needed = [Permission::ManageAccounts, Permission::ManagePermissions];
     user.read(&server, &needed, |access| {
         let info = |(id, name): (&GroupId, &String)| {
-            json!({ "id": id, "name": name, "screen_kbps": access.group_screen_kbps.get(id) })
+            json!({
+                "id": id,
+                "name": name,
+                "screen_kbps": access.group_screen_kbps.get(id),
+                "icon": access.group_icons.get(id),
+            })
         };
         Json(access.groups.iter().map(info).collect())
     })
@@ -873,18 +879,23 @@ struct NewIcon {
     png: String,
 }
 
+impl NewIcon {
+    fn decode(self) -> Result<Vec<u8>> {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.decode(self.png).map_err(|_| Refusal {
+            code: ErrorCode::InvalidRequest,
+            message: "the icon is not Base64".into(),
+        })
+    }
+}
+
 async fn set_icon(
     State(server): Shared,
     user: User,
     Path(channel_id): Path<ChannelId>,
-    Body(NewIcon { png }): Body<NewIcon>,
+    Body(icon): Body<NewIcon>,
 ) -> Result<StatusCode> {
-    use base64::Engine;
-    let png = base64::engine::general_purpose::STANDARD.decode(png).map_err(|_| Refusal {
-        code: ErrorCode::InvalidRequest,
-        message: "the icon is not Base64".into(),
-    })?;
-    user.change(&server, Change::SetIcon { channel_id, png: Some(png) }).await
+    user.change(&server, Change::SetIcon { channel_id, png: Some(icon.decode()?) }).await
 }
 
 async fn remove_icon(
@@ -893,6 +904,23 @@ async fn remove_icon(
     Path(channel_id): Path<ChannelId>,
 ) -> Result<StatusCode> {
     user.change(&server, Change::SetIcon { channel_id, png: None }).await
+}
+
+async fn set_group_icon(
+    State(server): Shared,
+    user: User,
+    Path(group_id): Path<GroupId>,
+    Body(icon): Body<NewIcon>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::SetGroupIcon { group_id, png: Some(icon.decode()?) }).await
+}
+
+async fn remove_group_icon(
+    State(server): Shared,
+    user: User,
+    Path(group_id): Path<GroupId>,
+) -> Result<StatusCode> {
+    user.change(&server, Change::SetGroupIcon { group_id, png: None }).await
 }
 
 /// Without a login, so that the page can show it as an ordinary picture: only who was told its
@@ -910,7 +938,9 @@ async fn icon(State(server): Shared, Path(hash): Path<String>) -> Result<Respons
 fn may_search_icons(server: &Server, user: &User) -> Result<()> {
     let may = |access: &Access| {
         let can = |channel| access.can(Some(user.0), Permission::ManageChannels, channel);
-        can(None) || access.channels.keys().any(|id| can(Some(*id)))
+        access.can(Some(user.0), Permission::ManagePermissions, None)
+            || can(None)
+            || access.channels.keys().any(|id| can(Some(*id)))
     };
     if server.hub.with_access(may) { Ok(()) } else { Err(DENIED) }
 }
