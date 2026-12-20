@@ -1,193 +1,188 @@
-# Was ist neu in OpenSpeak
+# What is new in OpenSpeak
 
-Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
-zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
+Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
+shows the part about its new version under “What is new?”.
 
 ## 0.1.17
 
-- **Admins erkennen:** Wer Administrator ist, trägt jetzt im Channelbaum und in der Weboberfläche ein
-  kleines goldenes Schild neben dem Namen. Server und Client brauchen dafür die neue Version.
-- **Icons für Gruppen:** Gruppen können ein eigenes Bild bekommen, das neben den Namen ihrer
-  Mitglieder steht. Klicke in der Weboberfläche unter „Gruppen“ auf „Icon“; suchen, hochladen und
-  einfügen geht wie bei Channels. Hat die Admin-Gruppe ein eigenes Bild, ersetzt es das Schild.
-- **Sicherheit:** Nach fünf falschen Codes aus der Authenticator-App ist die Anmeldung für das
-  Konto 15 Minuten gesperrt, egal von wo die Versuche kommen. Das Protokoll zeigt es an.
-- **Backups:** Sie herunterzuladen und einzuspielen braucht jetzt auch das Recht, Rechte zu
-  verwalten, denn die Datei enthält alles Geheime des Servers.
-- **Volle Server:** Einer allein kann nicht mehr alle Plätze belegen. Das letzte Viertel ist für
-  Adressen mit weniger als fünf Verbindungen, Bots und Konten mit Passwort. Dafür dürfen mehr neue
-  Leute auf einmal über denselben Router kommen.
-- **Dateien über den Server:** Das Relay leitet nur noch zwischen den Clients weiter, nicht mehr ins
-  Internet.
-- **Reverse-Proxy:** Der Server warnt beim Start, wenn `--trusted-proxy` fehlt.
-- **Musik-Bot:** Links spielt das Beispiel nur noch, wenn man es mit `OPENSPEAK_MUSIC_LINKS=1`
-  erlaubt.
-- **Firewall-Regel:** Der Installer öffnet für alle Benutzer nur noch UDP.
+- **Recognize admins:** Administrators now have a small golden shield next to their name, in the
+  channel tree and in the web interface. Server and client both need the new version for this.
+- **Icons for groups:** Groups can have a picture of their own, shown next to the names of their
+  members. Click “Icon” under “Groups” in the web interface; searching, uploading and pasting work
+  as for channels. If the admin group has its own picture, it replaces the shield.
+- **Security:** After five wrong codes from the authenticator app, logging in to the account is
+  blocked for 15 minutes, wherever the attempts come from. The audit log shows it.
+- **Backups:** Downloading and restoring them now also needs the right to manage permissions,
+  because the file contains all the secrets of the server.
+- **Full servers:** One person alone can no longer take every place. The last quarter is for
+  addresses with fewer than five connections, bots and accounts with a password. In return, more
+  new people can join at once through the same router.
+- **Files through the server:** The relay now only passes data between the clients, no longer to
+  the internet.
+- **Reverse proxy:** The server warns at the start if `--trusted-proxy` is missing.
+- **Music bot:** The example only plays links if you allow it with `OPENSPEAK_MUSIC_LINKS=1`.
+- **Firewall rule:** When installing for all users, the installer now only opens UDP.
 
 ## 0.1.16
 
-- **Icons für Channels:** Channels können jetzt ein eigenes Bild haben, das alle im Channelbaum
-  sehen. Wer Channels verwalten darf, klickt in der Weboberfläche unter „Channels“ auf „Icon“ und
-  sucht dort nach Symbolen, Spielen und Bildern, ohne Konto. Eigene Bilder gehen auch: als Datei
-  oder kopiert, etwa aus Google Bilder, und mit Strg+V eingefügt. Server und Client brauchen dafür
-  die neue Version.
+- **Icons for channels:** Channels can now have a picture of their own, which everybody sees in the
+  channel tree. Whoever may manage channels clicks “Icon” under “Channels” in the web interface and
+  searches there for symbols, games and pictures, without an account. Your own pictures work too: as
+  a file, or copied, for example from Google Images, and pasted with Ctrl+V. Server and client both
+  need the new version for this.
 
 ## 0.1.15
 
-- **Bildschirm teilen bremst kaum noch:** Mit einer passenden Grafikkarte bleibt dein Bild jetzt
-  komplett auf ihr, vom Aufnehmen bis zum Kodieren. Das entlastet den Prozessor, vor allem neben
-  einem Spiel, und bringt mehr Bilder pro Sekunde. Geht das bei dir nicht, läuft es wie bisher.
-- **Flüssig zuschauen bei 1440p:** Wer einen Bildschirm mit 1440p und 60 FPS ansieht, bekommt jetzt
-  fast alle Bilder zu sehen. Bisher kamen viele Rechner nicht hinterher, und das Bild ruckelte alle
-  paar Sekunden. Dafür braucht die neue Version, wer zuschaut.
+- **Sharing the screen hardly slows anything down:** With a suitable graphics card, your picture now
+  stays on it all the way from capturing to encoding. That takes load off the processor, especially
+  next to a game, and gives more pictures per second. If your computer cannot do this, it works as
+  before.
+- **Smooth watching at 1440p:** Whoever watches a screen with 1440p and 60 FPS now gets to see almost
+  every picture. Until now many computers could not keep up, and the picture stuttered every few
+  seconds. The people watching need the new version for this.
 
 ## 0.1.14
 
-- **Flüssiger Bildschirm teilen:** Wer einen Bildschirm mit 1440p oder 4K teilt, verschickt jetzt
-  deutlich mehr Bilder pro Sekunde, vor allem neben einem Spiel. Bisher kam der Prozessor mit dem
-  Verkleinern auf 1080p nicht hinterher. Nur wer teilt, braucht dafür die neue Version.
-- **Bilder pro Sekunde im Verbindungsstatus:** Während du teilst, steht neben der Bitrate, wie viele
-  Bilder du gerade wirklich verschickst.
+- **Smoother screen sharing:** Whoever shares a screen with 1440p or 4K now sends far more pictures
+  per second, especially next to a game. Until now the processor could not keep up with shrinking
+  them to 1080p. Only the person sharing needs the new version for this.
+- **Pictures per second in the connection status:** While you are sharing, it shows next to the
+  bitrate how many pictures you are really sending.
 
 ## 0.1.12
 
-- **Bitrate beim Bildschirm teilen:** Beim Teilen wählst du selbst, mit wie viel Mbit/s dein Bild
-  gesendet wird. Mehr gibt ein schärferes Bild, weniger lässt mehr von deiner Leitung für Spiele
-  und Sprache übrig. Höher als der Server dir erlaubt geht es nicht.
-- **Gleiche Schrift in allen Farbschemata:** Schwarz, Nachtblau und Petrol zeigen Text jetzt so
-  groß und so scharf wie die normale Darstellung. Die Textgröße stellst du wie bisher in den
-  Einstellungen ein.
+- **Bitrate for screen sharing:** When sharing, you choose yourself how many Mbit/s are used to send
+  your picture. More gives a sharper picture, less leaves more of your connection for games and
+  voice. You cannot go higher than the server allows you.
+- **Same text in every color scheme:** Black, night blue and teal now show text as large and as sharp
+  as the normal look. You still set the text size in the settings.
 
 ## 0.1.11
 
-- **Mehrere Admins:** Weitere Administratoren legst du in der Weboberfläche unter „Konten“ an:
-  ein neues Konto mit der Gruppe Admin. Jeder hat dann seine eigene Anmeldung.
-- **Anmeldung mit Code:** Unter „Mein Konto“ lässt sich eine Authenticator-App wie Aegis,
-  Google Authenticator oder Microsoft Authenticator einrichten. Dann braucht die Anmeldung in der
-  Weboberfläche nach dem Passwort zusätzlich den Code vom Handy. Wer sein Handy verliert, dem
-  schaltet ein anderer Admin die App unter „Konten“ ab, oder auf dem Server
-  `openspeak-server account reset-two-factor <Name>`.
-- **Verbindungsstatus:** Das Signal-Symbol unten neben den Einstellungen zeigt in Grün, Gelb oder
-  Rot, wie gut die Verbindung ist. Ein Klick darauf zeigt Paketverlust in beide Richtungen,
-  den Ping zum Server mit Schwankung, Leerlaufzeit, Dateiübertragungen und, wenn sie laufen,
-  Bildschirm und Kamera in kbit/s mit dem verwendeten Encoder, jeweils mit dem Verlauf der letzten
-  Minute. Den Ping beantworten nur Server ab dieser Version.
-- **Eigene Kamera:** Im Kamerafenster siehst du dein Bild jetzt so, wie die anderen es sehen, also
-  auch mit „Spiegeln“ richtig herum.
-- **Sicherheit (Server):** Wer den Server mit Nachrichten überflutet, wird getrennt. Anmeldungen
-  und neue Profile von derselben Adresse sind begrenzt. Eine Sicherung zurückspielen darf nur, wer
-  den Server verwalten darf.
+- **Several admins:** You add more administrators under “Accounts” in the web interface: a new
+  account with the group Admin. Everybody then has their own login.
+- **Login with a code:** Under “My account” you can set up an authenticator app such as Aegis,
+  Google Authenticator or Microsoft Authenticator. Logging in to the web interface then needs the
+  code from your phone as well, after the password. If somebody loses their phone, another admin
+  turns the app off for them under “Accounts”, or on the server with
+  `openspeak-server account reset-two-factor <name>`.
+- **Connection status:** The signal symbol at the bottom, next to the settings, shows in green,
+  yellow or red how good the connection is. A click on it shows packet loss in both directions, the
+  ping to the server and how much it varies, idle time, file transfers and, while they are running,
+  screen and camera in kbit/s with the encoder in use, each with the course of the last minute. Only
+  servers from this version on answer the ping.
+- **Your own camera:** In the camera window you now see your picture the way the others see it, so
+  it is also the right way round with “Mirror”.
+- **Security (server):** Whoever floods the server with messages is disconnected. Logins and new
+  profiles from the same address are limited. Only those who may manage the server can restore a
+  backup.
 
 ## 0.1.10
 
-- **Neues Aussehen:** In den Einstellungen unter „Fenster“ gibt es jetzt Schwarz, Nachtblau und
-  Petrol (dunkel oder hell), mit größerer Schrift, abgerundeten Knöpfen und einem luftigeren Chat.
-  Voreingestellt bleibt „Nativ“, das bisherige Aussehen.
-- **Breites Fenster:** Ziehst du das Fenster breit, steht der Chat neben den Channels statt darunter.
-- **Wer spricht**, ist an den Balken aus dem Logo zu erkennen.
-- **Webcam drehen und spiegeln:** Ein Rechtsklick auf den Kamera-Knopf dreht dein Bild nach rechts
-  oder links oder spiegelt es, auch während die Kamera läuft. Alle sehen es so, wie du es
-  einstellst. Dasselbe gibt es in den Einstellungen; OpenSpeak merkt es sich.
-- **Für Admins:** Ein Server ohne Passwort ist jetzt erlaubt; dann kommen Gäste immer herein.
-- **Sicherheit:** Namen von Dateien und Leuten zeigt OpenSpeak überall als reinen Text. Das
-  Serverpasswort geht nur noch an den Server, für den du es eingegeben hast. Bringt ein Link für
-  einen bekannten Server einen anderen Schlüssel mit, fragt OpenSpeak jetzt nach, statt ihn
-  einfach zu übernehmen. Dateinamen mit versteckten Steuerzeichen, die etwa aus einer EXE
-  scheinbar eine PDF machen, werden beim Speichern bereinigt.
+- **New look:** The settings now offer black, night blue and teal (dark or light) under “Window”,
+  with larger text, rounded buttons and a more spacious chat. The default is still “Native”, the
+  look so far.
+- **Wide window:** If you make the window wide, the chat is next to the channels instead of below.
+- **Who is speaking** can be told by the bars from the logo.
+- **Turn and mirror the webcam:** A right click on the camera button turns your picture to the right
+  or left or mirrors it, even while the camera is on. Everybody sees it the way you set it. The same
+  is in the settings; OpenSpeak remembers it.
+- **For admins:** A server without a password is now allowed; guests can then always come in.
+- **Security:** OpenSpeak shows the names of files and people as plain text everywhere. The server
+  password only goes to the server you entered it for. If a link for a known server brings a
+  different key, OpenSpeak now asks instead of simply accepting it. File names with hidden control
+  characters, which can make an EXE look like a PDF, for example, are cleaned up when saving.
 
 ## 0.1.9
 
-- **Webcams:** Der Knopf mit der Kamera neben „Bildschirm teilen“ zeigt deine Webcam den anderen im
-  Channel. Welche Kamera, stellst du in den Einstellungen ein. Wer die Kamera an hat, hat ein
-  Kamera-Symbol neben dem Namen; ein Klick darauf öffnet das Fenster mit den Kameras.
-- **Wie in einem Meeting:** Wer zuletzt gesprochen hat, ist groß zu sehen, die anderen klein
-  darunter, so viele wie hinpassen. Ein Klick auf eine kleine Kamera hält sie groß, bis du sie
-  wieder anklickst oder Esc drückst. Kameras, die nicht hinpassen, werden gar nicht empfangen.
-- **Bild im Bild:** Teilt jemand mit Kamera den Bildschirm, liegt die Kamera in einer Ecke seines
-  Bildschirms. Per Rechtsklick wählst du die Ecke, „Groß“ oder „Webcams ausblenden“.
-- **Für Admins:** Das neue Recht „Webcam zeigen“ hat anfangs dieselben Regeln wie „Bildschirm
-  teilen“. Server und Clients brauchen beide 0.1.9 für Webcams.
-- **Auflösung und FPS:** Wer zuschaut, sieht in der Leiste unter dem Bild, wie groß die Bilder
-  ankommen und wie viele pro Sekunde, zum Beispiel „2560 × 1440 · 60 FPS“.
-- **Behoben:** Mit einem zweiten Stream verschwand die Leiste mit Lautstärke und Ton-aus-Knopf.
+- **Webcams:** The button with the camera next to “Share screen” shows your webcam to the others in
+  the channel. You choose which camera in the settings. Whoever has their camera on has a camera
+  symbol next to their name; a click on it opens the window with the cameras.
+- **Like in a meeting:** Whoever spoke last is shown large, the others small below, as many as fit. A
+  click on a small camera keeps it large until you click it again or press Esc. Cameras that do not
+  fit are not received at all.
+- **Picture in picture:** If somebody with a camera shares their screen, the camera is in a corner of
+  their screen. With a right click you choose the corner, “Large” or “Hide webcams”.
+- **For admins:** The new permission “Show the webcam” starts with the same rules as “Share the
+  screen”. Server and clients both need 0.1.9 for webcams.
+- **Resolution and FPS:** Whoever is watching sees in the bar below the picture how large the
+  pictures arrive and how many per second, for example “2560 × 1440 · 60 FPS”.
+- **Fixed:** With a second stream, the bar with the volume and the mute button disappeared.
 
 ## 0.1.8
 
-- **Zurück-Knopf:** In der Ansicht mit einem großen Stream gibt es oben links „← Alle anzeigen“.
-  Der Knopf erscheint, wenn du die Maus bewegst, und blendet sich nach zwei Sekunden wieder aus.
-- **Was du teilst:** Unter dem Chat steht jetzt, welchen Bildschirm oder welches Fenster du
-  gerade teilst, zum Beispiel „Du teilst das Fenster „Spiel“. Es schauen zu: Anna“.
-- **Grafikkarte oder Prozessor** lässt sich in den Einstellungen während des Teilens umstellen
-  und gilt sofort. Ist die Grafikkarte einmal ausgefallen, versucht OpenSpeak es nach dem
-  Umstellen wieder, statt erst nach einem Neustart.
-- **Ruckler mit der Grafikkarte:** Bilder, die die Grafikkarte verspätet fertig hatte, wurden mit
-  dem nächsten Bild zusammen verschickt, und die Zuschauer sahen nur eines davon. Jetzt geht
-  jedes Bild für sich und mit seiner eigenen Zeit hinaus.
+- **Back button:** The view with one large stream has “← Show all” at the top left. The button
+  appears when you move the mouse and fades out again after two seconds.
+- **What you are sharing:** Below the chat you now see which screen or window you are sharing, for
+  example “You are sharing the window “Game”. Watching: Anna”.
+- **Graphics card or processor** can be switched in the settings while sharing and takes effect at
+  once. If the graphics card has failed, OpenSpeak tries it again after switching, instead of only
+  after a restart.
+- **Stutter with the graphics card:** Pictures that the graphics card finished late were sent
+  together with the next one, and the viewers only saw one of them. Now every picture goes out by
+  itself and with its own time.
 
 ## 0.1.7
 
-- **Servernamen in der Liste:** Die zuletzt benutzten Server stehen jetzt als „Name (Adresse)“
-  in der Liste, auch wenn du dich über die IP verbunden hast. Den Namen übernimmt OpenSpeak vom
-  Server und hält ihn aktuell, wenn der Server umbenannt wird. Ein Name, den du einem Favoriten
-  selbst gibst, geht weiterhin vor.
-- **Mehrere Bildschirme:** Ein Klick auf einen Stream zeigt ihn groß, die anderen stehen klein
-  unten in der Mitte. Ein Klick auf eine Vorschau wechselt, Esc oder das Rechtsklick-Menü zeigt
-  wieder alle gleich groß. Ein Doppelklick auf den großen Stream schaltet auf Vollbild.
+- **Server names in the list:** The servers you used last are now in the list as “Name (address)”,
+  even if you connected by IP. OpenSpeak takes the name from the server and keeps it up to date when
+  the server is renamed. A name that you give to a favorite yourself still comes first.
+- **Several screens:** A click on a stream shows it large, with the others small at the bottom in the
+  middle. A click on a preview switches to it, Esc or the right-click menu shows all of them at the
+  same size again. A double click on the large stream switches to full screen.
 
 ## 0.1.6
 
-- **Immer verschlüsselt:** Alles zwischen OpenSpeak und dem Server ist jetzt verschlüsselt,
-  ohne dass du etwas einstellen musst. Der Server stellt sich dafür beim ersten Start selbst
-  ein Zertifikat aus.
-- **Einmal vertrauen:** Beim ersten Verbinden fragt OpenSpeak, ob du dem Server vertraust, und
-  zeigt seinen Schlüssel. Mit einem Link aus dem Webinterface entfällt die Frage. Ändert sich der
-  Schlüssel später, warnt OpenSpeak und verbindet nicht.
-- Die Einstellungen „Verschlüsselte Verbindung“ und „Zertifikat wählen…“ gibt es nicht mehr.
-- **Server:** Das Zertifikat gilt zehn Jahre, erneuert sich selbst und ist im Backup enthalten.
-  Ältere Clients werden aufgefordert, auf 0.1.6 zu aktualisieren.
+- **Always encrypted:** Everything between OpenSpeak and the server is now encrypted, without any
+  settings. For this, the server issues itself a certificate when it starts for the first time.
+- **Trust once:** When you connect for the first time, OpenSpeak asks whether you trust the server
+  and shows its key. With a link from the web interface there is no question. If the key changes
+  later, OpenSpeak warns you and does not connect.
+- The settings “Encrypted connection” and “Choose certificate…” are gone.
+- **Server:** The certificate is valid for ten years, renews itself and is part of the backup. Older
+  clients are asked to update to 0.1.6.
 
 ## 0.1.5
 
-- **Einfachere Updates:** Neue Versionen kommen im Hintergrund. Du installierst sie sofort oder
-  mit „Beim Beenden installieren“, wenn du OpenSpeak schließt. Wer will, lässt das in den
-  Einstellungen immer ohne Nachfrage geschehen.
-- **Ohne Adminrechte:** Neue Installationen sind standardmäßig nur für dich, dann fragt Windows
-  bei Updates nicht mehr nach. „Für alle Benutzer“ geht weiterhin.
-- **Zu alter Client:** Braucht ein Server eine neuere Version, sagt OpenSpeak das und bietet das
-  Update gleich an.
-- **„Was ist neu?“** zeigt diese Liste direkt in OpenSpeak.
-- Der Channelbaum ist weniger eingerückt.
+- **Easier updates:** New versions arrive in the background. You install them right away, or with
+  “Install when closing” when you close OpenSpeak. If you like, the settings make this happen always,
+  without asking.
+- **Without admin rights:** New installations are only for you by default, so Windows no longer asks
+  when updating. Installing for all users is still possible.
+- **Client too old:** If a server needs a newer version, OpenSpeak says so and offers the update
+  right there.
+- **“What is new?”** shows this list directly in OpenSpeak.
+- The channel tree is indented less.
 
 ## 0.1.4
 
-- **Beitreten per Link:** Ein Link wie `openspeak://chat.example.org` öffnet OpenSpeak und
-  verbindet mit dem Server. Das Webinterface zeigt den passenden Link in der Übersicht.
-- **Schutz vor Flooding:** Wer zu viele Nachrichten schreibt oder zu oft den Channel
-  wechselt, wird kurz gebremst. Die Grenzen stellen Admins im Webinterface ein.
-- **Servername:** Admins können den Server im Webinterface umbenennen; alle sehen den neuen
-  Namen sofort.
-- Beim Aktualisieren fragt der Installer nicht mehr nach der Desktop-Verknüpfung.
+- **Join with a link:** A link such as `openspeak://chat.example.org` opens OpenSpeak and connects to
+  the server. The web interface shows the right link in the overview.
+- **Protection against flooding:** Whoever writes too many messages or changes the channel too often
+  is slowed down for a moment. Admins set the limits in the web interface.
+- **Server name:** Admins can rename the server in the web interface; everybody sees the new name at
+  once.
+- The installer no longer asks about the desktop shortcut when updating.
 
 ## 0.1.3
 
-- **Bildschirm teilen über die Grafikkarte:** H.264 auf NVIDIA, AMD oder Intel entlastet den
-  Prozessor, besonders beim Spielen. Ohne passende Grafikkarte geht es wie bisher mit VP9.
-- **Bandbreite pro Gruppe und Profil:** Admins legen fest, wie viel ein geteilter Bildschirm
-  nutzen darf.
+- **Screen sharing with the graphics card:** H.264 on NVIDIA, AMD or Intel takes load off the
+  processor, especially while gaming. Without a suitable graphics card it works with VP9 as before.
+- **Bandwidth per group and profile:** Admins decide how much a shared screen may use.
 
 ## 0.1.2
 
-- **Ton beim Bildschirm teilen:** Mit „Ton teilen“ hören Zuschauer das geteilte Programm
-  oder den ganzen Rechner, mit eigenem Lautstärkeregler pro Bildschirm.
+- **Sound when sharing the screen:** With “Share sound”, viewers hear the shared program or the whole
+  computer, with a volume control for each screen.
 
 ## 0.1.1
 
-- **Serverliste** mit Favoriten auf der Startseite.
-- **Töne** beim Verbinden, Trennen und wenn jemand kommt oder geht.
-- **Tasten** für Mikrofon und Ton, die in jedem Programm wirken.
-- **Größe und Schriftgröße** einstellbar.
-- **Mehrere Bildschirme** gleichzeitig anschauen, nebeneinander oder in eigenen Fenstern.
+- **Server list** with favorites on the start page.
+- **Sounds** when connecting, disconnecting and when somebody comes or goes.
+- **Keys** for microphone and sound that work in every program.
+- **Size and text size** can be set.
+- **Several screens** can be watched at once, side by side or in windows of their own.
 
 ## 0.1.0
 
-- Erste Version: Sprache, Chat, Bildschirm teilen, Dateien, Profile und das Webinterface.
+- First version: voice, chat, screen sharing, files, profiles and the web interface.
