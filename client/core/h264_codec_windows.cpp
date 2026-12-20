@@ -38,8 +38,6 @@ using namespace std::chrono_literals;
 constexpr std::uint8_t kSps = 7, kPps = 8, kSei = 6, kDelimiter = 9;
 /// Nobody has a screen like this, but the network may claim so.
 constexpr UINT32 kMaxSide = 8192;
-/// The coarsest quantizer for a picture that is the same as the one before; see H264Tuning.
-constexpr int kRefine = 51;
 
 void check(HRESULT result, const char* what) {
     if (FAILED(result))
@@ -232,7 +230,6 @@ struct H264Encoder::Impl {
         width = height = 0;
         inputsWanted = 0;
         ready.clear();
-        refining = false;
     }
 
     /// With `card`, pictures come as textures of it, otherwise in ordinary memory.
@@ -517,7 +514,6 @@ struct H264Encoder::Impl {
     /// The picture before, to know whether the next one is the same.
     VideoFrame previous;
     std::weak_ptr<const GpuFrame> previousCard;
-    bool refining = false;
     int changes = 0;   ///< Pictures that differed from the one before, since the last key frame.
     int stillFor = 0;  ///< Pictures that were the same, since the last that differed.
 
@@ -539,21 +535,13 @@ struct H264Encoder::Impl {
         return unchanged;
     }
 
-    /// A finer quantizer for a picture that did not change, the usual one otherwise.
-    void refineIf(bool unchanged) {
-        const int coarsest = tuning.refine.value_or(kRefine);
-        if (unchanged == refining || coarsest >= 51)
-            return;
-        refining = unchanged;
-        setCodecValue(api.Get(), CODECAPI_AVEncVideoMaxQP, static_cast<UINT32>(unchanged ? coarsest : 51));
-    }
 
     template <typename Frame>
     std::optional<EncodedFrame> encode(const Frame& frame, int frameWidth, int frameHeight, ID3D11Device* card,
                                        std::int64_t ms, bool key) {
         try {
-            // Comparing pictures in memory costs time, which only these settings make worth it.
-            const bool unchanged = (tuning.refine || tuning.refresh) && same(frame);
+            // Comparing pictures in memory costs time, which only this setting makes worth it.
+            const bool unchanged = tuning.refresh && same(frame);
             if (!unchanged)
                 ++changes;
             else if (tuning.refresh && changes > 0 && ++stillFor >= *tuning.refresh)
@@ -575,7 +563,6 @@ struct H264Encoder::Impl {
                 if (!api || FAILED(api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &variant)))
                     start(frameWidth, frameHeight, card);
             }
-            refineIf(unchanged && !key && !started);
             lastInputMs = ms;
             const auto input = inputSample(frame);
             input->SetSampleTime(ms * 10'000);

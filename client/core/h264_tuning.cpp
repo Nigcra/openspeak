@@ -26,8 +26,6 @@ H264Tuning H264Tuning::parse(std::string_view text) {
             tuning.qualityVsSpeed = number;
         else if (key == "buffer")
             tuning.bufferMs = number;
-        else if (key == "refine")
-            tuning.refine = number;
         else if (key == "refresh")
             tuning.refresh = number;
     }
@@ -48,7 +46,6 @@ std::string H264Tuning::describe() const {
     add("rc", rateControl);
     add("quality", qualityVsSpeed);
     add("buffer", bufferMs);
-    add("refine", refine);
     add("refresh", refresh);
     return text.empty() ? "default" : text;
 }

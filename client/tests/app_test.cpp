@@ -82,6 +82,7 @@
 #include "app/sounds.hpp"
 #include "app/share_dialog.hpp"
 #include "app/updates.hpp"
+#include "app/video_view.hpp"
 #include "core/audio_engine.hpp"
 #include "core/session.hpp"
 
@@ -1668,6 +1669,101 @@ private Q_SLOTS:
         QTRY_VERIFY(c.connection().cameras().empty());
         QTRY_VERIFY(!window.showsCamera(anna));
         a.connection().stopSharing();
+    }
+
+    void picturesAreDrawnByTheGraphicsCard() {
+        // Areas of one colour, and text-like stripes one pixel wide.
+        constexpr int kWidth = 320, kHeight = 180;
+        QImage original{kWidth, kHeight, QImage::Format_RGB32};
+        original.fill(QColor{30, 120, 200});
+        QPainter{&original}.fillRect(0, 0, kWidth / 2, kHeight / 2, QColor{230, 60, 40});
+        for (int x = 0; x < kWidth / 2; x += 2)
+            for (int y = kHeight / 2; y < kHeight; ++y)
+                original.setPixel(x, y, qRgb(250, 250, 250));
+        const auto picture = std::make_shared<Picture>(fromBgra(original.constBits(),
+                                                                static_cast<std::size_t>(original.bytesPerLine()),
+                                                                kWidth, kHeight, 4096, 4096));
+        // Shown, as in the program: hidden, every picture would need a graphics interface of its own.
+        VideoView view;
+        view.setWindowFlag(Qt::FramelessWindowHint);
+        const auto ratio = view.devicePixelRatioF();
+        view.resize(QSize{kWidth, kHeight} / ratio);
+        view.show();
+        if (!QTest::qWaitForWindowExposed(&view))
+            QSKIP("no desktop to draw on");
+        const auto drawnAt = [&](QRect target) {
+            view.setTiles({{target, picture}});
+            return view.grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+        };
+        const auto same = drawnAt(QRect{0, 0, kWidth, kHeight});
+        if (same.isNull())
+            QSKIP("no graphics interface for drawing here");
+        QCOMPARE(same.size(), QSize(kWidth, kHeight));
+        // Pixel for pixel as the processor converts it, apart from rounding.
+        const auto& expected = picture->image();
+        const auto difference = [](QRgb a, QRgb b) {
+            return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+        };
+        int largest = 0;
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x)
+                // Colours are smoothed between neighbours here and repeated there; only brightness
+                // is compared at the edges between colours.
+                if ((x < kWidth / 2 - 2 || x > kWidth / 2 + 1) && (y < kHeight / 2 - 2 || y > kHeight / 2 + 1))
+                    largest = std::max(largest, difference(same.pixel(x, y), expected.pixel(x, y)));
+        QVERIFY2(largest <= 3, qPrintable(QString::number(largest)));
+        // At half the size, the stripes become an even grey instead of disappearing or flickering.
+        const auto half = drawnAt(QRect{0, 0, kWidth / 2, kHeight / 2});
+        const auto grey = half.pixel(kWidth / 8, kHeight * 3 / 8);
+        QVERIFY2(qGreen(grey) > 110 && qGreen(grey) < 200, qPrintable(QString::number(qGreen(grey))));
+        QVERIFY(difference(half.pixel(kWidth / 8, kHeight / 8), qRgb(230, 60, 40)) <= 4);
+        // Twice the size fills twice the room, and the rest stays black.
+        view.resize(QSize{kWidth * 2, kHeight * 2} / ratio);
+        const auto twice = drawnAt(QRect{0, 0, kWidth * 2, kHeight * 2});
+        QVERIFY(difference(twice.pixel(kWidth / 2, kHeight / 2), qRgb(230, 60, 40)) <= 4);
+        QVERIFY(difference(twice.pixel(kWidth * 3 / 2, kHeight / 2), qRgb(30, 120, 200)) <= 4);
+        const auto boxed = drawnAt(QRect{kWidth / 2, kHeight / 2, kWidth, kHeight});
+        QCOMPARE(boxed.pixel(4, 4), qRgb(0, 0, 0));
+        QVERIFY(difference(boxed.pixel(kWidth / 2 + 20, kHeight / 2 + 20), qRgb(230, 60, 40)) <= 4);
+    }
+
+    void screenWindowDrawsWithTheGraphicsCard() {
+        ScreenWindow window;
+        window.setAttribute(Qt::WA_DontShowOnScreen, false);
+        const auto colored = [](QColor color) {
+            QImage image{640, 360, QImage::Format_RGB32};
+            image.fill(color);
+            return std::make_shared<Picture>(fromBgra(image.constBits(), static_cast<std::size_t>(image.bytesPerLine()),
+                                                      image.width(), image.height(), 4096, 4096));
+        };
+        window.setScreens({{1, QStringLiteral("Anna")}, {2, QStringLiteral("Ben")}}, true);
+        if (!QTest::qWaitForWindowExposed(&window))
+            QSKIP("no desktop to draw on");
+        window.setPicture(1, colored(QColor{230, 60, 40}));
+        window.setPicture(2, colored(QColor{30, 120, 200}));
+        QVERIFY(window.drawsWithGpu());
+        const auto alike = [](QRgb a, QColor b) {
+            return std::abs(qRed(a) - b.red()) <= 6 && std::abs(qGreen(a) - b.green()) <= 6 &&
+                   std::abs(qBlue(a) - b.blue()) <= 6;
+        };
+        const auto seen = [&] { return window.grab().toImage().convertToFormat(QImage::Format_RGB32); };
+        const auto tiles = window.tiles();
+        const auto middleOf = [&](std::size_t i, const QImage& image) {
+            return image.pixel((QPointF{tiles[i].center()} * image.devicePixelRatio()).toPoint());
+        };
+        // The pictures from the graphics card, and the names on top of them.
+        QTRY_VERIFY(alike(middleOf(0, seen()), QColor{230, 60, 40}) && alike(middleOf(1, seen()), QColor{30, 120, 200}));
+        const auto label = (QPointF{tiles[0].topLeft() + QPoint{10, 10}} * seen().devicePixelRatio()).toPoint();
+        QVERIFY(!alike(seen().pixel(label), QColor{230, 60, 40}));
+        // With the processor, the same.
+        window.setGpu(false);
+        QVERIFY(!window.drawsWithGpu());
+        QTRY_VERIFY(alike(middleOf(0, seen()), QColor{230, 60, 40}) && alike(middleOf(1, seen()), QColor{30, 120, 200}));
+        window.setGpu(true);
+        QVERIFY(window.drawsWithGpu());
+        window.setPicture(1, colored(QColor{40, 200, 90}));
+        QTRY_VERIFY(alike(middleOf(0, seen()), QColor{40, 200, 90}));
+        window.setScreens({}, true);
     }
 
     void shareWindow() {

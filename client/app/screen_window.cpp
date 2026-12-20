@@ -13,6 +13,7 @@
 #include <QToolButton>
 
 #include "app/icons.hpp"
+#include "app/video_view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,12 +21,33 @@
 
 namespace openspeak::app {
 
+/// Above the pictures: names, frames, webcams; without the graphics card, the pictures too.
+/// Clicks go through to the window.
+class ScreenWindow::Overlay : public QWidget {
+public:
+    explicit Overlay(ScreenWindow* window) : QWidget{window}, window_{window} {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter{this};
+        window_->paintOverlay(painter, !window_->video_);
+    }
+
+private:
+    ScreenWindow* window_;
+};
+
 ScreenWindow::ScreenWindow() {
     // The program ends with its main window, whatever else is open.
     setAttribute(Qt::WA_QuitOnClose, false);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(240, 160);
     setMouseTracking(true);
+    gpuAllowed_ = !qEnvironmentVariableIsSet("OPENSPEAK_NO_GPU_VIEW");
+    overlay_ = new Overlay{this};
     resize(960, 540);
     bar_ = new QWidget{this};
     bar_->setObjectName("volumeBar");
@@ -66,7 +88,7 @@ ScreenWindow::ScreenWindow() {
             backTimer_->start();
         else {
             back_->hide();
-            update();
+            redraw();
         }
     });
 }
@@ -85,7 +107,7 @@ void ScreenWindow::placeBack() {
     back_->show();
     back_->raise();
     backTimer_->start();
-    update();
+    redraw();
 }
 
 QRect ScreenWindow::area() const {
@@ -167,7 +189,7 @@ void ScreenWindow::buildBar() {
     barLayout_->activate();
     const int barHeight = bar_->sizeHint().height();
     bar_->setGeometry(0, height() - barHeight, width(), barHeight);
-    update();
+    redraw();
 }
 
 QString ScreenWindow::pictureInfo(std::uint32_t sharer) const {
@@ -218,13 +240,14 @@ void ScreenWindow::resizeEvent(QResizeEvent* event) {
     bar_->setGeometry(0, height() - barHeight, width(), barHeight);
     if (back_->isVisible())
         placeBack();
+    redraw();
 }
 
 void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together) {
-    std::vector<QImage> pictures;
+    std::vector<SharedPicture> pictures;
     for (const auto& screen : screens) {
         const auto before = std::ranges::find(screens_, screen.sharer, &Screen::sharer);
-        pictures.push_back(before == screens_.end() ? QImage{} : pictures_[before - screens_.begin()]);
+        pictures.push_back(before == screens_.end() ? nullptr : pictures_[before - screens_.begin()]);
     }
     const bool wasEmpty = screens_.empty();
     screens_ = screens;
@@ -248,19 +271,19 @@ void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together)
         raise();
         activateWindow();
     }
-    update();
+    redraw();
 }
 
 void ScreenWindow::setCameraPicture(std::uint32_t sharer, const QImage& picture) {
     if (pipHidden_ || !shows(sharer))
         return;
     cameras_[sharer] = picture;
-    update();
+    overlay_->update();
 }
 
 void ScreenWindow::keepCameras(const std::set<std::uint32_t>& sharers) {
     if (std::erase_if(cameras_, [&](const auto& c) { return !sharers.contains(c.first); }) > 0)
-        update();
+        overlay_->update();
 }
 
 void ScreenWindow::setPip(Settings::Corner corner, bool large, bool hidden) {
@@ -269,7 +292,7 @@ void ScreenWindow::setPip(Settings::Corner corner, bool large, bool hidden) {
     pipHidden_ = hidden;
     if (hidden)
         cameras_.clear();
-    update();
+    overlay_->update();
 }
 
 QRect ScreenWindow::pictureRect(std::size_t index) const {
@@ -278,10 +301,26 @@ QRect ScreenWindow::pictureRect(std::size_t index) const {
         return {};
     const auto& tile = rects[index];
     const auto& picture = pictures_[index];
-    if (picture.isNull())
+    if (!picture)
         return tile;
-    const auto size = picture.size().scaled(tile.size(), Qt::KeepAspectRatio);
+    const auto size = picture->size().scaled(tile.size(), Qt::KeepAspectRatio);
     return {tile.topLeft() + QPoint{(tile.width() - size.width()) / 2, (tile.height() - size.height()) / 2}, size};
+}
+
+QRect ScreenWindow::pixelRect(std::size_t index) const {
+    const auto rects = tiles();
+    if (index >= rects.size() || index >= pictures_.size() || !pictures_[index])
+        return {};
+    const auto& tile = rects[index];
+    const auto picture = pictures_[index]->size();
+    const auto ratio = devicePixelRatioF();
+    const QRect room{(QPointF{tile.topLeft()} * ratio).toPoint(), (QSizeF{tile.size()} * ratio).toSize()};
+    auto size = picture.scaled(room.size(), Qt::KeepAspectRatio);
+    // Pixel for pixel when it nearly fits, so that text stays sharp.
+    if (qAbs(size.width() - picture.width()) <= 2 && picture.width() <= room.width() + 2 &&
+        picture.height() <= room.height() + 2)
+        size = picture;
+    return {room.topLeft() + QPoint{(room.width() - size.width()) / 2, (room.height() - size.height()) / 2}, size};
 }
 
 QRect ScreenWindow::cameraRect(std::uint32_t sharer) const {
@@ -307,36 +346,101 @@ bool ScreenWindow::shows(std::uint32_t sharer) const {
     return std::ranges::find(screens_, sharer, &Screen::sharer) != screens_.end();
 }
 
-void ScreenWindow::setPicture(std::uint32_t sharer, const QImage& picture) {
+void ScreenWindow::setPicture(std::uint32_t sharer, SharedPicture picture) {
     const auto it = std::ranges::find(screens_, sharer, &Screen::sharer);
-    if (it == screens_.end())
+    if (it == screens_.end() || !picture)
         return;
-    pictures_[it - screens_.begin()] = picture;
+    auto& shown = pictures_[it - screens_.begin()];
+    // Where pictures go changes only with their size; otherwise the graphics card draws them alone.
+    const bool moved = !shown || shown->size() != picture->size();
+    shown = std::move(picture);
+    const auto size = shown->size();
     auto& rate = rates_[sharer];
     ++rate.pictures;
-    if (rate.size != picture.size()) {
-        rate.size = picture.size();
+    if (rate.size != size) {
+        rate.size = size;
         showRates();
     }
     if (!sized_ && screens_.size() == 1 && !isFullScreen() && !isMaximized()) {
         sized_ = true;
         // As large as the picture, if there is room.
         const auto room = screen()->availableSize() * 0.85;
-        auto size = picture.size() / devicePixelRatioF();
-        if (size.width() > room.width() || size.height() > room.height())
-            size.scale(room, Qt::KeepAspectRatio);
-        resize(size + QSize{0, bar_->sizeHint().height()});
+        auto fitted = size / devicePixelRatioF();
+        if (fitted.width() > room.width() || fitted.height() > room.height())
+            fitted.scale(room, Qt::KeepAspectRatio);
+        resize(fitted + QSize{0, bar_->sizeHint().height()});
     }
-    update();
+    if (moved || !video_)
+        redraw();
+    else
+        showPictures();
 }
 
 QImage ScreenWindow::picture(std::optional<std::uint32_t> sharer) const {
     if (screens_.empty())
         return {};
-    if (!sharer)
-        return pictures_.front();
-    const auto it = std::ranges::find(screens_, *sharer, &Screen::sharer);
-    return it == screens_.end() ? QImage{} : pictures_[it - screens_.begin()];
+    const auto it = sharer ? std::ranges::find(screens_, *sharer, &Screen::sharer) : screens_.begin();
+    if (it == screens_.end() || !pictures_[it - screens_.begin()])
+        return {};
+    return pictures_[it - screens_.begin()]->image();
+}
+
+void ScreenWindow::setGpu(bool allowed) {
+    allowed = allowed && !qEnvironmentVariableIsSet("OPENSPEAK_NO_GPU_VIEW");
+    if (allowed == gpuAllowed_)
+        return;
+    gpuAllowed_ = allowed;
+    // Chosen again, the graphics card gets another try.
+    gpuFailed_ = false;
+    redraw();
+}
+
+bool ScreenWindow::drawsWithGpu() const { return video_ != nullptr; }
+
+void ScreenWindow::useGpu() {
+    const bool wanted = gpuAllowed_ && !gpuFailed_ && !screens_.empty();
+    if (wanted == (video_ != nullptr))
+        return;
+    if (!wanted) {
+        delete video_;
+        video_ = nullptr;
+        return;
+    }
+    video_ = new VideoView{this};
+    video_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    connect(video_, &VideoView::failed, this, [this] {
+        // Drawn with the processor from now on, until the setting is chosen again.
+        gpuFailed_ = true;
+        video_->deleteLater();
+        video_ = nullptr;
+        redraw();
+    });
+    video_->show();
+    // Below everything else.
+    video_->lower();
+}
+
+void ScreenWindow::showPictures() {
+    if (!video_)
+        return;
+    std::vector<VideoView::Tile> tiles;
+    for (std::size_t i = 0; i < pictures_.size(); ++i)
+        tiles.push_back({pixelRect(i), pictures_[i]});
+    video_->setTiles(std::move(tiles));
+}
+
+void ScreenWindow::redraw() {
+    useGpu();
+    const auto room = area();
+    if (video_)
+        video_->setGeometry(room);
+    overlay_->setGeometry(room);
+    overlay_->raise();
+    bar_->raise();
+    if (back_->isVisible())
+        back_->raise();
+    showPictures();
+    overlay_->update();
 }
 
 void ScreenWindow::updateTitle() {
@@ -470,7 +574,7 @@ void ScreenWindow::showLarge(std::optional<std::uint32_t> sharer) {
     large_ = sharer && shows(*sharer) && screens_.size() > 1 ? sharer : std::nullopt;
     setCursor(Qt::ArrowCursor);
     placeBack();
-    update();
+    redraw();
 }
 
 void ScreenWindow::mousePressEvent(QMouseEvent* event) {
@@ -508,6 +612,11 @@ void ScreenWindow::mouseMoveEvent(QMouseEvent* event) {
 void ScreenWindow::paintEvent(QPaintEvent*) {
     QPainter painter{this};
     painter.fillRect(rect(), Qt::black);
+}
+
+void ScreenWindow::paintOverlay(QPainter& painter, bool pictures) {
+    if (pictures)
+        painter.fillRect(rect(), Qt::black);
     const auto rects = tiles();
     const auto ratio = devicePixelRatioF();
     for (std::size_t i = 0; i < screens_.size(); ++i) {
@@ -517,21 +626,15 @@ void ScreenWindow::paintEvent(QPaintEvent*) {
         const auto& picture = pictures_[i];
         painter.save();
         painter.setClipRect(tile);
-        if (picture.isNull()) {
+        if (!picture) {
             painter.setPen(Qt::white);
             painter.drawText(tile, Qt::AlignCenter, tr("Waiting for the picture…"));
-        } else {
+        } else if (pictures) {
             // In real pixels, so that text stays sharp when nothing has to be scaled.
             painter.scale(1 / ratio, 1 / ratio);
-            const QRect room{(QPointF{tile.topLeft()} * ratio).toPoint(), (QSizeF{tile.size()} * ratio).toSize()};
-            auto size = picture.size().scaled(room.size(), Qt::KeepAspectRatio);
-            if (qAbs(size.width() - picture.width()) <= 2)
-                size = picture.size();
-            const QRect target{room.topLeft() + QPoint{(room.width() - size.width()) / 2,
-                                                       (room.height() - size.height()) / 2},
-                               size};
-            painter.setRenderHint(QPainter::SmoothPixmapTransform, size != picture.size());
-            painter.drawImage(target, picture);
+            const auto target = pixelRect(i);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, target.size() != picture->size());
+            painter.drawImage(target, picture->image());
         }
         painter.restore();
         // The small ones get a frame, so that they stand apart from the large one.

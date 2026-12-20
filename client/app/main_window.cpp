@@ -161,7 +161,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         meeting_->setSpeaking(speaking);
     });
     newScreenWindow();
-    connect(&connection_, &Connection::pictureArrived, this, [this](std::uint32_t sharer, const QImage& picture) {
+    connect(&connection_, &Connection::pictureArrived, this, [this](std::uint32_t sharer, const SharedPicture& picture) {
         pictures_[sharer] = picture;
         const auto codec = connection_.screen().codecOf(sharer);
         for (const auto& window : screenWindows_) {
@@ -544,6 +544,7 @@ ScreenWindow* MainWindow::newScreenWindow() {
             connection_.setScreenVolumeOf(user->second, percent, muted);
     });
     window->setPip(settings_.pipCorner, settings_.pipLarge, settings_.pipHidden);
+    window->setGpu(settings_.screenHardware);
     connect(window, &ScreenWindow::pipRequested, this, [this](Settings::Corner corner, bool large, bool hidden) {
         settings_.pipCorner = corner;
         settings_.pipLarge = large;
@@ -668,6 +669,8 @@ void MainWindow::applySettings(const Settings& settings) {
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);
     connection_.screen().setHardware(settings_.screenHardware);
+    for (const auto& window : screenWindows_)
+        window->setGpu(settings_.screenHardware);
     cameraCapture_.setTurn(settings_.cameraDegrees, settings_.cameraMirror);
     serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
     // Tests check by hand.

@@ -9,14 +9,18 @@
 #include <set>
 #include <vector>
 
+#include "app/picture.hpp"
 #include "app/settings.hpp"
 
 class QHBoxLayout;
+class QPainter;
 class QLabel;
 class QTimer;
 class QToolButton;
 
 namespace openspeak::app {
+
+class VideoView;
 
 /// Shows the screens of others: one, or several side by side.
 class ScreenWindow : public QWidget {
@@ -34,9 +38,14 @@ public:
     void setScreens(const std::vector<Screen>& screens, bool together);
     const std::vector<Screen>& screens() const { return screens_; }
     bool shows(std::uint32_t sharer) const;
-    void setPicture(std::uint32_t sharer, const QImage& picture);
+    void setPicture(std::uint32_t sharer, SharedPicture picture);
     /// Of the first screen, or of `sharer`.
     QImage picture(std::optional<std::uint32_t> sharer = std::nullopt) const;
+    /// Whether pictures are drawn with the graphics card, where it can. Otherwise, and where it
+    /// cannot, with the processor.
+    void setGpu(bool allowed);
+    /// Whether they are drawn with the graphics card now, as far as known before it drew.
+    bool drawsWithGpu() const;
     /// Where each screen is drawn, in the order of screens().
     std::vector<QRect> tiles() const;
     /// How loud the sound of a screen is played, in percent, and whether not at all.
@@ -83,6 +92,8 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    class Overlay;
+
     struct Volume {
         int percent = 100;
         bool muted = false;
@@ -100,13 +111,26 @@ private:
     std::optional<std::size_t> tileAt(const QPoint& point) const;
     /// Where the picture of a screen is drawn, in its tile.
     QRect pictureRect(std::size_t index) const;
+    /// The same in pixels of the screen, as large as the picture itself when it nearly fits.
+    QRect pixelRect(std::size_t index) const;
+    /// Everything apart from the pictures; with `pictures` also those.
+    void paintOverlay(QPainter& painter, bool pictures);
+    /// After a change of what is shown or where.
+    void redraw();
+    /// Hands the pictures to the graphics card.
+    void showPictures();
+    void useGpu();
 
     std::vector<Screen> screens_;
     std::map<std::uint32_t, Volume> volumes_;
     std::map<std::uint32_t, QString> codecs_;
     QWidget* bar_;
     QHBoxLayout* barLayout_;
-    std::vector<QImage> pictures_;
+    std::vector<SharedPicture> pictures_;
+    VideoView* video_ = nullptr;  ///< Only while drawing with the graphics card.
+    Overlay* overlay_;
+    bool gpuAllowed_ = true;
+    bool gpuFailed_ = false;
     bool together_ = true;
     /// One screen of several shown large, after a click on it; the others small below it.
     std::optional<std::uint32_t> large_;

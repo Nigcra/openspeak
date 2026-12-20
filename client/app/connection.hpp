@@ -14,6 +14,7 @@
 #include <set>
 #include <vector>
 
+#include "app/picture.hpp"
 #include "app/audio.hpp"
 #include "app/settings.hpp"
 #include "core/file_transfer.hpp"
@@ -205,7 +206,7 @@ Q_SIGNALS:
     /// Sharing has started or ended, or somebody else is watching.
     void sharingChanged();
     void watchingChanged();
-    void pictureArrived(std::uint32_t sharer, const QImage& picture);
+    void pictureArrived(std::uint32_t sharer, const SharedPicture& picture);
     /// Our webcam was turned on or off, or somebody else watches it.
     void cameraChanged();
     /// Which webcams we receive.
@@ -328,7 +329,7 @@ private:
     std::vector<std::uint32_t> wantedCameras() const;
     std::mutex pictureMutex_;
     /// On their way to the user interface, the newest of each screen.
-    std::map<std::uint32_t, QImage> pictures_;
+    std::map<std::uint32_t, SharedPicture> pictures_;
 
     QTimer retry_;
     int attempts_ = 0;

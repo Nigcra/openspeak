@@ -121,7 +121,7 @@ private:
     /// Never fewer than one. Those not needed are hidden, not destroyed, as they may be
     /// what asked for the change.
     std::vector<std::unique_ptr<ScreenWindow>> screenWindows_;
-    std::map<std::uint32_t, QImage> pictures_;  ///< The last of each screen we watch.
+    std::map<std::uint32_t, SharedPicture> pictures_;  ///< The last of each screen we watch.
     QStackedWidget* pages_;
     ConnectPage* connectPage_;
     ServerPage* serverPage_;

@@ -23,14 +23,11 @@ struct H264Tuning {
     /// How far the size of single pictures may differ from the average, in milliseconds of the
     /// bitrate. More gives sharper pictures that take longer to arrive.
     std::optional<int> bufferMs;
-    /// The coarsest quantizer (0 to 51) for a picture that is the same as the one before, so that
-    /// text which stands still becomes sharp soon. 51 leaves it to the encoder.
-    std::optional<int> refine;
     /// A key frame once a picture that changed stayed the same this many times, as the screen
     /// engine repeats it five times a second. Key frames are sharp at once, and large.
     std::optional<int> refresh;
 
-    /// From text like "rc=1,quality=80,buffer=250,refine=24,refresh=2"; whatever it does not understand stays unset.
+    /// From text like "rc=1,quality=80,buffer=250,refresh=2"; whatever it does not understand stays unset.
     static H264Tuning parse(std::string_view text);
     std::string describe() const;
 };

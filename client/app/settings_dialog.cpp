@@ -330,7 +330,8 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     encoding_->addItem(tr("Processor only"), false);
     encoding_->setCurrentIndex(settings.screenHardware ? 0 : 1);
     encoding_->setToolTip(tr("The graphics card takes much less of the processor, which helps while playing. "
-                             "When it cannot, or somebody watching cannot show its pictures, the processor encodes."));
+                             "When it cannot, or somebody watching cannot show its pictures, the processor encodes. "
+                             "The screens of others are drawn by the graphics card too."));
     connect(encoding_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
     auto* screens = new QGroupBox{tr("Sharing your screen and camera")};
     auto* screensForm = new QFormLayout{screens};

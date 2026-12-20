@@ -20,12 +20,14 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
 fi
 
 # The Qt of many distributions is too old.
-if [ ! -e "$root/.tools/qt/6.10.3/gcc_64/lib/libQt6Multimedia.so.6" ]; then
+# Looks for qsb, so that an older installation without the shader tools is completed.
+if [ ! -e "$root/.tools/qt/6.10.3/gcc_64/bin/qsb" ]; then
     python3 -m venv "$root/.tools/aqt"
     "$root/.tools/aqt/bin/pip" install --quiet aqtinstall==3.3.0
     # qtdeclarative is for lupdate, which collects the texts to translate, and for capturing screens.
     "$root/.tools/aqt/bin/aqt" install-qt linux desktop 6.10.3 linux_gcc_64 -O "$root/.tools/qt" \
-        -m qtmultimedia --archives qtbase qtsvg qttools qttranslations qtdeclarative icu qtmultimedia
+        -m qtmultimedia qtshadertools --archives qtbase qtsvg qttools qttranslations qtdeclarative icu qtmultimedia \
+        qtshadertools
 fi
 
 cd "$root/client"

@@ -1,4 +1,6 @@
-find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools Multimedia Network Svg Test Widgets)
+# QRhi, for drawing with the graphics card, comes with GuiPrivate; its interface is kept stable all the same.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Gui GuiPrivate LinguistTools Multimedia Network ShaderTools Svg Test Widgets)
 set(CMAKE_AUTOMOC ON)
 
 add_library(openspeak_ui STATIC
@@ -15,6 +17,7 @@ add_library(openspeak_ui STATIC
     app/profile_store.cpp app/profile_store.hpp
     app/main_window.cpp app/main_window.hpp
     app/meeting_window.cpp app/meeting_window.hpp
+    app/picture.cpp app/picture.hpp
     app/screen_capture.cpp app/screen_capture.hpp
     app/sound_capture.hpp
     app/screen_window.cpp app/screen_window.hpp
@@ -24,9 +27,10 @@ add_library(openspeak_ui STATIC
     app/share_dialog.cpp app/share_dialog.hpp
     app/sounds.cpp app/sounds.hpp
     app/theme.cpp app/theme.hpp
-    app/updates.cpp app/updates.hpp)
+    app/updates.cpp app/updates.hpp
+    app/video_view.cpp app/video_view.hpp)
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets
-    PRIVATE LibDataChannel::LibDataChannel Qt6::Multimedia)
+    PRIVATE LibDataChannel::LibDataChannel Qt6::GuiPrivate Qt6::Multimedia)  # GuiPrivate: QRhi
 if(WIN32)
     target_sources(openspeak_ui PRIVATE app/screen_capture_windows.cpp app/sound_capture_windows.cpp)
     target_link_libraries(openspeak_ui PRIVATE crypt32 d3d11 dbghelp dwmapi mmdevapi windowsapp winmm wintrust)
@@ -58,6 +62,10 @@ set_tests_properties(app PROPERTIES SKIP_RETURN_CODE 77)
 file(GLOB icons RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS app/icons/*.svg)
 foreach(program openspeak openspeak-app-tests)
     qt_add_resources(${program} icons PREFIX / BASE app FILES ${icons})
+    # Translated for every graphics interface when building; nothing is compiled while running.
+    # Not for OpenGL ES 2, which cannot read single pixels of a texture.
+    qt_add_shaders(${program} shaders PRECOMPILE PREFIX / BASE app GLSL "300es,330" HLSL 50 MSL 12
+        FILES app/shaders/video.vert app/shaders/video.frag)
 endforeach()
 # One call for both: two would update the same file at the same time.
 qt_add_translations(TARGETS openspeak openspeak-app-tests

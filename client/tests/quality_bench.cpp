@@ -57,9 +57,8 @@ constexpr const char* kUsage = R"(openspeak-quality: how good shared screens loo
   --fps <n>           instead of each clip's own (text 15, colors 15, game 60)
   --vp9-speed <n>     fixed VP9 speed 5..9 instead of the one it chooses
   --h264 <settings>   rc=<0 constant, 1 variable, 3 quality, 4 low delay>,
-                      quality=<0..100>, buffer=<ms>, refine=<quantizer 0..51
-                      for pictures that did not change>, refresh=<a key frame
-                      after a picture that changed stayed the same n times>
+                      quality=<0..100>, buffer=<ms>, refresh=<a key frame after
+                      a picture that changed stayed the same n times>
   --h264-software     Windows' own H.264 encoder when no graphics card has one
   --gpu               H.264 pictures go through the graphics card, as when sharing
   --csv <file>        also write the results there

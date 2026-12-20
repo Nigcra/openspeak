@@ -56,20 +56,13 @@ Text mit 15 Bildern pro Sekunde. Ein voller Lauf dauert dort 14 Minuten; `--clip
   bis 5, 30: bis 7, 60: bis 8), und wird schneller, sobald ein Bild mehr als 60 % seiner Zeit braucht.
 - **Farbiger Text** kommt wegen der halben Farbauflösung (4:2:0) nicht über ~31 dB, auch ohne Codec.
   Die Helligkeit ist fast perfekt (SSIM 0,999). Abhilfe nur mit 4:4:4 (siehe „Später“).
-- **H.264:** Farbangaben stehen jetzt im Datenstrom. Ratensteuerung, Qualität/Tempo, Puffer,
-  Nachschärfen (`refine`) und ein Key-Frame nach Stillstand (`refresh`) sind einstellbar, aber
-  nicht verändert. Der Software-Encoder von Windows ignoriert das Nachschärfen, und der Key-Frame
-  hilft bei ihm nicht. Er ist beim Scrollen ohnehin schlecht (17 dB bei 4 Mbit/s), wird aber in der
-  App nicht benutzt. Was NVENC daraus macht, muss auf einer echten Grafikkarte gemessen werden:
-
-  ```
-  openspeak-quality --codecs vp9,h264 --gpu --csv nvenc.csv
-  openspeak-quality --codecs h264 --gpu --h264 refine=24
-  openspeak-quality --codecs h264 --gpu --h264 rc=1,quality=80
-  ```
-
-  In der App lassen sich dieselben Werte mit der Umgebungsvariable `OPENSPEAK_H264_TUNING`
-  ausprobieren, zum Beispiel `refine=24,quality=80`.
+- **H.264:** Farbangaben stehen jetzt im Datenstrom. Ratensteuerung, Qualität/Tempo, Puffer und ein
+  Key-Frame nach Stillstand (`refresh`) sind einstellbar (`openspeak-quality --h264 …`, in der App
+  `OPENSPEAK_H264_TUNING`), aber nicht verändert. Gemessen auf einer RTX 4080 Super (NVENC über die
+  Grafikkarte): Variable Bitrate mit hoher Qualität bringt nichts, ein feinerer Quantizer für stehende
+  Bilder wird von NVENC wie vom Software-Encoder ignoriert und ist deshalb wieder entfernt. NVENC ist
+  bei bewegtem Text deutlich besser als VP9 (48 statt 42 dB), beim Spiel gleich, bei anfangs
+  stehendem Text mit 4 Mbit/s schwächer (42 statt 49 dB), weil es nur 1,4 Mbit/s nutzt.
 - **Offen aus Schritt 1:** Vorrang von Auflösung oder Bildrate unter Last. Das braucht eine
   verlässliche Schätzung der Bandbreite und wandert deshalb in Schritt 3.
 

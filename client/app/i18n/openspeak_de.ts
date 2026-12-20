@@ -1607,8 +1607,8 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Nur Prozessor</translation>
     </message>
     <message>
-        <source>The graphics card takes much less of the processor, which helps while playing. When it cannot, or somebody watching cannot show its pictures, the processor encodes.</source>
-        <translation>Die Grafikkarte entlastet den Prozessor deutlich, das hilft beim Spielen. Kann sie es nicht oder kann jemand beim Zuschauen ihre Bilder nicht anzeigen, kodiert der Prozessor.</translation>
+        <source>The graphics card takes much less of the processor, which helps while playing. When it cannot, or somebody watching cannot show its pictures, the processor encodes. The screens of others are drawn by the graphics card too.</source>
+        <translation>Die Grafikkarte entlastet den Prozessor deutlich, das hilft beim Spielen. Kann sie es nicht oder kann jemand beim Zuschauen ihre Bilder nicht anzeigen, kodiert der Prozessor. Auch die Bildschirme der anderen zeichnet dann die Grafikkarte.</translation>
     </message>
     <message>
         <source>Sharing your screen and camera</source>

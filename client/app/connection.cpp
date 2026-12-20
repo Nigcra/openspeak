@@ -474,28 +474,29 @@ void Connection::endScreens() {
 
 /// Called on another thread. Pictures that the user interface has no time for are skipped.
 void Connection::onPicture(std::uint32_t sharer, const VideoFrame& frame) {
-    QImage image{frame.width, frame.height, QImage::Format_RGB32};
-    if (image.isNull())
+    auto picture = std::make_shared<Picture>(frame);
+    // Screens are converted by whoever draws them, on the graphics card if it can. Webcams are
+    // small and shown as images, converted here and not in the user interface.
+    if ((sharer & kCamera) != 0 && picture->image().isNull())
         return;
-    toBgra(frame, image.bits(), static_cast<std::size_t>(image.bytesPerLine()));
     const std::lock_guard lock{pictureMutex_};
     const bool underway = !pictures_.empty();
-    pictures_[sharer] = std::move(image);
+    pictures_[sharer] = std::move(picture);
     if (underway)
         return;
     QMetaObject::invokeMethod(
         this,
         [this] {
-            std::map<std::uint32_t, QImage> pictures;
+            std::map<std::uint32_t, SharedPicture> pictures;
             {
                 const std::lock_guard taking{pictureMutex_};
                 pictures = std::exchange(pictures_, {});
             }
-            for (const auto& [sharer, image] : pictures)
+            for (const auto& [sharer, picture] : pictures)
                 if ((sharer & kCamera) != 0 && isWatchingCamera(sharer & ~kCamera))
-                    Q_EMIT cameraPictureArrived(sharer & ~kCamera, image);
+                    Q_EMIT cameraPictureArrived(sharer & ~kCamera, picture->image());
                 else if ((sharer & kCamera) == 0 && isWatching(sharer))
-                    Q_EMIT pictureArrived(sharer, image);
+                    Q_EMIT pictureArrived(sharer, picture);
         },
         Qt::QueuedConnection);
 }

@@ -292,13 +292,12 @@ TEST_CASE("VP9 takes more effort when there is time for it") {
 }
 
 TEST_CASE("settings for H.264 are read from text") {
-    const auto tuning = H264Tuning::parse("rc=1,quality=80,buffer=250,refine=24,refresh=2");
+    const auto tuning = H264Tuning::parse("rc=1,quality=80,buffer=250,refresh=2");
     CHECK(tuning.rateControl == 1);
     CHECK(tuning.qualityVsSpeed == 80);
     CHECK(tuning.bufferMs == 250);
-    CHECK(tuning.refine == 24);
     CHECK(tuning.refresh == 2);
-    CHECK(tuning.describe() == "rc=1,quality=80,buffer=250,refine=24,refresh=2");
+    CHECK(tuning.describe() == "rc=1,quality=80,buffer=250,refresh=2");
     const auto odd = H264Tuning::parse("quality=x,,rc=3,nonsense,buffer=12ms");
     CHECK(odd.rateControl == 3);
     CHECK_FALSE(odd.qualityVsSpeed);
