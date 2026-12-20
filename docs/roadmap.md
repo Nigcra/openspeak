@@ -68,12 +68,12 @@ The order puts technical risk first. Each step should leave something usable.
 - Files can only be sent while sender and receiver are both connected. In a channel, the sender
   uploads the file once for everyone who accepts it. The relay of the server has no limit of its
   own for bandwidth.
-- Shared screens come without sound. Everybody gets the same quality: a watcher with a slow
-  connection sees a picture that stalls, and the server does not adapt it.
+- The sound of a shared screen needs Windows 10 2004 or later. Everybody gets the same quality: a
+  watcher with a slow connection sees a picture that stalls, and the server does not adapt it.
 - A shared screen needs a lot of bandwidth at the server, see `--max-screen-kbps`. There is a limit
   per screen, but none for all of them together.
-- Updates come from the GitHub repository, which is private for now, so the client finds none
-  yet. Until the installer is signed, only GitHub's checksum vouches for a download.
+- Updates come from the releases on GitHub. Until the installer is signed, only GitHub's checksum
+  vouches for a download.
 - People cannot register themselves. They change their password in the web interface.
 - The Linux client passes the automatic tests, but nobody has used it with a screen and a sound
   card yet. It has no global keys for push-to-talk and whispering. Capturing screens has not been tried
