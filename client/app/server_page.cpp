@@ -77,6 +77,7 @@ constexpr int kIdRole = Qt::UserRole;
 constexpr int kLookRole = Qt::UserRole + 1;  ///< What is currently shown, to avoid repainting.
 constexpr int kScreenColumn = 1;
 constexpr int kCameraColumn = 2;
+constexpr int kAdminColumn = 3;  ///< Hidden while no administrator is there.
 enum ItemType { kChannel = QTreeWidgetItem::UserType, kUser };
 constexpr int kNoteRole = Qt::UserRole + 2;   ///< Shown on the right, not in the native look.
 constexpr int kOwnRole = Qt::UserRole + 3;    ///< Whether we are in this channel.
@@ -273,7 +274,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree->viewport()->setAttribute(Qt::WA_Hover);
     tree_ = tree;
     tree_->setObjectName("tree");
-    tree_->setColumnCount(3);
+    tree_->setColumnCount(4);
     tree_->setHeaderHidden(true);
     tree_->header()->setStretchLastSection(false);
     tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -282,6 +283,9 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree_->header()->resizeSection(kScreenColumn, 30);
     tree_->header()->setSectionResizeMode(kCameraColumn, QHeaderView::Fixed);
     tree_->header()->resizeSection(kCameraColumn, 30);
+    tree_->header()->setSectionResizeMode(kAdminColumn, QHeaderView::Fixed);
+    tree_->header()->resizeSection(kAdminColumn, 30);
+    tree_->setColumnHidden(kAdminColumn, true);
     tree_->setAccessibleName(tr("Channels and people"));
     tree_->setExpandsOnDoubleClick(false);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -837,6 +841,11 @@ void ServerPage::rebuildTree() {
                 item->setToolTip(kCameraColumn, text);
                 item->setData(kCameraColumn, Qt::AccessibleTextRole, text);
             }
+            if (user.admin) {
+                item->setIcon(kAdminColumn, icon(QStringLiteral("admin"), cautionColor()));
+                item->setToolTip(kAdminColumn, tr("Administrator"));
+                item->setData(kAdminColumn, Qt::AccessibleTextRole, tr("Administrator"));
+            }
             if (currentType == kUser && currentId == userId)
                 tree_->setCurrentItem(item);
         }
@@ -846,6 +855,7 @@ void ServerPage::rebuildTree() {
     };
     for (const auto id : server.channelsIn(std::nullopt))
         add(add, tree_->invisibleRootItem(), id);
+    tree_->setColumnHidden(kAdminColumn, std::ranges::none_of(server.users, [](const auto& u) { return u.second.admin; }));
     updateSpeaking();
 }
 

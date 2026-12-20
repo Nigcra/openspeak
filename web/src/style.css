@@ -144,6 +144,17 @@ nav a[aria-current] {
   font-size: 0.87rem;
   font-weight: 400;
 }
+.admin {
+  width: 1.1em;
+  height: 1.1em;
+  margin-left: 0.4rem;
+  vertical-align: -0.2em;
+  fill: none;
+  stroke: light-dark(#8a5a00, #f2c14e);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .nowrap {
   white-space: nowrap;
 }

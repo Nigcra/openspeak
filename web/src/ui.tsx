@@ -158,3 +158,14 @@ export function QrCode(props: { rows: boolean[][]; label: string }) {
 }
 
 export const textOf = (form: FormData, name: string) => String(form.get(name) ?? "");
+
+/// Marks an administrator, next to the name.
+export function AdminBadge() {
+  return (
+    <svg className="admin" viewBox="0 0 24 24" role="img" aria-label={t("Administrator")}>
+      <title>{t("Administrator")}</title>
+      <path d="M12 3l7.5 2.8v5.2c0 4.9-3.1 8.2-7.5 10-4.4-1.8-7.5-5.1-7.5-10V5.8z" />
+      <path d="M8.8 11.8l2.3 2.3 4.2-4.4" />
+    </svg>
+  );
+}

@@ -47,6 +47,7 @@ User parseUser(const json& j) {
     user.bot = j.value("bot", false);
     user.silenced = j.value("silenced", false);
     user.camera = j.value("camera", false);
+    user.admin = j.value("admin", false);
     if (const auto it = j.find("fingerprint"); it != j.end() && it->is_string())
         user.fingerprint = *it;
     return user;
@@ -381,6 +382,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             });
         } else if (type == "user_silenced") {
             changeUser(data, [&](User& u) { u.silenced = data.at("silenced"); });
+        } else if (type == "user_admin") {
+            changeUser(data, [&](User& u) { u.admin = data.at("admin"); });
         } else if (type == "user_sharing") {
             const bool sharing = data.at("sharing");
             if (screen && !sharing && data.at("session_id") == ownSessionId())

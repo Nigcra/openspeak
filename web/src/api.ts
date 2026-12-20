@@ -156,6 +156,7 @@ export interface Status {
     bot: boolean;
     /// Muted by a moderator.
     silenced: boolean;
+    admin: boolean;
   }[];
 }
 export interface Explanation {

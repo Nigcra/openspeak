@@ -348,6 +348,20 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await menu("Clara", "Let speak again");
   await expect(node("Clara")).not.toContainText("muted by a moderator");
 
+  // Administrators are marked.
+  const badge = node("Clara").getByRole("img", { name: "Administrator" });
+  await expect(badge).toHaveCount(0);
+  for (const admin of [true, false]) {
+    await open(page, "Accounts");
+    await row(page, "Clara").getByRole("button", { name: "Change groups" }).click();
+    await page.getByRole("dialog").getByLabel("Admin", { exact: true }).setChecked(admin);
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await open(page, "Server");
+    await expect(badge).toHaveCount(admin ? 1 : 0);
+    if (admin) await picture(page, "11-administrator");
+  }
+
   // Moving: by the menu, and by dragging onto a channel.
   const dialog = page.getByRole("dialog");
   await menu("David", "Move…");

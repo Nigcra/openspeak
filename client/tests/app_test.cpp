@@ -2370,6 +2370,12 @@ private Q_SLOTS:
         QTest::qWait(100);
         picture(anna, QStringLiteral("9-permissions"));
 
+        // Everybody sees who is an administrator.
+        QVERIFY(!anna.item(QStringLiteral("Chef"))->icon(3).isNull());
+        QVERIFY(!anna.item(QStringLiteral("Chef"))->toolTip(3).isEmpty());
+        QVERIFY(guest.item(QStringLiteral("Anna"))->icon(3).isNull());
+        QVERIFY(!anna.get<QTreeWidget>("tree")->isColumnHidden(3));
+
         // Muted by a moderator: everybody sees it, and Anna is told why nobody hears her.
         chef.connection().muteUser(who(chef, "Anna"), true);
         QTRY_VERIFY(anna.connection().self()->silenced);

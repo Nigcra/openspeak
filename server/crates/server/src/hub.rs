@@ -225,6 +225,7 @@ impl Hub {
         }
         let account = account_id.and_then(|id| state.access.accounts.get(&id));
         let bot = account.is_some_and(|a| a.bot);
+        let admin = state.access.administrator(account_id);
         let nickname = match account {
             Some(account) => account.name.clone(),
             None => nickname.trim().to_owned(),
@@ -275,6 +276,7 @@ impl Hub {
             away: false,
             bot,
             silenced: false,
+            admin,
         };
         self.broadcast(&mut state, &ServerMessage::UserJoined { user: user.clone() });
         let session = Session {
@@ -978,6 +980,17 @@ impl Hub {
             .collect();
         for (id, reason) in unwelcome {
             self.eject_locked(&mut state, id, reason);
+        }
+        let mut changed = Vec::new();
+        for (id, session) in &mut state.sessions {
+            let admin = access.administrator(session.user.account_id);
+            if session.user.admin != admin {
+                session.user.admin = admin;
+                changed.push((*id, admin));
+            }
+        }
+        for (session_id, admin) in changed {
+            self.broadcast(&mut state, &ServerMessage::UserAdmin { session_id, admin });
         }
         // Whoever was moved somewhere without being allowed to join may stay. Only a
         // permission that has just been taken away has consequences.

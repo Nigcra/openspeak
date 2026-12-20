@@ -76,6 +76,7 @@ class User:
     away: bool = False
     sharing: bool = False
     bot: bool = False
+    admin: bool = False
 
     @classmethod
     def _of(cls, data: dict[str, Any]) -> User:
@@ -89,6 +90,7 @@ class User:
             away=data.get("away", False),
             sharing=data.get("sharing", False),
             bot=data.get("bot", False),
+            admin=data.get("admin", False),
         )
 
 
@@ -393,6 +395,10 @@ class Bot:
                 user.muted = data.get("muted", user.muted)
                 user.deafened = data.get("deafened", user.deafened)
                 user.away = data.get("away", user.away)
+        elif kind == "user_admin":
+            user = self.users.get(data["session_id"])
+            if user:
+                user.admin = data.get("admin", user.admin)
         elif kind == "user_sharing":
             user = self.users.get(data["session_id"])
             if user:

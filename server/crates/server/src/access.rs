@@ -320,6 +320,11 @@ impl Access {
             && self.channels.keys().all(|id| self.covers(actor, Some(target), Some(*id)))
     }
 
+    /// Whether somebody is shown to others as an administrator.
+    pub fn administrator(&self, account: Option<AccountId>) -> bool {
+        account.is_some() && self.can(account, Permission::ManagePermissions, None)
+    }
+
     fn covers(&self, actor: AccountId, target: Option<AccountId>, channel: Option<u32>) -> bool {
         self.can(Some(actor), Permission::ManagePermissions, None)
             || self

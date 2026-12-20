@@ -1,7 +1,7 @@
 import { type Status, useData } from "../api";
 import { indent, nested } from "../channels";
 import { durationText, locale, t } from "../i18n";
-import { Loaded, Page } from "../ui";
+import { AdminBadge, Loaded, Page } from "../ui";
 import { ChannelIcon } from "./channel_icon";
 import { Load } from "./load";
 
@@ -66,6 +66,7 @@ export function Overview() {
                     {users.map((user) => (
                       <li key={user.session_id}>
                         {user.nickname}
+                        {user.admin && <AdminBadge />}
                         {(user.deafened || user.muted) && (
                           <span className="tag">
                             {user.deafened ? t("sound off") : t("microphone off")}

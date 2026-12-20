@@ -349,6 +349,11 @@ pub enum ServerMessage {
         session_id: SessionId,
         silenced: bool,
     },
+    /// Has become an administrator, or is none any more.
+    UserAdmin {
+        session_id: SessionId,
+        admin: bool,
+    },
     /// The server has a new name, given by an administrator.
     ServerRenamed {
         name: String,
@@ -515,6 +520,9 @@ pub struct User {
     /// Muted by a moderator.
     #[serde(default)]
     pub silenced: bool,
+    /// May manage permissions, and with that get any right.
+    #[serde(default)]
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

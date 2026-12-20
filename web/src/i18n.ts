@@ -340,6 +340,7 @@ const de = {
     "Die Person kann sofort wiederkommen. Sperre sie, um sie fernzuhalten.",
   bot: "Bot",
   away: "abwesend",
+  Administrator: "Administrator",
   "muted by a moderator": "von Moderation stummgeschaltet",
   "for people who are away": "für Abwesende",
   "Most people at once": "Höchstens gleichzeitig",

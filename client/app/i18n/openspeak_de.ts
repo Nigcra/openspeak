@@ -1192,6 +1192,10 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Hat in einem anderen Channel die Kamera an</translation>
     </message>
     <message>
+        <source>Administrator</source>
+        <translation>Administrator</translation>
+    </message>
+    <message>
         <source>%1 (you)</source>
         <translation>%1 (du)</translation>
     </message>

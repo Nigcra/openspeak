@@ -5,6 +5,8 @@ zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
 ## Unveröffentlicht
 
+- **Admins erkennen:** Wer Administrator ist, trägt jetzt im Channelbaum und in der Weboberfläche ein
+  kleines goldenes Schild neben dem Namen. Server und Client brauchen dafür die neue Version.
 - **Sicherheit:** Nach fünf falschen Codes aus der Authenticator-App ist die Anmeldung für das
   Konto 15 Minuten gesperrt, egal von wo die Versuche kommen. Das Protokoll zeigt es an.
 - **Backups:** Sie herunterzuladen und einzuspielen braucht jetzt auch das Recht, Rechte zu

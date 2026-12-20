@@ -31,6 +31,7 @@ struct User {
     bool bot = false;  ///< A program, logged in with a key.
     bool silenced = false;  ///< Muted by a moderator: not heard until they leave.
     bool camera = false;  ///< Their webcam can be watched by those in the same channel.
+    bool admin = false;  ///< May manage permissions, and with that get any right.
 };
 
 /// The id of somebody's webcam in Session::watch and ScreenEngine::Viewer: their session id

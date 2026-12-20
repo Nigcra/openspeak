@@ -63,6 +63,7 @@ both!(
     only_real_profiles_get_in,
     names_of_profiles_with_rights_are_protected,
     a_new_profile_takes_over_an_old_one,
+    administrators_are_marked,
     the_web_interface_moderates_who_is_connected,
     how_many_may_connect_is_kept,
     the_limit_for_screens_is_kept_and_reaches_everyone,
@@ -1312,6 +1313,43 @@ async fn a_new_profile_takes_over_an_old_one(kind: Kind) {
     let mut ws = Signaling::open(server).await;
     let refused = ws.profile_login("Ben", None, &profile_key("old pc")).await;
     assert_eq!(error_code(refused), ErrorCode::AccountRequired);
+}
+
+async fn administrators_are_marked(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let id = account(&store, "Member", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let _admin = enter(server, "Admin").await;
+    let _mod = enter(server, "Mod").await;
+    let member = enter(server, "Member").await;
+    let mut guest = Client::connect(server, "guest").await;
+    let api = Api::login(server, "Admin").await;
+
+    let status = api.get("/status").await;
+    let admins: Vec<_> = status["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| u["admin"] == json!(true))
+        .map(|u| u["nickname"].clone())
+        .collect();
+    assert_eq!(admins, ["Admin"]);
+
+    // Everybody learns of changes at once.
+    let groups = api.get("/groups").await;
+    let group = groups.as_array().unwrap().iter().find(|g| g["name"] == "Admin").unwrap();
+    let path = format!("/accounts/{id}/groups/{}", group["id"]);
+    let marked = |m| match m {
+        ServerMessage::UserAdmin { session_id, admin } => Some((session_id, admin)),
+        _ => None,
+    };
+    api.ok("PUT", &path, json!({})).await;
+    assert_eq!(guest.ws.recv_until(marked).await, (member.id, true));
+    api.ok("DELETE", &path, json!({})).await;
+    assert_eq!(guest.ws.recv_until(marked).await, (member.id, false));
 }
 
 async fn the_web_interface_moderates_who_is_connected(kind: Kind) {

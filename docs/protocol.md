@@ -90,6 +90,7 @@ unique regardless of case.
 | `user_moved` | `session_id`, `channel_id` |
 | `user_state` | `session_id`, `muted`, `deafened`, `away` |
 | `user_silenced` | `session_id`, `silenced`: muted by a moderator |
+| `user_admin` | `session_id`, `admin`: has become an administrator, or is none any more |
 | `user_sharing` | `session_id`, `sharing` |
 | `user_camera` | `session_id`, `camera` |
 | `server_renamed` | `name`: what the server is called from now on, after an administrator renamed it |
@@ -116,7 +117,7 @@ Before a channel is removed, everybody in it is moved.
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`, `silenced` (muted by a moderator). The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`, `silenced` (muted by a moderator), `admin` (has `manage_permissions` server-wide). The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
