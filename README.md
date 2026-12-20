@@ -1,129 +1,135 @@
+<div align="center">
+
+<img src="client/app/icons/openspeak.svg" width="88" alt="">
+
 # OpenSpeak
 
-An open-source, self-hosted voice chat platform: an alternative to TeamSpeak with
-its own voice server and native clients.
+**Voice chat on your own server: an open-source alternative to TeamSpeak**<br>
+with screen sharing, webcams, files and bots
 
-> **Status: early development.** Voice works end to end, with a desktop client for Windows.
-> Servers can be managed in the browser.
+[![Release](https://img.shields.io/github/v/release/bonkersGER/openspeak)](https://github.com/bonkersGER/openspeak/releases/latest)
+[![Server](https://github.com/bonkersGER/openspeak/actions/workflows/server.yml/badge.svg?branch=main)](https://github.com/bonkersGER/openspeak/actions/workflows/server.yml)
+[![Client](https://github.com/bonkersGER/openspeak/actions/workflows/client.yml/badge.svg?branch=main)](https://github.com/bonkersGER/openspeak/actions/workflows/client.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-1f6f78)](LICENSE)
 
-## What works today
+[**Download for Windows**](https://github.com/bonkersGER/openspeak/releases/latest) ·
+[Run a server](#run-a-server) ·
+[Documentation](#documentation) ·
+[Roadmap](docs/roadmap.md)
 
-- Voice server in Rust: one binary, channels, optional server password, always encrypted with a
-  certificate it makes for itself
-- Opus over WebRTC (ICE, DTLS-SRTP), forwarded without decoding
-- Profiles instead of passwords: the client creates a key at its first start, and admins give
-  it rights by its fingerprint
-- Accounts, groups, permissions per server and channel, bans and an audit log, stored in an
-  SQLite file the server creates itself
-- Web interface for administration, in English and German, and an HTTP API
-- Permanent and temporary channels, also inside each other; moving, removing and banning people
-- Text messages in channels and between two people; the server keeps none of them
-- Whispering to chosen people or channels while a key is held, without the own channel hearing it
-- Screen sharing: whole screens or single windows at up to 60 frames per second and 1440p, for
-  those in the channel who want to watch; up to four at once, side by side or in windows of
-  their own. Their sound can be shared too, with a volume of its own for each viewer (Windows 10
-  2004 and later). Windows clients encode in H.264 on the graphics card when they can, which
-  leaves the processor free for games, and in VP9 on the processor otherwise
-- Files directly between clients, encrypted from end to end; through the server's relay when
-  there is no direct way, and never stored there
-- Away detection: whoever leaves the computer alone for a while is shown as away and moved to
-  the AFK channel, and back when they return
-- Links like `openspeak://voice.example.org#<key>` join a server with one click (Windows, with
-  the installer), and bring the key of its certificate along. The overview of the web interface
-  shows the link of the server, to send to others
-- Channel isolation, mute and deafen enforced by the server; limits against flooding with
-  messages and against hopping between channels, set in the web interface
-- C++ client core: adaptive jitter buffer, error correction and concealment for lost
-  packets, voice activation, push-to-talk, per-user volume, switching devices mid-call
-- Echo cancellation, noise suppression and automatic volume
-- Desktop client (Qt 6, English and German): channels, who is speaking, volume per person,
-  settings, automatic reconnecting, a list of recent and favorite servers, sounds for coming,
-  going and messages, keys for muting the microphone and the sound in every program, and a
-  size for the window and its text. A command line client exists as well.
-- Bots: accounts that log in with a key, with a Python library and examples, and an HTTP request
-  for scripts that only want to write something. Bots can play music, which clients play in
-  stereo
-- Prometheus metrics with a Grafana dashboard, and the load of the last hour in the web
-  interface
+<img src="docs/images/client.png" width="860" alt="The desktop client: channels with icons and the people in them on the left, the chat of the channel on the right">
 
-See [docs/roadmap.md](docs/roadmap.md) for what is missing and in which order it is planned.
+</div>
 
-## Build
+> **Status: early development.** Voice, screens, webcams, files and administration work, with a
+> desktop client for Windows. The Linux client is on hold, and a web client is planned.
 
-**Web interface** (optional, before the server, which then contains it). On Windows, this
-downloads Node.js into `.tools`:
+## Features
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-web.ps1
-```
+| Feature | What it does |
+|---|---|
+| 🎙️ **Voice** | Opus over WebRTC, echo cancellation, noise suppression, automatic volume, voice activation or push-to-talk, a volume for each person |
+| 🤫 **Whispering** | To chosen people or channels while a key is held, without your own channel hearing it |
+| 🖥️ **Screen&nbsp;sharing** | Screens or single windows with their sound, up to 1440p at 60 frames per second |
+| 📷 **Webcams** | As a meeting, or over a shared screen |
+| 💬 **Chat** | In channels and between two people; the server keeps none of it |
+| 📁 **Files&nbsp;and&nbsp;folders** | Directly between clients, encrypted from end to end, never stored on the server |
+| 🗂️ **Channels** | Permanent or temporary, inside each other, private, with icons of their own |
+| 🛡️ **Rights** | Groups, permissions per server and channel, bans and an audit log |
+| 🤖 **Bots** | A Python library, music in stereo, and an HTTP request for simple scripts |
+| 🔒 **Encryption** | Every connection to the server, with a certificate it makes for itself |
 
-Elsewhere, run `npm ci --ignore-scripts && npm run build` in `web/` with Node.js 22.12 or newer.
+### Share your screen
 
-**Server** (Rust 1.94 or newer):
+Whole screens or single windows, for those in the channel who want to watch. Their sound can come
+along (Windows 10 2004 and later), with a volume of its own for each viewer. If you have your
+webcam on, it appears in a corner, which every viewer chooses.
 
-```sh
-cd server
-cargo build --release
-```
+<img src="docs/images/screen.png" alt="A shared game with the webcam of the person sharing it in the corner">
 
-**Client on Windows** (Visual Studio 2022 Build Tools with C++, CMake, Ninja, Git, Python).
-The first run downloads Qt, builds all other dependencies and takes a while:
+Watch up to four screens at once, side by side or in windows of their own:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
-```
+<img src="docs/images/two-screens.png" alt="Two shared screens side by side, each with a webcam and a volume">
 
-**Installer for Windows**, after the client. It downloads Inno Setup into `.tools` and writes
-`client\build\installer\OpenSpeak-Setup-<version>.exe`. It installs only for the current user by
-default, so that updates need no administrator rights; "for all users" needs them and adds a
-firewall rule. Updates keep the choice of the first installation. `/VERYSILENT` installs without
-questions, with `/CURRENTUSER` or `/ALLUSERS`. The client asks GitHub once a day for a newer
-release, downloads it in the background after checking the SHA-256 checksum that GitHub gives for
-it, and offers to install it now or when OpenSpeak is closed. A server that needs a newer client
-says so, and the client offers the update right away. `/NOUPDATECHECK` turns all that off for the
-computer, for companies that bring updates themselves.
+The client encodes in H.264 on the graphics card when it can, which leaves the processor free for
+games, and in VP9 on the processor otherwise.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
-```
+### Meet with webcams
 
-The version is set in `client/CMakeLists.txt` only. A tag `v<version>` makes GitHub Actions publish
-a release with the installer; its notes are the version's part of [CHANGELOG.md](CHANGELOG.md),
-which the client shows under "What is new?". The installer is not signed yet, so Windows warns about an unknown
-publisher; with a certificate, `OPENSPEAK_SIGN` signs it, see the script.
+Whoever speaks is shown large, the others below. A click keeps somebody large.
 
-**Client on Linux** (tested on Ubuntu 24.04; global push-to-talk does not work there yet). The
-first run downloads Qt and builds all other dependencies, too:
+<img src="docs/images/webcams.png" alt="The webcam window: one person large, three others small below">
 
-```sh
-sudo apt install build-essential cmake nasm ninja-build pkg-config git curl zip unzip python3-venv \
-    libgl-dev libegl-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
-    libpulse0 libdrm2 libxext6 libxrandr2
-scripts/build-client.sh
-```
+### Make it yours
 
-## Try it
+Four color themes besides the look of Windows, English and German, and a size of your choice for
+the window and its text.
 
-On one machine:
+<img src="docs/images/themes.png" alt="The client in black, dark teal, light teal and the look of Windows">
 
-```sh
-server/target/release/openspeak-server
-client/build/Release/openspeak
-```
+And also:
 
-Connect to `127.0.0.1`. The first time, the client asks whether to trust the server's
-certificate and shows its key, which the server prints when it starts. For a second person,
-start the program again or use the command line client, which may go without encryption on the
-same computer:
+- no password needed: the client creates a key at its first start, and admins give it rights by its
+  fingerprint
+- a list of recent and favorite servers, and links like `openspeak://voice.example.org#<key>` that
+  join a server with one click
+- keys for muting the microphone and the sound in every program, and sounds for coming, going and
+  messages
+- whoever leaves the computer alone for a while is shown as away, moved to the AFK channel, and back
+  on their return
+- ping, packet loss and more in the connection status, automatic reconnecting, switching devices
+  mid-call
+- updates that the client downloads and checks by itself
+
+### Manage the server in the browser
+
+The web interface comes with the server, in English and German. It shows who is where, moves, mutes
+and bans people, and sets limits against flooding. Administrators can protect their login with an
+authenticator app.
+
+<img src="docs/images/web-server.png" alt="The server page of the web interface with channels and the people in them">
+
+For every permission it shows the result, and which rule decides:
+
+<img src="docs/images/web-permissions.png" alt="The permissions page of the web interface">
+
+There is also an [HTTP API](docs/api.md), and [metrics for Prometheus](docs/monitoring.md) with a
+Grafana dashboard.
+
+<sub>The pictures show the real programs with made-up people; their webcams and the game are
+drawings.</sub>
+
+## Get the client
+
+Download `OpenSpeak-Setup-<version>.exe` from the
+[latest release](https://github.com/bonkersGER/openspeak/releases/latest) and start it. It needs no
+administrator rights. The installer is not signed yet, so Windows warns about an unknown publisher.
+
+Then enter the address of a server, or click on its `openspeak://` link.
+
+## Run a server
+
+The server is a single program written in Rust, and keeps everything in one SQLite file. With Docker:
 
 ```sh
-client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Bob
+docker run -d --name openspeak --restart unless-stopped \
+    -p 9870:9870 -p 9871-9872:9871-9872/udp -p 9880-9979:9880-9979/udp \
+    -v openspeak:/data \
+    ghcr.io/bonkersger/openspeak:latest --advertise-ip <address clients reach this machine at>
+
+docker logs openspeak   # shows the password of the account "admin", once
 ```
 
-Two clients on one machine share a microphone and hear each other, so use headphones for
-this test. Mute one of them if it gets confusing.
+The web interface is then at `https://<address>:9870/`; the browser warns once about the certificate
+the server made for itself. Its overview shows the link to send to others. Anyone who reaches the
+server can join as a guest, unless you add `--password <secret>`.
 
-For other machines, listen on all interfaces:
+[compose.yaml](compose.yaml) does the same with Docker Compose. [Server options](#server-options)
+has the details on ports, certificates and limits.
+
+## Server options
+
+A server started without Docker listens only on its own machine. For others, listen on all interfaces:
 
 ```sh
 openspeak-server --listen 0.0.0.0:9870
@@ -216,6 +222,81 @@ Bots are created on the "Bots" page, or with `openspeak-server account bot Helpe
 the bot's key once. [docs/bots.md](docs/bots.md) shows how to write one.
 
 `openspeak-server --help` lists all server options, `/help` the command line client's commands.
+
+## Build it yourself
+
+**Web interface** (optional, before the server, which then contains it). On Windows, this
+downloads Node.js into `.tools`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-web.ps1
+```
+
+Elsewhere, run `npm ci --ignore-scripts && npm run build` in `web/` with Node.js 22.12 or newer.
+
+**Server** (Rust 1.94 or newer):
+
+```sh
+cd server
+cargo build --release
+```
+
+**Client on Windows** (Visual Studio 2022 Build Tools with C++, CMake, Ninja, Git, Python).
+The first run downloads Qt, builds all other dependencies and takes a while:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-client.ps1
+```
+
+**Installer for Windows**, after the client. It downloads Inno Setup into `.tools` and writes
+`client\build\installer\OpenSpeak-Setup-<version>.exe`. It installs only for the current user by
+default, so that updates need no administrator rights; "for all users" needs them and adds a
+firewall rule. Updates keep the choice of the first installation. `/VERYSILENT` installs without
+questions, with `/CURRENTUSER` or `/ALLUSERS`. The client asks GitHub once a day for a newer
+release, downloads it in the background after checking the SHA-256 checksum that GitHub gives for
+it, and offers to install it now or when OpenSpeak is closed. A server that needs a newer client
+says so, and the client offers the update right away. `/NOUPDATECHECK` turns all that off for the
+computer, for companies that bring updates themselves.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+```
+
+The version is set in `client/CMakeLists.txt` only. A tag `v<version>` makes GitHub Actions publish
+a release with the installer; its notes are the version's part of [CHANGELOG.md](CHANGELOG.md),
+which the client shows under "What is new?". The installer is not signed yet, so Windows warns about an unknown
+publisher; with a certificate, `OPENSPEAK_SIGN` signs it, see the script.
+
+**Client on Linux** (tested on Ubuntu 24.04; global push-to-talk does not work there yet). The
+first run downloads Qt and builds all other dependencies, too:
+
+```sh
+sudo apt install build-essential cmake nasm ninja-build pkg-config git curl zip unzip python3-venv \
+    libgl-dev libegl-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
+    libpulse0 libdrm2 libxext6 libxrandr2
+scripts/build-client.sh
+```
+
+### Try it
+
+On one machine, after building both:
+
+```sh
+server/target/release/openspeak-server
+client/build/Release/openspeak
+```
+
+Connect to `127.0.0.1`. The first time, the client asks whether to trust the server's
+certificate and shows its key, which the server prints when it starts. For a second person,
+start the program again or use the command line client, which may go without encryption on the
+same computer:
+
+```sh
+client/build/Release/openspeak-cli ws://127.0.0.1:9870/ws --name Bob
+```
+
+Two clients on one machine share a microphone and hear each other, so use headphones for
+this test. Mute one of them if it gets confusing.
 
 ## Test
 
