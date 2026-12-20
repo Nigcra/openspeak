@@ -3,7 +3,7 @@
 Jede Version steht hier mit ein paar Zeilen für alle, die OpenSpeak benutzen. Der Client
 zeigt den Abschnitt seiner neuen Version unter „Was ist neu?“ an.
 
-## Unveröffentlicht
+## 0.1.17
 
 - **Admins erkennen:** Wer Administrator ist, trägt jetzt im Channelbaum und in der Weboberfläche ein
   kleines goldenes Schild neben dem Namen. Server und Client brauchen dafür die neue Version.
