@@ -1,4 +1,4 @@
-﻿#include "core/h264_codec.hpp"
+#include "core/h264_codec.hpp"
 
 #include <windows.h>
 
