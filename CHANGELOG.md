@@ -3,6 +3,12 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.19
+
+- **Sharing with Intel graphics:** Sharing a screen with Intel graphics failed at once and fell back
+  to the processor. Now Intel's encoder does the work, and the picture stays on the graphics card,
+  as with NVIDIA.
+
 ## 0.1.18
 
 - **Watching screens with the graphics card:** The screens of others are now unpacked and drawn by
@@ -15,9 +21,7 @@ shows the part about its new version under “What is new?”.
   graphics card, the processor may manage fewer pictures per second at that size.
 - **Still pictures become sharp:** A screen that does not change, such as a page of text, now
   becomes clearly sharper within about a second when the processor encodes it.
-- **Intel graphics:** Sharing a screen with Intel graphics failed at once and fell back to the
-  processor. Its encoder now gets enough room for a whole picture, which is the likely cause. If it
-  still fails, the log now says why.
+- **Clearer errors:** If the graphics card fails to encode a screen, the log now says why.
 
 ## 0.1.17
 
