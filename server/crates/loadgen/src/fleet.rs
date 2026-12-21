@@ -103,6 +103,14 @@ impl Machine {
 /// Changing groups often, like after a round of a game.
 const SHUFFLE_EVERY: Duration = Duration::from_secs(5);
 const ROUND_EVERY: Duration = Duration::from_secs(60);
+/// The server admits 30 logins from one address at once, then one every 2 s (`LOGIN_RATE`).
+/// All made-up clients come from one address.
+const LOGIN_BURST: usize = 28;
+const LOGIN_EVERY: Duration = Duration::from_millis(2100);
+/// How long it takes until all are back after everybody lost the connection.
+fn readmission(clients: usize) -> Duration {
+    Duration::from_secs(60) + LOGIN_EVERY * clients.saturating_sub(LOGIN_BURST) as u32
+}
 /// Before measuring, so that everybody is where they should be.
 const WARM_UP: Duration = Duration::from_secs(3);
 
@@ -123,10 +131,19 @@ impl Fleet {
             let (tx, rx) = mpsc::unbounded_channel();
             fleet.tasks.push(tokio::spawn(bot::run(index, fleet.shared.clone(), rx)));
             fleet.commands.push(tx);
-            // Not all at the same moment, like people arriving.
-            sleep(Duration::from_millis(20)).await;
+            // Not all at the same moment, like people arriving, and no faster than the server
+            // admits them from one address.
+            sleep(if index + 1 < LOGIN_BURST { Duration::from_millis(20) } else { LOGIN_EVERY })
+                .await;
         }
-        fleet.wait_for_all(Duration::from_secs(60)).await.context("logging in")?;
+        if let Err(e) = fleet.wait_for_all(Duration::from_secs(60)).await {
+            let tally = fleet.shared.tally();
+            eprintln!("Fehler vom Server: {:?}", tally.errors);
+            for example in &tally.examples {
+                eprintln!("  {example}");
+            }
+            return Err(e.context("logging in"));
+        }
         let tally = std::mem::take(&mut *fleet.shared.tally());
         let mut outcome = fleet.outcome("Anmeldung", began.elapsed(), tally, None, None);
         outcome.note = Some(format!("{clients} Clients in {:.1} s", began.elapsed().as_secs_f64()));
@@ -520,7 +537,7 @@ impl Fleet {
         crate::server::remote(&ssh, &command).await?;
         // Everybody loses the connection, then comes back by themselves.
         sleep(Duration::from_secs(2)).await;
-        self.wait_for_all(Duration::from_secs(120)).await?;
+        self.wait_for_all(readmission(self.clients())).await?;
         let back = began.elapsed();
         // Temporary channels are gone with the restart.
         self.arrange(&sizes).await?;

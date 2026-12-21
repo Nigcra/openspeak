@@ -61,7 +61,7 @@ struct Args {
     metrics_token: Option<String>,
     /// Reaches the server's machine to watch CPU, memory and UDP errors: the arguments for ssh,
     /// like "-i ~/.ssh/key root@host".
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     ssh: Option<String>,
     /// The server's Docker container there.
     #[arg(long, default_value = "openspeak-server-1")]

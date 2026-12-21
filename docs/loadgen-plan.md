@@ -3,7 +3,7 @@
 Stand: 21.12.2026, Version 0.1.18 (der Testserver läuft noch mit 0.1.17). Gehört zu Schritt 2 und 6
 in [lan-voice-plan.md](lan-voice-plan.md). Schritt 1–3 sind gebaut
 ([server/crates/loadgen](../server/crates/loadgen)) und gegen einen lokalen Server erprobt; auf dem
-Testserver ist noch nichts gelaufen (siehe „Ergebnisse“).
+Testserver liefen am 21.12.2026 A bis F mit 30, 60 und 100 Clients (siehe „Ergebnisse“).
 
 ## Ziel
 
@@ -190,6 +190,51 @@ Zwei Tests in `cargo test` lassen 8 bzw. 4 Clients gegen einen Server im selben 
 absichtlich eingebauter Fehler im Server (Sprache an alle Channels) wurde von ihnen gemeldet.
 
 ## Ergebnisse
+
+### 21.12.2026, Debian-Testserver (0.1.19, 4 Kerne), Generator auf der VM
+
+Je Szenario 2 Minuten (30 und 60 Clients) bzw. 5 Minuten (100 Clients). CPU ist die des Containers in
+Prozent eines Kerns, Mittel und Spitze.
+
+| Szenario | Clients | Verzögerung Median / p99 | fehlt | CPU | Auffällig |
+|---|---|---|---|---|---|
+| B LAN-Party | 30 | 0,6 / 1,3 ms | 0 % | 12 / 19 % | – |
+| B LAN-Party | 60 | 1,0 / 3,5 ms | 0 % | 21 / 33 % | – |
+| **B LAN-Party (20 + 8 × 10)** | **100** | **1,2 / 5,0 ms** | **0 %** | **36 / 51 %** | – |
+| C Gruppenwechsel | 100 | 1,2 / 5,4 ms | 0 % | 38 / 55 % | – |
+| D1 2 offene Mikrofone + 10 Sprecher (20er-Gruppe) | 100 | 1,3 / 4,6 ms | 1,1 % (kein Slot) | 25 / 38 % | – |
+| D2 12 gleichzeitig (20er-Gruppe) | 100 | 1,7 / 5,9 ms | 29,8 % (kein Slot, erwartet) | 39 / 42 % | – |
+| E1 alle in einem Channel, 1 Sprecher | 100 | 2,6 / 5,7 ms | 0 % | 26 / 29 % | – |
+| E2 alle in einem Channel, 8 Sprecher | 30 | 1,8 / 4,4 ms | 0 % | 53 / 56 % | – |
+| E2 alle in einem Channel, 8 Sprecher | 60 | 14,5 / 72,7 ms | 0,1 % | 125 / 131 % | 142 Pakete vom Kernel verworfen |
+| **E2 alle in einem Channel, 8 Sprecher** | **100** | **91,5 / 140 ms** | **37 %** | **131 / 136 %** | **259 268 vom Kernel verworfen, 32 Clients rausgeflogen** |
+| F Kommen und Gehen | 100 | 1,3 / 5,4 ms | 0 % | 37 / 59 % | – |
+
+In keinem Szenario hörte jemand eine falsche Gruppe, einen falschen Absender oder doppelte Pakete.
+RAM: 47 MiB mit 100 Clients im Leerlauf, 64 MiB am Ende.
+
+**Was daraus folgt:**
+
+- **Der Normalfall hält mit 100 Leuten.** Das Hauptszenario B verliert nichts, die Verzögerung durch
+  den Server bleibt um 1 ms (p99 5 ms). Mit 36 % im Mittel liegt die CPU aber über dem Ziel von 25 %.
+- **Ein großer Channel mit vielen Sprechern überlastet den Server.** Die Weiterleitung läuft auf einem
+  Kern. Ab etwa 20 000 Kopien pro Sekunde (60 Leute in einem Channel, 8 reden) ist er voll. Dann
+  verwirft der Kernel Pakete, darunter die für die Verbindungsprüfung, und Clients fliegen raus. Das
+  trifft alle auf dem Server, nicht nur den großen Channel.
+- **Eine Kopie kostet etwa 40–50 µs**, mehr als die 10–20 µs aus der Schätzung im LAN-Plan.
+  Schritt 3 dort (Weiterleitung schneller machen) ist damit wichtiger als gedacht.
+- **Die Slot-Grenze arbeitet genau wie berechnet:** In D2 fehlt jedem Hörer ein Drittel, und zwar
+  genau die Pakete, die der Server als „ohne Slot“ zählt.
+
+**Anmeldegrenze je Adresse:** Der Server lässt von einer Adresse 30 Anmeldungen auf einmal zu, danach
+eine alle 2 s (`LOGIN_RATE`). Der erste Versuch mit 60 und 100 Clients scheiterte daran; seitdem
+meldet der Generator ab dem 29. Client nur alle 2,1 s einen an (100 Clients in 155 s).
+
+**Grenzen dieser Messung:** Der Generator läuft unter Windows. Sein 20-ms-Takt kommt dort bis zu
+16 ms zu spät (p99), er sendet also stoßweise. Die gemessene Verzögerung verfälscht das nicht, weil
+jedes Paket erst beim Senden gestempelt wird. Für den Server ist die Last aber etwas ungleichmäßiger
+als mit echten Clients. In A mit 60 Clients kamen 4440 „fremde“ Pakete an: Ein echter Mensch auf
+dem Server sprach gut eine Sekunde in der Lobby.
 
 ### 21.12.2026, lokal auf der VM (Windows, Server und Generator im selben Prozess)
 

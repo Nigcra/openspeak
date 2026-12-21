@@ -88,6 +88,10 @@ etwas. Betrifft nur den Start ohne Docker und ohne `--advertise-ip`, zum Beispie
   Anleitung für LAN-Partys fehlt.
 - **Datagramme von Fremden:** Jedes kostet die Suche über alle Verbindungen (3.1). Eine Flut aus dem
   LAN bremst so alle. Behebt sich mit Schritt 3b.
+- **Anmeldungen hinter einem Router:** Der Server nimmt von einer Adresse 30 Anmeldungen auf einmal
+  an, danach eine alle 2 s. Im LAN hat jeder seine eigene Adresse, das stört nicht. Steht der Server
+  aber im Internet und die ganze Party sitzt hinter einem Router, dauert es nach einem
+  Server-Neustart bei 100 Leuten etwa 2,5 Minuten, bis alle wieder drin sind (beim Lasttest gefunden).
 - **Offene Mikrofone:** Wer mit Sprachaktivierung und zu niedriger Schwelle tippt, belegt einen Slot,
   solange keine 300 ms Stille sind. Bei 8 solchen ist ein Channel für alle anderen stumm.
 
@@ -216,4 +220,13 @@ Schritt 1 und 2 können sofort beginnen. 3 und 4 hängen von den Messungen aus 2
 
 ## Ergebnisse
 
-Noch keine.
+**21.12.2026, Lasttest auf dem Debian-Testserver**, Einzelheiten in
+[loadgen-plan.md](loadgen-plan.md#ergebnisse):
+
+- Hauptszenario mit 100 Leuten (eine Gruppe mit 20, acht mit 10): nichts verloren, Verzögerung durch
+  den Server im Median 1,2 ms, p99 5 ms. CPU im Mittel 36 % eines Kerns.
+- Alle in einem Channel, 8 reden: Mit 30 Leuten gut (53 % CPU), mit 60 am Limit (p99 73 ms), mit 100
+  überlastet: 37 % Verlust, 32 Clients fliegen raus.
+- Eine Kopie kostet 40–50 µs statt der geschätzten 10–20 µs. **Schritt 3 rückt damit vor Schritt 4.**
+  Schritt 1.2 (größere UDP-Puffer) hilft gegen das Verwerfen bei kurzen Spitzen, aber nicht gegen
+  Dauerüberlast.
