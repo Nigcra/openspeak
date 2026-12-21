@@ -22,12 +22,15 @@ namespace openspeak {
 /// must each be called by one thread at a time.
 class AudioEngine {
 public:
+    /// Receive streams there is room for, whatever `slots` says.
+    static constexpr std::size_t kMaxSlots = 16;
+
     struct Config {
         int frameMs = 20;  ///< 10 or 20.
         int bitrate = 32000;
         bool dtx = false;
-        /// Streams the server may use to deliver simultaneous speakers.
-        std::size_t slots = 8;
+        /// Streams the server may use to deliver simultaneous speakers, see `setSlots`.
+        std::size_t slots = 12;
         VoiceProcessor::Settings processing;
         /// Time in milliseconds, for tests that simulate it. Must be callable from any thread.
         std::function<double()> clock;
@@ -91,6 +94,10 @@ public:
     /// The same for the sound of the screen that somebody shares.
     void setScreenVolume(std::uint32_t sessionId, float volume);
 
+    /// How many receive streams to offer the server from the next connection on, at most
+    /// `kMaxSlots`. Each is one more speaker heard at the same time.
+    void setSlots(std::size_t slots);
+    /// What to offer now.
     std::size_t slots() const;
     std::uint32_t ssrc() const;
     bool transmitting() const;

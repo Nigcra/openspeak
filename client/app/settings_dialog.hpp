@@ -114,6 +114,7 @@ private:
     QCheckBox* echo_;
     QCheckBox* noise_;
     QCheckBox* gain_;
+    QComboBox* slots_;
     QSpinBox* awayMinutes_;
     QSpinBox* uploads_;
     QSpinBox* downloads_;

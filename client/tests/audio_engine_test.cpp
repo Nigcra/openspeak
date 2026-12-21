@@ -64,6 +64,17 @@ std::vector<std::byte> from(std::uint8_t speaker, std::vector<std::byte> rtp) {
 
 }  // namespace
 
+TEST_CASE("the number of speakers heard at once can change") {
+    AudioEngine engine{unprocessed()};
+    CHECK(engine.slots() == 12);
+    engine.setSlots(8);
+    CHECK(engine.slots() == 8);
+    engine.setSlots(40);
+    CHECK(engine.slots() == AudioEngine::kMaxSlots);
+    engine.setSlots(0);
+    CHECK(engine.slots() == 1);
+}
+
 TEST_CASE("the voice gate") {
     VoiceGate gate;
     VoiceGate::Settings settings;

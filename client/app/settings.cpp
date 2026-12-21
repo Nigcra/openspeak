@@ -135,6 +135,7 @@ Settings Settings::load() {
     s.processing.echoCancellation = flag("processing/echo", true);
     s.processing.noiseSuppression = flag("processing/noise", true);
     s.processing.automaticGain = flag("processing/gain", true);
+    s.slots = number("voice/slots", s.slots, 8, 16) / 4 * 4;
     s.awayMinutes = number("away/minutes", s.awayMinutes, 0, 240);
     s.uploads = number("files/uploads", s.uploads, 1, 10);
     s.downloads = number("files/downloads", s.downloads, 1, 10);
@@ -204,6 +205,7 @@ void Settings::save() const {
     set("processing/echo", processing.echoCancellation);
     set("processing/noise", processing.noiseSuppression);
     set("processing/gain", processing.automaticGain);
+    set("voice/slots", slots);
     set("away/minutes", awayMinutes);
     set("files/uploads", uploads);
     set("files/downloads", downloads);

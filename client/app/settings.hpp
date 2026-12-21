@@ -73,6 +73,8 @@ struct Settings {
     int deafenCode = 0;
     QString deafenName;
     VoiceProcessor::Settings processing;
+    /// Speakers heard at the same time: 8, 12 or 16. Takes effect at the next connection.
+    int slots = 12;
     int awayMinutes = 10;  ///< Without keyboard and mouse; 0 for never.
     int uploads = 3;       ///< Files that go out at once; the others wait.
     int downloads = 3;     ///< Files that come in at once.

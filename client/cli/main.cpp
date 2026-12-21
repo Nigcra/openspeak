@@ -41,6 +41,7 @@ constexpr const char* kUsage = R"(OpenSpeak command line client
   --frame <10|20>        Opus frame duration in ms, default 20
   --bitrate <bit/s>      default 32000
   --dtx                  send almost nothing during silence
+  --slots <n>            speakers heard at once, 1-16, default 12
   --no-echo, --no-noise, --no-gain
                          turn off echo cancellation, noise suppression or
                          automatic volume
@@ -132,6 +133,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--frame") o.audio.frameMs = number<int>(value());
         else if (arg == "--bitrate") o.audio.bitrate = number<int>(value());
         else if (arg == "--dtx") o.audio.dtx = true;
+        else if (arg == "--slots") o.audio.slots = std::clamp<std::size_t>(number<std::size_t>(value()), 1, AudioEngine::kMaxSlots);
         else if (arg == "--no-echo") o.audio.processing.echoCancellation = false;
         else if (arg == "--no-noise") o.audio.processing.noiseSuppression = false;
         else if (arg == "--no-gain") o.audio.processing.automaticGain = false;

@@ -295,6 +295,22 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     for (auto* box : {echo_, noise_, gain_})
         processingLayout->addWidget(box);
 
+    slots_ = new QComboBox;
+    slots_->setObjectName("slots");
+    for (const int count : {8, 12, 16})
+        slots_->addItem(QString::number(count), count);
+    slots_->setCurrentIndex(std::max(0, slots_->findData(settings.slots)));
+    slots_->setToolTip(tr("When more talk at once, you do not hear the ones who started last. More "
+                          "costs the server a little more work."));
+    connect(slots_, &QComboBox::activated, this, &SettingsDialog::collect);
+    auto* hearing = new QGroupBox{tr("Hearing others")};
+    auto* hearingForm = new QFormLayout{hearing};
+    hearingForm->addRow(tr("Speakers heard at once"), slots_);
+    auto* reconnect = new QLabel{tr("Takes effect when you connect the next time.")};
+    reconnect->setWordWrap(true);
+    reconnect->setEnabled(false);
+    hearingForm->addRow(reconnect);
+
     awayMinutes_ = new QSpinBox;
     awayMinutes_->setRange(0, 240);
     awayMinutes_->setSuffix(tr(" min"));
@@ -446,7 +462,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     };
     auto* tabs = new QTabWidget;
     tabs->setObjectName("pages");
-    tabs->addTab(page({devices, transmit, processing}), tr("Voice"));
+    tabs->addTab(page({devices, transmit, processing, hearing}), tr("Voice"));
     tabs->addTab(page({keys, sounds}), tr("Keys and sounds"));
     tabs->addTab(page({view, away, files, screens}), tr("Window"));
     tabs->addTab(page({profile, updates}), tr("Profile and updates"));
@@ -485,6 +501,7 @@ void SettingsDialog::collect() {
     settings_.scalePercent = scale_->currentData().toInt();
     settings_.textPercent = textSize_->currentData().toInt();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
+    settings_.slots = slots_->currentData().toInt();
     settings_.awayMinutes = awayMinutes_->value();
     settings_.uploads = uploads_->value();
     settings_.downloads = downloads_->value();

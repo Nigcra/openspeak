@@ -249,3 +249,7 @@ schlimmsten Fall (100 in einem Channel, 12 reden dauernd) ohne Verlust bei 2 von
 im schlimmsten Fall (16 reden) brauchen 2,6 Kerne und zeigen erste Spuren von Überlast. Damit ist
 Schritt 4.3 kein Risiko mehr: Der Client kann 8, 12 oder 16 Slots anbieten, der Server braucht
 dafür nichts Neues. Vorschlag: Standard 12, Auswahl 8/12/16 in den Einstellungen.
+
+**21.12.2026, eingebaut:** Einstellungen → Stimme → „Andere hören“: 8, 12 oder 16 gleichzeitig hörbare
+Sprecher, Standard 12, wirkt beim nächsten Verbinden. Damit der Ton geteilter Bildschirme keinen
+dieser Plätze mehr belegt, gibt es den Plan [screen-sound-plan.md](screen-sound-plan.md).

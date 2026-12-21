@@ -217,7 +217,8 @@ struct AudioEngine::Impl {
           frameSamples{static_cast<std::size_t>(kSampleRate / 1000 * c.frameMs)},
           encoder{makeEncoder(c)},
           processor{c.processing},
-          streams(c.slots) {
+          streams(std::max(c.slots, kMaxSlots)),
+          slots{std::clamp<std::size_t>(c.slots, 1, std::max(c.slots, kMaxSlots))} {
         if (c.frameMs != 10 && c.frameMs != 20)
             throw std::invalid_argument("the frame duration must be 10 or 20 ms");
         if (!config.clock)
@@ -416,6 +417,8 @@ struct AudioEngine::Impl {
     std::atomic<float> outputVolume{1};
 
     std::vector<Stream> streams;
+    /// Those of `streams` offered to the server; the rest stay quiet.
+    std::atomic<std::size_t> slots;
     std::mutex volumesMutex;
     std::unordered_map<std::uint32_t, float> volumes;
     std::unordered_map<std::uint32_t, float> screenVolumes;
@@ -505,7 +508,11 @@ void AudioEngine::setScreenVolume(std::uint32_t sessionId, float volume) {
         stream.setVolume(sessionId, true, volume);
 }
 
-std::size_t AudioEngine::slots() const { return impl_->streams.size(); }
+void AudioEngine::setSlots(std::size_t slots) {
+    impl_->slots = std::clamp<std::size_t>(slots, 1, impl_->streams.size());
+}
+
+std::size_t AudioEngine::slots() const { return impl_->slots; }
 std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
 bool AudioEngine::transmitting() const { return impl_->transmitting; }
 bool AudioEngine::whispering() const { return impl_->whispering; }

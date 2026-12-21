@@ -385,6 +385,8 @@ private Q_SLOTS:
     void settingsSurviveARestart() {
         Settings s = Settings::load();
         QVERIFY(s.server.encrypted);
+        QCOMPARE(s.slots, 12);
+        s.slots = 16;
         s.nickname = QStringLiteral("Jörg");
         s.gate = {TransmitMode::PushToTalk, -30, 300};
         s.processing.noiseSuppression = false;
@@ -396,6 +398,14 @@ private Q_SLOTS:
         QCOMPARE(loaded.gate.thresholdDb, -30.0f);
         QVERIFY(!loaded.processing.noiseSuppression && loaded.processing.echoCancellation);
         QCOMPARE(loaded.microphonePercent, 150);
+        QCOMPARE(loaded.slots, 16);
+        // Only 8, 12 and 16 are offered; anything else stored becomes one of them.
+        QSettings{}.setValue(QStringLiteral("voice/slots"), 13);
+        QCOMPARE(Settings::load().slots, 12);
+        QSettings{}.setValue(QStringLiteral("voice/slots"), 99);
+        QCOMPARE(Settings::load().slots, 16);
+        s.slots = 12;
+        s.save();
     }
 
     void serversAreRemembered() {
@@ -2642,6 +2652,15 @@ private Q_SLOTS:
         theme->setCurrentIndex(theme->findData(static_cast<int>(Theme::Black)));
         Q_EMIT theme->activated(theme->currentIndex());
         QCOMPARE(changed.last().first().value<Settings>().theme, Theme::Black);
+
+        auto* slots = dialog.findChild<QComboBox*>(QStringLiteral("slots"));
+        QCOMPARE(slots->currentData().toInt(), 12);
+        slots->setCurrentIndex(slots->findData(8));
+        Q_EMIT slots->activated(slots->currentIndex());
+        const auto chosen = changed.last().first().value<Settings>();
+        QCOMPARE(chosen.slots, 8);
+        audio.apply(chosen);
+        QCOMPARE(audio.engine().slots(), std::size_t{8});
     }
 
     void themes() {

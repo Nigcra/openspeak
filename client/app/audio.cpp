@@ -66,6 +66,7 @@ void Audio::apply(const Settings& settings) {
     const auto before = std::exchange(settings_, settings);
     engine_.setGate(settings.gate);
     engine_.setProcessing(settings.processing);
+    engine_.setSlots(static_cast<std::size_t>(settings.slots));
     engine_.setMicrophoneGain(static_cast<float>(settings.microphonePercent) / 100);
     engine_.setOutputVolume(static_cast<float>(settings.speakerPercent) / 100);
     if (users_ > 0 && before.microphone != settings.microphone)

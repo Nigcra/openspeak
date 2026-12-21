@@ -1563,6 +1563,22 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Sprachqualität</translation>
     </message>
     <message>
+        <source>When more talk at once, you do not hear the ones who started last. More costs the server a little more work.</source>
+        <translation>Reden mehr auf einmal, hörst du die nicht, die zuletzt angefangen haben. Mehr kostet den Server etwas mehr Arbeit.</translation>
+    </message>
+    <message>
+        <source>Hearing others</source>
+        <translation>Andere hören</translation>
+    </message>
+    <message>
+        <source>Speakers heard at once</source>
+        <translation>Gleichzeitig hörbare Sprecher</translation>
+    </message>
+    <message>
+        <source>Takes effect when you connect the next time.</source>
+        <translation>Wirkt beim nächsten Verbinden.</translation>
+    </message>
+    <message>
         <source> min</source>
         <translation> Min.</translation>
     </message>
