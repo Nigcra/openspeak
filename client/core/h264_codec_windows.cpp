@@ -435,9 +435,11 @@ struct H264Encoder::Impl {
             check(transform->GetOutputAvailableType(0, 0, &type), "the encoder changed its output");
             check(transform->SetOutputType(0, type.Get(), 0), "the encoder changed its output");
             readParameterSets(type.Get());
-            return takeOutput();
+            // An asynchronous encoder, as Intel's, says again when the picture is ready, and
+            // answers E_UNEXPECTED when asked before.
+            return events ? false : takeOutput();
         }
-        check(result, "the encoder failed");
+        check(result, "the encoder gave no picture");
         IMFSample* done = sample ? sample.Get() : produced.Get();
         // Each picture by itself, with the time of its own: one late picture glued to the next
         // would show only one of them.
