@@ -103,6 +103,9 @@ Stand (20.12.2026):
 - Auf der VM getestet: Teilen der Texturen, Öffnen auf einem zweiten Gerät, Zeichnen daraus. Der
   Decoder selbst lehnt die Grafikkarte der VM ab; ob er auf echter Hardware Bilder auf der Karte
   liefert, zeigt erst der RTX-PC (im Log: „screens: decoding H.264 on the graphics card“).
+- Erster Test auf echter Hardware (21.12.2026): RTX 4080 Super teilt mit NVENC, ein Laptop mit
+  Intel HD 630 schaut zu. Nur Prozessor: 12–18 % Last, ruckelt, weniger scharf. Mit Grafikkarte:
+  1,5–3 % Last, deutlich flüssiger und schärfer.
 
 ### Schritt 3: Netz
 
