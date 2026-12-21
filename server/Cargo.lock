@@ -1686,7 +1686,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openspeak-loadgen"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "openspeak-media"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "nix",
  "openspeak-protocol",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "openspeak-protocol"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "serde",
  "serde_json",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "openspeak-server"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "anyhow",
  "argon2",

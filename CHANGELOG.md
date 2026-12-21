@@ -3,6 +3,17 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.20
+
+- **Hear more people at once:** You now hear up to 12 people talking at the same time instead of 8.
+  Settings → Voice → “Hearing others” lets you choose 8, 12 or 16. A change takes effect when you
+  connect the next time.
+- **The sound of a shared screen no longer pushes out a voice:** While you watch a screen with
+  sound, it used to take the place of one person talking. It now has places of its own, up to 4
+  screens at once. This needs the server and your client to be on 0.1.20.
+- **Big channels on the server:** The server now forwards voice on several processor cores. On the
+  test server, 100 people in one channel with 12 talking at once lose nothing.
+
 ## 0.1.19
 
 - **Sharing with Intel graphics:** Sharing a screen with Intel graphics failed at once and fell back
