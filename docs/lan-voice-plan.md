@@ -230,3 +230,8 @@ Schritt 1 und 2 können sofort beginnen. 3 und 4 hängen von den Messungen aus 2
 - Eine Kopie kostet 40–50 µs statt der geschätzten 10–20 µs. **Schritt 3 rückt damit vor Schritt 4.**
   Schritt 1.2 (größere UDP-Puffer) hilft gegen das Verwerfen bei kurzen Spitzen, aber nicht gegen
   Dauerüberlast.
+
+**21.12.2026, nach Schritt 3a–c:** Eine Kopie kostet 28 statt 50 µs. Das Hauptszenario braucht 30 %
+statt 36 % eines Kerns. 60 Leute in einem Channel mit 8 Sprechern gehen jetzt ohne Verlust (vorher
+p99 73 ms), 100 in einem Channel mit 8 Sprechern bleiben zu viel für einen Kern (12,5 % Verlust statt
+37 %). Was jetzt noch hilft, ist Schritt 3d: mehrere Kerne.

@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::bots::BotSound;
+use crate::outbox::Outbox;
 use crate::slots::{SlotMap, SourceId, Stretches, screen_sound_of, voice_of};
 use crate::view::{View, starts_keyframe};
 use crate::{Command, MediaError, MediaEvent, MediaStats, Route};
@@ -50,10 +51,23 @@ pub struct Engine {
     bots: HashMap<SessionId, BotSound>,
     events: mpsc::UnboundedSender<MediaEvent>,
     stats: Arc<MediaStats>,
+    /// What is to be sent at the end of this turn of the loop.
+    outbox: Outbox,
+    /// Sessions that were given packets in this turn; they are driven once at its end.
+    dirty: Vec<SessionId>,
+    /// Who sent from where, so that a datagram need not be offered to every session.
+    by_address: HashMap<SocketAddr, SessionId>,
+    /// When the voice packets passed on in this turn arrived.
+    forwarded: Vec<Instant>,
 }
+
+/// Datagrams handled in one turn of the loop before what they caused is sent.
+const DATAGRAMS_PER_TURN: usize = 64;
 
 struct Peer {
     rtc: Rtc,
+    /// Listed in [`Engine::dirty`].
+    dirty: bool,
     slots: SlotMap,
     slot_mids: Vec<Mid>,
     wake_at: Instant,
@@ -186,6 +200,10 @@ impl Engine {
             bots: HashMap::new(),
             events,
             stats,
+            outbox: Outbox::default(),
+            dirty: Vec::new(),
+            by_address: HashMap::new(),
+            forwarded: Vec::new(),
         }
     }
 
@@ -204,11 +222,22 @@ impl Engine {
                 // Route changes go first so that nobody is heard after leaving.
                 biased;
                 command = commands.recv() => match command {
-                    Some(command) => self.handle_command(command).await,
+                    Some(command) => self.handle_command(command),
                     None => return,
                 },
                 received = self.socket.recv_from(&mut buf) => match received {
-                    Ok((len, source)) => self.handle_datagram(&buf[..len], source).await,
+                    Ok((len, source)) => {
+                        self.handle_datagram(&buf[..len], source);
+                        // Whatever else has arrived, so that each listener is driven and the
+                        // datagrams are sent once for all of it.
+                        for _ in 1..DATAGRAMS_PER_TURN {
+                            match self.socket.try_recv_from(&mut buf) {
+                                Ok((len, source)) => self.handle_datagram(&buf[..len], source),
+                                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                                Err(_) => break,
+                            }
+                        }
+                    }
                     // Windows reports an ICMP "port unreachable" of an earlier
                     // send here. It says nothing about the socket itself.
                     Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
@@ -217,19 +246,43 @@ impl Engine {
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
                 },
-                () = tokio::time::sleep_until(wake_at.into()) => self.handle_timeouts().await,
+                () = tokio::time::sleep_until(wake_at.into()) => self.handle_timeouts(),
+            }
+            self.drive_dirty();
+            self.outbox.send(&self.socket).await;
+            for received in self.forwarded.drain(..) {
+                self.stats.forwarded(received.elapsed().as_micros() as u64);
             }
         }
     }
 
-    async fn handle_command(&mut self, command: Command) {
+    /// Lets every session that was given packets in this turn put them out.
+    fn drive_dirty(&mut self) {
+        let now = Instant::now();
+        let mut lost = Vec::new();
+        for session in std::mem::take(&mut self.dirty) {
+            let Some(peer) = self.peers.get_mut(&session) else { continue };
+            peer.dirty = false;
+            // str0m only releases queued packets once told that time has passed.
+            if peer.rtc.handle_input(Input::Timeout(now)).is_err()
+                || drive_listener(peer, &mut self.outbox, now).is_err()
+            {
+                lost.push(session);
+            }
+        }
+        for session in lost {
+            self.lose(session);
+        }
+    }
+
+    fn handle_command(&mut self, command: Command) {
         match command {
             Command::Connect { session, sdp, reply } => {
                 let result = self.connect(session, &sdp);
                 let accepted = result.is_ok();
                 let _ = reply.send(result);
                 if accepted {
-                    self.drive(session, Instant::now()).await;
+                    self.drive(session, Instant::now());
                 }
             }
             Command::SetRoute { session, route } => {
@@ -250,7 +303,7 @@ impl Engine {
                     }
                     // Each new one has to begin with a keyframe.
                     for sharer in watching.iter().filter(|s| !before.contains(s)) {
-                        self.request_keyframe(*sharer, Instant::now()).await;
+                        self.request_keyframe(*sharer, Instant::now());
                     }
                 }
             }
@@ -260,15 +313,16 @@ impl Engine {
                 if !self.bots.entry(session).or_default().push(payload, now) {
                     self.stats.packets_rejected.fetch_add(1, Relaxed);
                 }
-                self.play_bots(now).await;
+                self.play_bots(now);
             }
             Command::Disconnect { session } => {
+                self.by_address.retain(|_, s| *s != session);
                 self.routes.remove(&session);
                 self.bots.remove(&session);
                 if let Some(mut peer) = self.peers.remove(&session) {
                     // Best effort goodbye; the client also sees the WebSocket close.
                     if peer.rtc.close().is_ok() {
-                        let _ = drive_peer(&mut peer, &self.socket, Instant::now()).await;
+                        let _ = drive_peer(&mut peer, &mut self.outbox, Instant::now());
                     }
                 }
             }
@@ -312,6 +366,7 @@ impl Engine {
             session,
             Peer {
                 rtc,
+                dirty: false,
                 slots: SlotMap::default(),
                 slot_mids: Vec::new(),
                 wake_at: now,
@@ -335,7 +390,7 @@ impl Engine {
         Ok(answer.to_sdp_string())
     }
 
-    async fn handle_datagram(&mut self, data: &[u8], source: SocketAddr) {
+    fn handle_datagram(&mut self, data: &[u8], source: SocketAddr) {
         let now = Instant::now();
         // The socket may be bound to a wildcard address, but ICE only knows the
         // advertised one, so that is what datagrams are said to have arrived at.
@@ -343,21 +398,32 @@ impl Engine {
             return;
         };
         let input = Input::Receive(now, receive);
-        let Some((&session, peer)) = self.peers.iter_mut().find(|(_, p)| p.rtc.accepts(&input))
-        else {
-            return;
+        let known = self.by_address.get(&source).copied();
+        let session = match known
+            .filter(|s| self.peers.get(s).is_some_and(|p| p.rtc.accepts(&input)))
+        {
+            Some(session) => session,
+            None => {
+                let Some((&session, _)) = self.peers.iter().find(|(_, p)| p.rtc.accepts(&input))
+                else {
+                    return;
+                };
+                self.by_address.insert(source, session);
+                session
+            }
         };
+        let Some(peer) = self.peers.get_mut(&session) else { return };
         if let Err(e) = peer.rtc.handle_input(input) {
             debug!(session, "media input rejected: {e}");
             self.lose(session);
             return;
         }
-        self.drive(session, now).await;
+        self.drive(session, now);
     }
 
-    async fn handle_timeouts(&mut self) {
+    fn handle_timeouts(&mut self) {
         let now = Instant::now();
-        self.play_bots(now).await;
+        self.play_bots(now);
         let due: Vec<_> =
             self.peers.iter().filter(|(_, p)| p.wake_at <= now).map(|(id, _)| *id).collect();
         for session in due {
@@ -366,15 +432,15 @@ impl Engine {
             if timed_out || peer.rtc.handle_input(Input::Timeout(now)).is_err() {
                 self.lose(session);
             } else {
-                self.drive(session, now).await;
+                self.drive(session, now);
             }
         }
     }
 
     /// Lets a session send what it has pending and forwards the voice it received.
-    async fn drive(&mut self, session: SessionId, now: Instant) {
+    fn drive(&mut self, session: SessionId, now: Instant) {
         let Some(peer) = self.peers.get_mut(&session) else { return };
-        let Ok(voice) = drive_peer(peer, &self.socket, now).await else {
+        let Ok(voice) = drive_peer(peer, &mut self.outbox, now) else {
             self.lose(session);
             return;
         };
@@ -383,16 +449,16 @@ impl Engine {
         for (screen_sound, camera, packet) in packets {
             if is_video(*packet.header.payload_type) {
                 let source = if camera { session | CAMERA } else { session };
-                self.forward_video(source, &packet, now).await;
+                self.forward_video(source, &packet, now);
             } else if screen_sound {
-                self.forward_screen_sound(session, &packet, now).await;
+                self.forward_screen_sound(session, &packet, now);
             } else {
-                self.forward(session, &packet, now).await;
+                self.forward(session, &packet, now);
             }
         }
     }
 
-    async fn forward(&mut self, speaker: SessionId, packet: &RtpPacket, received: Instant) {
+    fn forward(&mut self, speaker: SessionId, packet: &RtpPacket, received: Instant) {
         self.stats.packets_in.fetch_add(1, Relaxed);
         let Some(peer) = self.peers.get_mut(&speaker) else { return };
         if *packet.header.payload_type != OPUS_PAYLOAD_TYPE
@@ -414,11 +480,11 @@ impl Engine {
             marker: header.marker,
             payload: &packet.payload,
         };
-        self.deliver(speaker, voice, received).await;
+        self.deliver(speaker, voice, received);
     }
 
     /// Sends what bots have queued and is due.
-    async fn play_bots(&mut self, now: Instant) {
+    fn play_bots(&mut self, now: Instant) {
         let due: Vec<_> = self
             .bots
             .iter()
@@ -435,13 +501,13 @@ impl Engine {
                     marker: false,
                     payload: &packet.payload,
                 };
-                self.deliver(bot, voice, now).await;
+                self.deliver(bot, voice, now);
             }
         }
     }
 
     /// Passes voice on to everybody who may hear it.
-    async fn deliver(&mut self, speaker: SessionId, voice: Voice<'_>, received: Instant) {
+    fn deliver(&mut self, speaker: SessionId, voice: Voice<'_>, received: Instant) {
         let Voice { whisper_id, stretch, seq, timestamp, marker, payload } = voice;
         let Some(from) = self.routes.get(&speaker) else { return };
         // A whisper that is unknown or not allowed is heard by nobody.
@@ -471,17 +537,13 @@ impl Engine {
             .map(|(&listener, _)| listener)
             .collect();
         let voice = Voice { whisper_id, stretch, seq, timestamp, marker, payload };
-        self.send_audio(&listeners, voice_of(speaker), &voice, sources, received).await;
-        self.stats.forwarded(received.elapsed().as_micros() as u64);
+        self.send_audio(&listeners, voice_of(speaker), &voice, sources, received);
+        // Counted once its copies have been sent, at the end of the turn.
+        self.forwarded.push(received);
     }
 
     /// The sound of a shared screen, for those who watch it and want to hear it.
-    async fn forward_screen_sound(
-        &mut self,
-        sharer: SessionId,
-        packet: &RtpPacket,
-        received: Instant,
-    ) {
+    fn forward_screen_sound(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
         let size = packet.payload.len();
         self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
         let Some(peer) = self.peers.get_mut(&sharer) else { return };
@@ -512,21 +574,19 @@ impl Engine {
             marker: packet.header.marker,
             payload: &packet.payload,
         };
-        let sent = self
-            .send_audio(
-                &listeners,
-                screen_sound_of(sharer),
-                &voice,
-                &[sharer, SCREEN_SOUND],
-                received,
-            )
-            .await;
+        let sent = self.send_audio(
+            &listeners,
+            screen_sound_of(sharer),
+            &voice,
+            &[sharer, SCREEN_SOUND],
+            received,
+        );
         self.stats.screen_bytes_out.fetch_add((size * sent) as u64, Relaxed);
     }
 
     /// Sends a packet of sound to each of `listeners` that is connected, in a slot of
     /// their own for `source`. Returns to how many.
-    async fn send_audio(
+    fn send_audio(
         &mut self,
         listeners: &[SessionId],
         source: SourceId,
@@ -535,7 +595,6 @@ impl Engine {
         received: Instant,
     ) -> usize {
         let Voice { stretch, seq, timestamp, marker, payload, .. } = *voice;
-        let mut lost = Vec::new();
         let mut sent = 0;
         for listener in listeners {
             let Some(peer) = self.peers.get_mut(listener) else { continue };
@@ -563,23 +622,16 @@ impl Engine {
             );
             self.stats.packets_out.fetch_add(1, Relaxed);
             sent += 1;
-
-            // str0m only releases queued packets once told that time has passed.
-            let now = Instant::now();
-            if peer.rtc.handle_input(Input::Timeout(now)).is_err()
-                || drive_listener(peer, &self.socket, now).await.is_err()
-            {
-                lost.push(*listener);
+            if !peer.dirty {
+                peer.dirty = true;
+                self.dirty.push(*listener);
             }
-        }
-        for session in lost {
-            self.lose(session);
         }
         sent
     }
 
     /// `sharer` is the session, or with [`CAMERA`] its webcam.
-    async fn forward_video(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
+    fn forward_video(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
         let size = packet.payload.len();
         self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
         let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
@@ -597,7 +649,7 @@ impl Engine {
 
         let payload_type = *packet.header.payload_type;
         let keyframe_start = starts_keyframe(payload_type, &packet.payload);
-        let (mut lost, mut waiting) = (Vec::new(), false);
+        let mut waiting = false;
         for (&viewer, peer) in &mut self.peers {
             let Some(route) = self.routes.get(&viewer).filter(|r| {
                 viewer != owner && r.watching.contains(&sharer) && r.channel == from.channel
@@ -630,24 +682,19 @@ impl Engine {
                 .csrc(&[sharer]),
             );
             self.stats.screen_bytes_out.fetch_add(size as u64, Relaxed);
-            let now = Instant::now();
-            if peer.rtc.handle_input(Input::Timeout(now)).is_err()
-                || drive_listener(peer, &self.socket, now).await.is_err()
-            {
-                lost.push(viewer);
+            if !peer.dirty {
+                peer.dirty = true;
+                self.dirty.push(viewer);
             }
         }
-        for session in lost {
-            self.lose(session);
-        }
         if waiting {
-            self.request_keyframe(sharer, received).await;
+            self.request_keyframe(sharer, received);
         }
     }
 
     /// Does nothing if one was requested recently. Whoever still needs one asks again with
     /// the next packet.
-    async fn request_keyframe(&mut self, sharer: SessionId, now: Instant) {
+    fn request_keyframe(&mut self, sharer: SessionId, now: Instant) {
         let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
         let Some(peer) = self.peers.get_mut(&owner) else { return };
         let Some(mid) = (if camera { peer.camera_mid } else { peer.screen_mid }) else { return };
@@ -663,13 +710,14 @@ impl Engine {
         let Some(stream) = api.stream_rx_by_mid(mid, None) else { return };
         stream.request_keyframe(KeyframeRequestKind::Pli);
         let failed = peer.rtc.handle_input(Input::Timeout(now)).is_err()
-            || drive_listener(peer, &self.socket, now).await.is_err();
+            || drive_listener(peer, &mut self.outbox, now).is_err();
         if failed {
             self.lose(owner);
         }
     }
 
     fn lose(&mut self, session: SessionId) {
+        self.by_address.retain(|_, s| *s != session);
         if self.peers.remove(&session).is_some() {
             info!(session, "media connection lost");
             let _ = self.events.send(MediaEvent::Lost(session));
@@ -703,16 +751,13 @@ struct Lost;
 
 /// While forwarding, voice arriving from the listener is impossible: no datagram
 /// of theirs was processed. Anything else is handled as usual.
-async fn drive_listener(peer: &mut Peer, socket: &UdpSocket, now: Instant) -> Result<(), Lost> {
-    drive_peer(peer, socket, now).await.map(|voice| debug_assert!(voice.is_empty()))
+fn drive_listener(peer: &mut Peer, outbox: &mut Outbox, now: Instant) -> Result<(), Lost> {
+    drive_peer(peer, outbox, now).map(|voice| debug_assert!(voice.is_empty()))
 }
 
-/// Polls a session until it is idle, sending its datagrams. Returns received packets.
-async fn drive_peer(
-    peer: &mut Peer,
-    socket: &UdpSocket,
-    now: Instant,
-) -> Result<Vec<RtpPacket>, Lost> {
+/// Polls a session until it is idle, putting its datagrams into `outbox`. Returns received
+/// packets.
+fn drive_peer(peer: &mut Peer, outbox: &mut Outbox, now: Instant) -> Result<Vec<RtpPacket>, Lost> {
     let mut voice = Vec::new();
     loop {
         if !peer.rtc.is_alive() {
@@ -730,12 +775,7 @@ async fn drive_peer(
                 }
                 return Ok(voice);
             }
-            Ok(Output::Transmit(t)) => {
-                // UDP is allowed to fail; ICE notices if the path is really gone.
-                if let Err(e) = socket.send_to(&t.contents, t.destination).await {
-                    debug!("sending to {} failed: {e}", t.destination);
-                }
-            }
+            Ok(Output::Transmit(t)) => outbox.push(t.destination, t.contents.into()),
             Ok(Output::Event(event)) => match event {
                 Event::Connected => peer.connected = true,
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {

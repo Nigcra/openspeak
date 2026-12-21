@@ -236,6 +236,37 @@ jedes Paket erst beim Senden gestempelt wird. Für den Server ist die Last aber 
 als mit echten Clients. In A mit 60 Clients kamen 4440 „fremde“ Pakete an: Ein echter Mensch auf
 dem Server sprach gut eine Sekunde in der Lobby.
 
+### 21.12.2026, nach Schritt 3a–c (gebündelt senden), Debian-Testserver
+
+Probeweise eingesetzter Build mit Schritt 3a–c aus dem LAN-Plan: Empfänger werden einmal pro Durchgang
+abgearbeitet, bis zu 64 Datagramme pro Durchgang gelesen, alles Ausgehende unter Linux mit
+`sendmmsg` gesendet, Absender über eine Tabelle gefunden. Je Szenario 2 Minuten. Danach lief wieder
+0.1.19.
+
+| Szenario | Clients | vorher Median / p99 | nachher Median / p99 | vorher CPU | nachher CPU | fehlt nachher |
+|---|---|---|---|---|---|---|
+| B LAN-Party | 100 | 1,2 / 5,0 ms | 1,3 / 4,2 ms | 36 % | 30 % | 0 % |
+| C Gruppenwechsel | 100 | 1,2 / 5,4 ms | 1,2 / 4,1 ms | 38 % | 30 % | 0 % |
+| D2 12 gleichzeitig | 100 | 1,7 / 5,9 ms | 1,8 / 4,8 ms | 39 % | 30 % | 29,8 % (Slots) |
+| E1 Ansage | 100 | 2,6 / 5,7 ms | 2,8 / 5,3 ms | 26 % | 22 % | 0 % |
+| **E2 alle in einem, 8 Sprecher** | **60** | 14,5 / 72,7 ms | **3,7 / 12,4 ms** | 125 % | **67 %** | **0 %** |
+| E2 alle in einem, 8 Sprecher | 100 | 91,5 / 140 ms, 37 % fehlen | 73 / 114 ms, 12,5 % fehlen | 131 % | 141 % | 12,5 %, 1 Client raus (vorher 32) |
+
+- Eine Kopie kostet jetzt etwa **28 µs statt 50 µs** (E2 mit 60: 23 600 Kopien/s bei 67 % eines Kerns).
+- 60 Leute in einem Channel mit 8 Sprechern gehen jetzt ohne Verlust; vorher war das die Grenze.
+- 100 in einem Channel mit 8 Sprechern (40 000 Kopien/s) ist für einen Kern weiter zu viel. Dafür
+  bräuchte es Schritt 3d: die Weiterleitung auf mehrere Kerne verteilen.
+- Die Server-Kennzahl „Weiterleitung“ misst jetzt bis zum Senden am Ende eines Durchgangs, nicht nur
+  bis zum Einreihen. Ihre Werte sind deshalb höher als vorher und nicht direkt vergleichbar.
+- RAM stieg während der Läufe von 49 auf 80 MiB, im ersten Lauf ohne Änderung ebenso (47 → 64 MiB).
+  Ob das wächst oder sich einpendelt, zeigt erst der Dauerlauf H.
+
+Nebenbei gefunden: Die Regel in `.gitattributes`, die Migrationen mit LF auscheckt, erfasste die
+Unterordner `sqlite/` und `postgres/` nicht. Unter Windows bekamen sie CRLF, und ein dort gebauter
+Server hätte andere Prüfsummen als das Linux-Image, sodass jeder die Datenbank des anderen ablehnt.
+Beim ersten Versuch mit dem Test-Build lehnte er deshalb die Datenbank ab und der Testserver war
+etwa 20 Minuten nicht erreichbar, bis 0.1.19 wieder lief.
+
 ### 21.12.2026, lokal auf der VM (Windows, Server und Generator im selben Prozess)
 
 Nur zur Probe des Generators: Server und Clients teilen sich die CPU. Die Zahlen sagen nichts über

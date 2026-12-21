@@ -1708,6 +1708,7 @@ dependencies = [
 name = "openspeak-media"
 version = "0.1.19"
 dependencies = [
+ "nix",
  "openspeak-protocol",
  "str0m",
  "thiserror 2.0.21",

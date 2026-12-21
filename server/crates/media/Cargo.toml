@@ -13,5 +13,9 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# sendmmsg without unsafe code of our own.
+nix = { version = "0.31", default-features = false, features = ["net", "socket", "uio"] }
+
 [lints]
 workspace = true

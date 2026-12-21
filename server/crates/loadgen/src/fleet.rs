@@ -133,8 +133,10 @@ impl Fleet {
             fleet.commands.push(tx);
             // Not all at the same moment, like people arriving, and no faster than the server
             // admits them from one address.
-            sleep(if index + 1 < LOGIN_BURST { Duration::from_millis(20) } else { LOGIN_EVERY })
-                .await;
+            // The server does not limit its own machine.
+            let limited = !fleet.shared.target.address.ip().is_loopback();
+            let paced = limited && index + 1 >= LOGIN_BURST;
+            sleep(if paced { LOGIN_EVERY } else { Duration::from_millis(20) }).await;
         }
         if let Err(e) = fleet.wait_for_all(Duration::from_secs(60)).await {
             let tally = fleet.shared.tally();

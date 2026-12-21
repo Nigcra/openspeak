@@ -1,5 +1,6 @@
 //! The media plane. A single task owns the UDP socket and every WebRTC session;
-//! the control plane talks to it through [`MediaHandle`].
+//! the control plane talks to it through [`MediaHandle`]. It handles what has arrived, then
+//! sends what that caused in one go.
 //!
 //! Audio and video are forwarded without decoding. A packet only ever reaches sessions whose
 //! [`Route`] is in the speaker's channel, or those it is whispered to. A session
@@ -10,6 +11,7 @@
 
 mod bots;
 mod engine;
+mod outbox;
 mod slots;
 mod view;
 
