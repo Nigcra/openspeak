@@ -492,7 +492,15 @@ impl Fleet {
         self.all_silent();
         self.talk(big.iter().copied().take(12), Talk::Always);
         self.measure("D2 12 reden gleichzeitig", length, |_, _| {}).await?;
-        self.note("Erwartet: jeder Hörer bekommt 8 von 12, also fehlen gut 30 %".into());
+        let slots = self.shared.slots;
+        if slots < 12 {
+            let missing = 100 * (12 - slots) / 12;
+            self.note(format!(
+                "Erwartet: jeder Hörer bekommt {slots} von 12, also fehlen gut {missing} %"
+            ));
+        } else {
+            self.note(format!("Erwartet: mit {slots} Slots hört jeder alle 12"));
+        }
         Ok(())
     }
 
@@ -504,7 +512,15 @@ impl Fleet {
         self.talk(all.iter().copied().take(1), Talk::Always);
         self.measure("E1 Ansage an alle, 1 Sprecher", length, |_, _| {}).await?;
         self.talk(all.iter().copied().take(8), Talk::Always);
-        self.measure("E2 Alle in einem Channel, 8 Sprecher", length, |_, _| {}).await
+        self.measure("E2 Alle in einem Channel, 8 Sprecher", length, |_, _| {}).await?;
+        // The worst case of more slots: as many talking as each may hear.
+        let slots = self.shared.slots;
+        if slots > 8 {
+            self.talk(all.iter().copied().take(slots), Talk::Always);
+            let title = format!("E3 Alle in einem Channel, {slots} Sprecher");
+            self.measure(&title, length, |_, _| {}).await?;
+        }
+        Ok(())
     }
 
     pub async fn coming_and_going(&mut self, length: Duration) -> Result<()> {

@@ -242,3 +242,10 @@ p99 73 ms), 100 in einem Channel mit 8 Sprechern bleiben zu viel für einen Kern
 Kernen. Im Hauptszenario halbiert sich die Verzögerung (p99 2,3 statt 4,2 ms); die CPU-Summe steigt
 dafür von 30 auf 45 % eines Kerns. **Schritt 3 ist damit abgeschlossen.** Als Nächstes Schritt 4
 (Vorrang) und, wenn gewünscht, eine Messung mit mehr Slots je Hörer (`--slots 12` und `16`).
+
+**21.12.2026, mehr Slots gemessen** (Einzelheiten in [loadgen-plan.md](loadgen-plan.md#ergebnisse)):
+Mehr Slots kosten nur, wenn wirklich mehr als 8 gleichzeitig reden. 12 Slots gehen auch im
+schlimmsten Fall (100 in einem Channel, 12 reden dauernd) ohne Verlust bei 2 von 4 Kernen; 16 Slots
+im schlimmsten Fall (16 reden) brauchen 2,6 Kerne und zeigen erste Spuren von Überlast. Damit ist
+Schritt 4.3 kein Risiko mehr: Der Client kann 8, 12 oder 16 Slots anbieten, der Server braucht
+dafür nichts Neues. Vorschlag: Standard 12, Auswahl 8/12/16 in den Einstellungen.

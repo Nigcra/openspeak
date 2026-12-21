@@ -88,7 +88,7 @@ damit sich Läufe vergleichen lassen.
 | B | **LAN-Party** (Hauptszenario) | 1 Gruppe mit 20, 8 Gruppen mit 10; im großen reden bis zu 8, in den kleinen je bis zu 3 | Normalbetrieb |
 | C | Gruppenwechsel | wie B, dazu wechselt alle 5 s jemand die Gruppe; ab und zu ziehen 10 auf einmal um („nächste Runde“) | Routen, Slots nach Wechsel, kein Überlaufen von Sprache |
 | D | Volle Slots | 20 in einer Gruppe, 12 reden gleichzeitig, 2 davon ohne Pause (offenes Mikrofon) | Wie viele bleiben ungehört; werden Slots nach Pausen frei |
-| E | Ansage | alle 100 in einer Gruppe, 1 Sprecher, danach 8 | Grenzfall für die Weiterleitung |
+| E | Ansage | alle 100 in einer Gruppe, 1 Sprecher, danach 8; mit `--slots` über 8 zuletzt so viele Sprecher wie Slots (E3) | Grenzfall für die Weiterleitung |
 | F | Kommen und Gehen | wie B, jede Minute trennen sich 10 % und melden sich nach 1–30 s neu an | Aufräumen, Wiederverbinden, Speicher |
 | G | Server-Neustart | wie B, dann `docker compose restart` über SSH | Kommen alle von selbst wieder, wie lange dauert es |
 | H | Dauerlauf | B + C + F gemischt, 8 Stunden (`--duration 8h`) | Speicher, Stabilität |
@@ -286,6 +286,31 @@ Paket und legt fest, wer es hören darf; jeder Teil schickt es dann an seine eig
   Mit absichtlich eingebautem Fehler (jeder hört jeden Channel) meldete der Generator 38 873
   Pakete aus der falschen Gruppe.
 - RAM blieb bei 49–61 MiB.
+
+### 21.12.2026, mehr Slots je Hörer (12 und 16), Debian-Testserver
+
+Derselbe Build mit mehreren Kernen, 100 Clients, je Szenario 2 Minuten; danach wieder 0.1.19. Die
+Zahl der Slots handelt der Client aus (`--slots`), der Server nimmt bis 32 an und blieb unverändert.
+Neu im Generator: Bei mehr als 8 Slots redet in E3 die ganze Runde mit so vielen Sprechern, wie jeder
+Slots hat – der teuerste Fall.
+
+| Szenario | 8 Slots | 12 Slots | 16 Slots |
+|---|---|---|---|
+| D1 offene Mikrofone (20er-Gruppe) | 1,2 % fehlen, 33 % CPU | 0 % fehlen, 33 % CPU | 0 % fehlen, 33 % CPU |
+| D2 12 reden gleichzeitig (20er-Gruppe) | 0,8 / 2,8 ms, **29,8 % fehlen**, 48 % CPU | 1,0 / 3,4 ms, **0 % fehlen**, 60 % CPU | 1,0 / 3,2 ms, 0 % fehlen, 62 % CPU |
+| E2 alle 100 in einem, 8 Sprecher | 2,3 / 9,4 ms, 142 % CPU | 3,0 / 11,4 ms, 142 % CPU | 2,1 / 10,5 ms, 151 % CPU |
+| E3 alle 100 in einem, 12 Sprecher | – | 3,6 / 15,7 ms, 0 % fehlen, **201 % CPU** | – |
+| E3 alle 100 in einem, 16 Sprecher | – | – | 3,1 / 19,2 ms, 0,01 % fehlen, **260 % CPU** |
+
+- Mehr Slots kosten nur, wenn wirklich mehr als 8 gleichzeitig reden. Mit 8 Sprechern ändert sich
+  nichts; in einer 20er-Gruppe mit 12 Sprechern hört jetzt jeder alle, für 12 Prozentpunkte CPU mehr.
+- **12 Slots** gehen auch im schlimmsten Fall (100 in einem Channel, 12 reden dauernd, 71 000 Kopien/s)
+  ohne Verlust, bei der Hälfte der 4 Kerne.
+- **16 Slots** im schlimmsten Fall (95 000 Kopien/s): fast zwei Drittel der 4 Kerne, erste Spuren von
+  Überlast – 70 Datagramme vom Kernel verworfen, 1021 Lücken, max 74 ms. Hörbar wäre das kaum, es ist
+  aber die Grenze für diesen Rechner.
+- RAM stieg über die beiden Läufe von 48 auf 76 MiB; wie in den Läufen vorher. Der Dauerlauf H soll
+  zeigen, ob das wächst oder sich einpendelt.
 
 Nebenbei gefunden: Die Regel in `.gitattributes`, die Migrationen mit LF auscheckt, erfasste die
 Unterordner `sqlite/` und `postgres/` nicht. Unter Windows bekamen sie CRLF, und ein dort gebauter
