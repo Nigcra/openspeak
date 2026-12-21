@@ -2339,6 +2339,87 @@ private Q_SLOTS:
 #endif
     }
 
+    void volumesStayAfterReconnecting() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        for (auto* w : {&a, &b})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        QTRY_VERIFY(b.item(QStringLiteral("Anna")));
+        a.audio().engine().setGate({.mode = TransmitMode::Continuous});
+        a.audio().engine().setProcessing({false, false, false});
+        auto quiet = b.settings();
+        quiet.soundPercent = 0;
+        b.sounds().apply(quiet);
+        // Whether Ben hears Anna speak.
+        const auto heard = [&a, &b](int blocks) {
+            bool result = false;
+            std::vector<float> block(kSampleRate / 100);
+            for (int i = 0; i < blocks; ++i) {
+                for (std::size_t s = 0; s < block.size(); ++s)
+                    block[s] = s / 50 % 2 == 0 ? 0.3f : -0.3f;
+                a.audio().engine().capture(block);
+                b.audio().engine().render(block);
+                result = result || levelDb(block) > -40;
+                QTest::qWait(10);
+            }
+            return result;
+        };
+        // Whether "Mute for me" is ticked in Ben's menu for Anna; with `click`, it is clicked after.
+        const auto muteEntry = [&b](bool click) {
+            QMenu menu;
+            b.findChild<ServerPage*>()->fillMenu(menu, b.item(QStringLiteral("Anna")));
+            for (auto* action : menu.actions())
+                if (action->text() == QCoreApplication::translate("openspeak::app::ServerPage", "Mute for me")) {
+                    const bool checked = action->isCheckable() && action->isChecked();
+                    if (click)
+                        action->trigger();
+                    return checked;
+                }
+            qFatal("no menu entry to mute");
+            return false;
+        };
+        const auto anna = [&b]() -> const User& {
+            for (const auto& [id, user] : b.connection().server().users)
+                if (user.nickname == "Anna")
+                    return user;
+            qFatal("no Anna");
+            std::abort();
+        };
+        std::vector<float> away(kSampleRate / 100);
+        for (int i = 0; i < 100; ++i)
+            b.audio().engine().render(away);
+        QVERIFY(heard(40));
+
+        // Muted for Ben alone, and quieter.
+        QVERIFY(!muteEntry(true));
+        b.connection().setVolumeOf(anna(), 50);
+        QVERIFY(b.connection().mutedForMe(anna()));
+        heard(20);
+        QVERIFY2(!heard(40), "Ben still hears Anna");
+        QCOMPARE(b.item(QStringLiteral("Anna"))->data(0, Qt::AccessibleDescriptionRole).toString(),
+                 QCoreApplication::translate("openspeak::app::ServerPage", "muted for you"));
+
+        // After the connection was lost, with new session ids, it is still so. This server has no
+        // database, so Anna's key is another one now: the name is remembered as well.
+        stopServer();
+        QTRY_COMPARE_WITH_TIMEOUT(b.connection().state(), Connection::State::Reconnecting, 15000);
+        startServer();
+        for (auto* w : {&a, &b})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 30000);
+        QTRY_VERIFY(b.item(QStringLiteral("Anna")));
+        QVERIFY(b.connection().mutedForMe(anna()));
+        QCOMPARE(b.connection().volumeOf(anna()), 50);
+        QVERIFY(muteEntry(false));
+        QVERIFY2(!heard(40), "Ben hears Anna again after reconnecting");
+        QVERIFY(QSettings{}.childGroups().contains(QStringLiteral("userVolumes")));
+
+        QVERIFY(muteEntry(true));
+        QVERIFY(!b.connection().mutedForMe(anna()));
+        // What waited while muted is played first.
+        QVERIFY2(heard(150), "Ben does not hear Anna after unmuting");
+    }
+
     void comesBackAfterAnInterruption() {
         Window w;
         w.login(port_, QStringLiteral("Anna"));
@@ -2495,9 +2576,9 @@ private Q_SLOTS:
 
         // Everybody is offered what they may do, and nothing else.
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
-        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 2);
+        QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 3);
         QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 4);
-        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 6);
+        QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 7);
         QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 5);
         QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 4);
 

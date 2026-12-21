@@ -1233,6 +1233,10 @@ Klicken für den Verbindungsstatus</translation>
         <translation>von der Moderation stummgeschaltet</translation>
     </message>
     <message>
+        <source>muted for you</source>
+        <translation>für dich stummgeschaltet</translation>
+    </message>
+    <message>
         <source>whispering</source>
         <translation>flüstert</translation>
     </message>
@@ -1315,6 +1319,10 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Mute for everyone</source>
         <translation>Für alle stummschalten</translation>
+    </message>
+    <message>
+        <source>Mute for me</source>
+        <translation>Für mich stummschalten</translation>
     </message>
     <message>
         <source>Remove from server…</source>

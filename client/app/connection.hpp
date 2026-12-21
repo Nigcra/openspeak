@@ -188,9 +188,13 @@ public:
     void muteUser(const User& user, bool muted);
     void ban(const User& user, const QString& reason, std::optional<std::uint32_t> minutes);
 
-    /// In percent, remembered by nickname while the program runs.
+    /// How loud somebody is played, in percent. Kept across connections and restarts: by the
+    /// key of their profile, and by nickname for when that is unknown.
     int volumeOf(const User& user) const;
     void setVolumeOf(const User& user, int percent);
+    /// Muted for us alone: we do not hear them, the others still do. Kept like volumeOf().
+    bool mutedForMe(const User& user) const;
+    void setMutedForMe(const User& user, bool muted);
 
     /// Measures the time to the server and back; pinged() tells it. Only on servers that answer.
     void ping();
@@ -254,6 +258,7 @@ private:
     void endSharing();
     void endCamera();
     void applyScreenVolume(const User& user);
+    void applyVolume(const User& user);
     void endScreens();
     void onPicture(std::uint32_t sharer, std::shared_ptr<Picture> picture);
     void onWelcome(const ServerState& server);
@@ -279,7 +284,14 @@ private:
     bool muted_ = false;
     bool deafened_ = false;
     bool away_ = false;
-    QHash<QString, int> volumes_;
+    struct Volume {
+        int percent = 100;
+        bool muted = false;
+    };
+    /// Read from the settings once, by userVolumeKey().
+    mutable QHash<QString, Volume> volumes_;
+    const Volume& volume(const User& user) const;
+    void storeVolume(const User& user, const Volume& volume);
     QHash<QByteArray, QImage> icons_;  ///< By Channel::icon and Badge::icon.
     std::set<std::string> requestedIcons_;  ///< In this session.
     std::set<std::uint32_t> whisperUsers_;

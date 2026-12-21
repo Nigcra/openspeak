@@ -957,6 +957,10 @@ void ServerPage::updateSpeaking() {
     const auto& server = connection_.server();
     QStringList whisperers;
     for (const auto& speaker : audio_.engine().speakers()) {
+        // We do not hear them, so neither do we show them speaking.
+        if (const auto user = server.users.find(speaker.sessionId);
+            user != server.users.end() && connection_.mutedForMe(user->second))
+            continue;
         voices.insert(speaker.sessionId, speaker.whispering ? Voice::Whispering
                                          : speaker.priority ? Voice::Priority
                                                             : Voice::Speaking);
@@ -983,6 +987,7 @@ void ServerPage::updateSpeaking() {
 
 void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice) {
     const auto look = user.silenced   ? QStringLiteral("microphone-off")
+                      : connection_.mutedForMe(user) ? QStringLiteral("speaker-off")
                       : user.away     ? QStringLiteral("away")
                       : user.deafened ? QStringLiteral("headphones-off")
                       : user.muted  ? QStringLiteral("microphone-off")
@@ -1016,7 +1021,7 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
                                                                        : name);
     // Icons alone say nothing to a screen reader.
     item->setData(0, Qt::AccessibleDescriptionRole,
-                  user.silenced ? tr("muted by a moderator") : user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
+                  user.silenced ? tr("muted by a moderator") : connection_.mutedForMe(user) ? tr("muted for you") : user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
                   : voice == Voice::Whispering ? tr("whispering")
                   : voice == Voice::Priority   ? tr("speaking with priority")
                   : voice == Voice::Speaking   ? tr("speaking")
@@ -1131,6 +1136,14 @@ void ServerPage::fillUserMenu(QMenu& menu, const User& user) {
     auto* volume = new QWidgetAction{&menu};
     volume->setDefaultWidget(panel);
     menu.addAction(volume);
+    auto* mute = menu.addAction(tr("Mute for me"));
+    mute->setCheckable(true);
+    mute->setChecked(connection_.mutedForMe(user));
+    connect(mute, &QAction::toggled, this, [this, user](bool muted) {
+        connection_.setMutedForMe(user, muted);
+        updateSpeaking();
+    });
+    menu.addSeparator();
 
     auto* write = menu.addAction(tr("Write message"));
     write->setEnabled(connection_.can(permission::kWrite));

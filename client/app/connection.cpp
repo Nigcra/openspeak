@@ -76,8 +76,7 @@ struct Connection::Listener : SessionListener {
         post([user](Connection& c) {
             c.server_.users[user.sessionId] = user;
             c.requestIcons();
-            c.audio_.engine().setUserVolume(user.sessionId,
-                                            static_cast<float>(c.volumeOf(user)) / 100);
+            c.applyVolume(user);
             c.applyScreenVolume(user);
             Q_EMIT c.serverChanged();
             Q_EMIT c.userJoined(user);
@@ -938,13 +937,69 @@ void Connection::setAway(bool away) {
     sendState();
 }
 
-int Connection::volumeOf(const User& user) const {
-    return volumes_.value(QString::fromStdString(user.nickname), 100);
+namespace {
+/// The key of a profile stays the same when somebody changes their nickname. Accounts with a
+/// password and bots have none, and servers without a database derive other keys after each
+/// restart: so the nickname is kept as well.
+QString userVolumeKey(const User& user) {
+    return user.fingerprint.empty() ? QString{}
+                                    : QStringLiteral("userVolumes/key-") + QString::fromStdString(user.fingerprint);
+}
+
+QString userVolumeName(const User& user) {
+    return QStringLiteral("userVolumes/name-") + QString::fromStdString(user.nickname).toUtf8().toHex();
+}
+}  // namespace
+
+const Connection::Volume& Connection::volume(const User& user) const {
+    const auto key = userVolumeKey(user);
+    const auto name = userVolumeName(user);
+    const auto& cacheKey = key.isEmpty() ? name : key;
+    if (const auto it = volumes_.constFind(cacheKey); it != volumes_.cend())
+        return *it;
+    const QSettings settings;
+    const auto& stored =
+        !key.isEmpty() && settings.contains(key + QStringLiteral("/percent")) ? key : name;
+    return *volumes_.insert(cacheKey, {settings.value(stored + QStringLiteral("/percent"), 100).toInt(),
+                                       settings.value(stored + QStringLiteral("/muted"), false).toBool()});
+}
+
+int Connection::volumeOf(const User& user) const { return volume(user).percent; }
+
+bool Connection::mutedForMe(const User& user) const { return volume(user).muted; }
+
+void Connection::storeVolume(const User& user, const Volume& v) {
+    const auto key = userVolumeKey(user);
+    const auto name = userVolumeName(user);
+    volumes_[key.isEmpty() ? name : key] = v;
+    QSettings settings;
+    for (const auto& group : {key, name}) {
+        if (group.isEmpty())
+            continue;
+        settings.setValue(group + QStringLiteral("/percent"), v.percent);
+        settings.setValue(group + QStringLiteral("/muted"), v.muted);
+    }
+    // Others with the name may have been read before.
+    if (!key.isEmpty())
+        volumes_.remove(name);
+    applyVolume(user);
 }
 
 void Connection::setVolumeOf(const User& user, int percent) {
-    volumes_[QString::fromStdString(user.nickname)] = percent;
-    audio_.engine().setUserVolume(user.sessionId, static_cast<float>(percent) / 100);
+    auto v = volume(user);
+    v.percent = percent;
+    storeVolume(user, v);
+}
+
+void Connection::setMutedForMe(const User& user, bool muted) {
+    auto v = volume(user);
+    v.muted = muted;
+    storeVolume(user, v);
+}
+
+void Connection::applyVolume(const User& user) {
+    const auto& v = volume(user);
+    audio_.engine().setUserVolume(user.sessionId, v.muted ? 0.0f : static_cast<float>(v.percent) / 100);
 }
 
 namespace {
@@ -1028,7 +1083,7 @@ void Connection::onWelcome(const ServerState& server) {
     requestedIcons_.clear();
     requestIcons();
     for (const auto& [id, user] : server_.users) {
-        audio_.engine().setUserVolume(id, static_cast<float>(volumeOf(user)) / 100);
+        applyVolume(user);
         applyScreenVolume(user);
     }
     setState(State::Online);
