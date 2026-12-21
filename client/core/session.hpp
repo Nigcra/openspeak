@@ -102,6 +102,9 @@ struct ServerState {
     bool screenSound = false;  ///< Whether the sound of screens can be shared and heard.
     /// Screens and webcams that can be watched at once; 0 if the server has no webcams.
     int maxViews = 0;
+    /// Streams to receive the sound of screens on apart from voices; 0 from older servers,
+    /// which send it among the voices.
+    int screenSoundSlots = 0;
     bool ping = false;  ///< Whether the server answers Session::ping.
 
     /// Channels directly in `parent`, or on the top level. Every channel is in exactly one

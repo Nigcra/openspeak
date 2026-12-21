@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use openspeak_protocol::{
-    CAMERA, ChannelId, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId,
-    VP9_PAYLOAD_TYPE, WHISPERED,
+    CAMERA, ChannelId, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, SCREEN_SOUND,
+    SCREEN_SOUND_SLOTS, SessionId, VP9_PAYLOAD_TYPE, WHISPERED,
 };
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
@@ -29,7 +29,7 @@ use crate::dispatch::Directory;
 use crate::outbox::Outbox;
 use crate::slots::{SlotMap, SourceId, Stretches, screen_sound_of, voice_of};
 use crate::view::{View, starts_keyframe};
-use crate::{MediaError, MediaEvent, MediaStats, Route, Whisper};
+use crate::{MediaError, MediaEvent, MediaStats, Offer, Route, Whisper};
 
 /// Upper bound on receive streams a client may negotiate.
 const MAX_SLOTS: usize = 32;
@@ -54,7 +54,7 @@ const WORK_PER_TURN: usize = 64;
 
 /// Changes from the control plane, in the order they were made.
 pub enum ShardCommand {
-    Connect { session: SessionId, sdp: String, reply: oneshot::Sender<Result<String, MediaError>> },
+    Connect { session: SessionId, offer: Offer, reply: oneshot::Sender<Result<String, MediaError>> },
     SetRoute { session: SessionId, route: Arc<Route> },
     Disconnect { session: SessionId },
     BotSound { session: SessionId, payload: Vec<u8> },
@@ -149,6 +149,12 @@ struct Peer {
     dirty: bool,
     slots: SlotMap,
     slot_mids: Vec<Mid>,
+    /// How many of the first sections we send audio in are for the sound of screens.
+    screen_sections: usize,
+    /// Where the sound of watched screens goes, if the client offered such sections; otherwise
+    /// it goes among the voices.
+    screen_slots: SlotMap,
+    screen_slot_mids: Vec<Mid>,
     wake_at: Instant,
     created: Instant,
     connected: bool,
@@ -379,8 +385,8 @@ impl Shard {
 
     fn handle_command(&mut self, command: ShardCommand) {
         match command {
-            ShardCommand::Connect { session, sdp, reply } => {
-                let result = self.connect(session, &sdp);
+            ShardCommand::Connect { session, offer, reply } => {
+                let result = self.connect(session, &offer);
                 let accepted = result.is_ok();
                 if !self.peers.contains_key(&session) {
                     // Given to this shard for nothing.
@@ -442,14 +448,15 @@ impl Shard {
         if route.screen_kbps > 0 { route.screen_kbps } else { self.max_screen_kbps }
     }
 
-    fn connect(&mut self, session: SessionId, sdp: &str) -> Result<String, MediaError> {
+    fn connect(&mut self, session: SessionId, offer: &Offer) -> Result<String, MediaError> {
         if self.peers.contains_key(&session) {
             return Err(MediaError::AlreadyConnected);
         }
         let invalid = |e: &dyn std::fmt::Display| MediaError::Offer(e.to_string());
         let now = Instant::now();
 
-        let offer = SdpOffer::from_sdp_string(sdp).map_err(|e| invalid(&e))?;
+        let screen_sections = offer.screen_sound_slots.min(SCREEN_SOUND_SLOTS);
+        let offer = SdpOffer::from_sdp_string(&offer.sdp).map_err(|e| invalid(&e))?;
         let screens = self.max_screen_kbps > 0;
         let mut config = Rtc::builder()
             .set_ice_lite(true)
@@ -483,6 +490,9 @@ impl Shard {
                 dirty: false,
                 slots: SlotMap::default(),
                 slot_mids: Vec::new(),
+                screen_sections,
+                screen_slots: SlotMap::default(),
+                screen_slot_mids: Vec::new(),
                 wake_at: now,
                 created: now,
                 connected: false,
@@ -718,7 +728,12 @@ impl Shard {
             if !hears {
                 continue;
             }
-            let rewritten = peer.slots.rewrite(
+            let (slots, mids) = if screen && !peer.screen_slot_mids.is_empty() {
+                (&mut peer.screen_slots, &peer.screen_slot_mids)
+            } else {
+                (&mut peer.slots, &peer.slot_mids)
+            };
+            let rewritten = slots.rewrite(
                 sound.source,
                 sound.stretch,
                 sound.seq,
@@ -726,11 +741,17 @@ impl Shard {
                 sound.received,
             );
             let Some(out) = rewritten else {
-                self.stats.packets_no_slot.fetch_add(1, Relaxed);
+                let missed = if screen {
+                    &self.stats.screen_sound_no_slot
+                } else {
+                    &self.stats.packets_no_slot
+                };
+                missed.fetch_add(1, Relaxed);
                 continue;
             };
+            let mid = mids[out.slot];
             let mut api = peer.rtc.direct_api();
-            let Some(stream) = api.stream_tx_by_mid(peer.slot_mids[out.slot], None) else {
+            let Some(stream) = api.stream_tx_by_mid(mid, None) else {
                 continue;
             };
             stream.write_rtp(
@@ -959,6 +980,15 @@ fn drive_peer(peer: &mut Peer, outbox: &mut Outbox, now: Instant) -> Result<Vec<
                 Event::Connected => peer.connected = true,
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                     return Err(Lost);
+                }
+                // The first ones, as many as the client said, for the sound of screens.
+                Event::MediaAdded(m)
+                    if m.kind == MediaKind::Audio
+                        && m.direction == Direction::SendOnly
+                        && peer.screen_slot_mids.len() < peer.screen_sections =>
+                {
+                    peer.screen_slot_mids.push(m.mid);
+                    peer.screen_slots.add_slot();
                 }
                 Event::MediaAdded(m)
                     if m.kind == MediaKind::Audio

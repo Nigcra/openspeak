@@ -182,6 +182,12 @@ pub fn prometheus(server: &Server) -> String {
         &load(&media.packets_no_slot),
     );
     add(
+        "screen_sound_packets_no_slot_total",
+        "counter",
+        "Packets of the sound of screens not delivered because the listener had no free stream.",
+        &load(&media.screen_sound_no_slot),
+    );
+    add(
         "screen_bytes_received_total",
         "counter",
         "Bytes of shared screens received.",

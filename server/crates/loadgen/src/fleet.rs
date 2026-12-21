@@ -51,6 +51,15 @@ pub struct Outcome {
     pub received: u64,
     /// Share of `expected` that did not arrive, in percent.
     pub missing_percent: f64,
+    /// The same for the sound of screens.
+    pub screen_sent: u64,
+    pub screen_expected: u64,
+    pub screen_received: u64,
+    pub screen_missing_percent: f64,
+    /// Share of what arrived of the sound of screens that came on streams of its own.
+    pub screen_apart_percent: f64,
+    /// Voice that came on a stream for the sound of screens.
+    pub misplaced: u64,
     pub unsettled: u64,
     pub leaks: u64,
     pub wrong_source: u64,
@@ -311,7 +320,18 @@ impl Fleet {
         machine: Option<Machine>,
     ) -> Outcome {
         let missing = t.expected.saturating_sub(t.received);
+        let percent =
+            |part: u64, of: u64| if of == 0 { 0.0 } else { 100.0 * part as f64 / of as f64 };
         Outcome {
+            screen_sent: t.screen_sent,
+            screen_expected: t.screen_expected,
+            screen_received: t.screen_received,
+            screen_missing_percent: percent(
+                t.screen_expected.saturating_sub(t.screen_received),
+                t.screen_expected,
+            ),
+            screen_apart_percent: percent(t.screen_apart, t.screen_received),
+            misplaced: t.misplaced,
             name: name.into(),
             clients: self.clients(),
             seconds: length.as_secs_f64(),
@@ -357,7 +377,18 @@ impl Fleet {
                 o.sent, o.received, o.expected, o.missing_percent
             );
         }
+        if o.screen_expected > 0 {
+            println!(
+                "  Bildschirm    {} gesendet, {} von {} erwarteten Kopien erhalten, {:.2} % fehlen, {:.0} % auf eigenen Plätzen",
+                o.screen_sent,
+                o.screen_received,
+                o.screen_expected,
+                o.screen_missing_percent,
+                o.screen_apart_percent
+            );
+        }
         let faults = [
+            ("Stimme auf Bildschirm-Platz", o.misplaced),
             ("falsche Gruppe", o.leaks),
             ("falscher Absender", o.wrong_source),
             ("doppelt", o.duplicates),
@@ -379,10 +410,11 @@ impl Fleet {
         if let Some(s) = &o.server {
             let ms = |v: Option<f64>| v.map_or("-".into(), |v| format!("≤ {v} ms"));
             println!(
-                "  Server        {} rein, {} raus, {} ohne Slot, {} abgewiesen; Weiterleitung p50 {}, p99 {}",
+                "  Server        {} rein, {} raus, {} ohne Slot, {} Bildschirm-Ton ohne Platz, {} abgewiesen; Weiterleitung p50 {}, p99 {}",
                 s.packets_in,
                 s.packets_out,
                 s.no_slot,
+                s.screen_no_slot,
                 s.rejected,
                 ms(s.forward_p50_ms_at_most),
                 ms(s.forward_p99_ms_at_most)
@@ -523,6 +555,61 @@ impl Fleet {
         Ok(())
     }
 
+    /// Some share their screen with sound and everybody watches, while 12 talk at once.
+    pub async fn screen_sound(&mut self, length: Duration) -> Result<()> {
+        let n = self.clients().min(20);
+        let mut sizes = vec![n];
+        if self.clients() > n {
+            sizes.push(self.clients() - n);
+        }
+        self.arrange(&sizes).await?;
+        let group = self.groups[0].members.clone();
+        self.screens(&group, 2, "I1 20er-Gruppe: 2 Bildschirme mit Ton, 12 reden", length).await?;
+        if self.clients() > n {
+            let n = self.clients();
+            self.arrange(&[n]).await?;
+            let all = self.groups[0].members.clone();
+            let title = format!("I2 alle {n} in einem: 4 Bildschirme mit Ton, 12 reden");
+            self.screens(&all, 4, &title, length).await?;
+        }
+        Ok(())
+    }
+
+    async fn screens(
+        &mut self,
+        members: &[usize],
+        sharers: usize,
+        title: &str,
+        length: Duration,
+    ) -> Result<()> {
+        let (sharing, rest) = members.split_at(sharers.min(members.len()));
+        self.all_silent();
+        for &i in sharing {
+            self.send(i, Command::Share(true));
+        }
+        // Watching needs the sharing to be known.
+        sleep(Duration::from_secs(2)).await;
+        for &i in members {
+            self.send(i, Command::Watch(true));
+        }
+        self.talk(rest.iter().copied().take(12), Talk::Always);
+        self.measure(title, length, |_, _| {}).await?;
+        let slots = self.shared.slots;
+        self.note(if self.shared.screen_sound_apart {
+            format!("Erwartet: mit {slots} Slots fehlt keine Stimme und kein Bildschirm-Ton")
+        } else {
+            format!("Wie ältere Clients: Bildschirm-Ton und 12 Stimmen teilen sich {slots} Slots")
+        });
+        self.all_silent();
+        for &i in members {
+            self.send(i, Command::Watch(false));
+        }
+        for &i in sharing {
+            self.send(i, Command::Share(false));
+        }
+        Ok(())
+    }
+
     pub async fn coming_and_going(&mut self, length: Duration) -> Result<()> {
         let sizes = self.party_sizes();
         self.arrange(&sizes).await?;
@@ -634,6 +721,7 @@ mod tests {
             target: Target::plain(address),
             password: None,
             slots,
+            screen_sound_apart: true,
             run: 7,
             seed: 3,
             start: Instant::now(),

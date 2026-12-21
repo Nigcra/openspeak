@@ -46,9 +46,13 @@ struct Args {
     #[arg(long, default_value_t = 100)]
     clients: usize,
     /// Receive streams per client, as the real client negotiates.
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = 12)]
     slots: usize,
-    /// Which scenarios, comma separated: a to h, or all (a to f; g and h only when named).
+    /// Hear the sound of screens among the voices, as clients before 0.1.20 did, even if the
+    /// server offers streams of its own for it.
+    #[arg(long)]
+    screen_sound_among_voices: bool,
+    /// Which scenarios, comma separated: a to i, or all (a to f; g, h and i only when named).
     #[arg(long, default_value = "all")]
     scenario: String,
     /// Length of each scenario but h.
@@ -124,6 +128,7 @@ async fn run(args: Args, target: Target) -> Result<()> {
         target,
         password: args.password.clone(),
         slots: args.slots,
+        screen_sound_apart: !args.screen_sound_among_voices,
         run,
         seed: args.seed,
         start: Instant::now(),
@@ -171,6 +176,9 @@ async fn run(args: Args, target: Target) -> Result<()> {
         if has("f") {
             fleet.coming_and_going(length).await?;
         }
+        if has("i") {
+            fleet.screen_sound(length).await?;
+        }
         if has("g") {
             fleet.restart(length).await?;
         }
@@ -189,6 +197,7 @@ async fn run(args: Args, target: Target) -> Result<()> {
             "server": address,
             "clients": args.clients,
             "slots": args.slots,
+            "screen_sound_apart": !args.screen_sound_among_voices,
             "seed": args.seed,
             "outcomes": fleet.outcomes,
         });

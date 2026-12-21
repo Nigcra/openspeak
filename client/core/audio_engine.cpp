@@ -217,8 +217,9 @@ struct AudioEngine::Impl {
           frameSamples{static_cast<std::size_t>(kSampleRate / 1000 * c.frameMs)},
           encoder{makeEncoder(c)},
           processor{c.processing},
-          streams(std::max(c.slots, kMaxSlots)),
-          slots{std::clamp<std::size_t>(c.slots, 1, std::max(c.slots, kMaxSlots))} {
+          streams(std::max(c.slots, kMaxSlots) + kScreenSoundSlots),
+          voiceStreams{std::max(c.slots, kMaxSlots)},
+          slots{std::clamp<std::size_t>(c.slots, 1, voiceStreams)} {
         if (c.frameMs != 10 && c.frameMs != 20)
             throw std::invalid_argument("the frame duration must be 10 or 20 ms");
         if (!config.clock)
@@ -254,6 +255,9 @@ struct AudioEngine::Impl {
         }
         std::erase_if(sounds, [](const Sound& s) { return s.at >= s.samples.size(); });
     }
+
+    /// A packet for `streams[stream]`, on the network thread.
+    void receive(std::size_t stream, std::span<const std::byte> rtp);
 
     void render(std::span<float> out, std::size_t channels) {
         std::ranges::fill(out, 0.0f);
@@ -416,8 +420,10 @@ struct AudioEngine::Impl {
     std::atomic<float> microphoneDb{-120};
     std::atomic<float> outputVolume{1};
 
+    /// For voices first, then `kScreenSoundSlots` for the sound of screens.
     std::vector<Stream> streams;
-    /// Those of `streams` offered to the server; the rest stay quiet.
+    std::size_t voiceStreams;
+    /// Those for voices offered to the server; the rest stay quiet.
     std::atomic<std::size_t> slots;
     std::mutex volumesMutex;
     std::unordered_map<std::uint32_t, float> volumes;
@@ -439,17 +445,27 @@ void AudioEngine::render(std::span<float> out) { impl_->render(out, 1); }
 void AudioEngine::renderStereo(std::span<float> out) { impl_->render(out, 2); }
 
 void AudioEngine::receive(std::size_t slot, std::span<const std::byte> rtp) {
+    if (slot < impl_->voiceStreams)
+        impl_->receive(slot, rtp);
+}
+
+void AudioEngine::receiveScreenSound(std::size_t index, std::span<const std::byte> rtp) {
+    if (index < kScreenSoundSlots)
+        impl_->receive(impl_->voiceStreams + index, rtp);
+}
+
+void AudioEngine::Impl::receive(std::size_t stream, std::span<const std::byte> rtp) {
     auto packet = parseRtp(rtp);
-    if (!packet || slot >= impl_->streams.size())
+    if (!packet)
         return;
     float volume = 1;
     {
-        const std::lock_guard lock{impl_->volumesMutex};
-        const auto& volumes = packet->screenSound ? impl_->screenVolumes : impl_->volumes;
-        if (const auto it = volumes.find(packet->speaker.value_or(0)); it != volumes.end())
+        const std::lock_guard lock{volumesMutex};
+        const auto& table = packet->screenSound ? screenVolumes : volumes;
+        if (const auto it = table.find(packet->speaker.value_or(0)); it != table.end())
             volume = it->second;
     }
-    impl_->streams[slot].push(std::move(*packet), volume, impl_->config.clock());
+    streams[stream].push(std::move(*packet), volume, config.clock());
 }
 
 void AudioEngine::receiveFeedback(std::span<const std::byte> rtcp) {
@@ -509,7 +525,7 @@ void AudioEngine::setScreenVolume(std::uint32_t sessionId, float volume) {
 }
 
 void AudioEngine::setSlots(std::size_t slots) {
-    impl_->slots = std::clamp<std::size_t>(slots, 1, impl_->streams.size());
+    impl_->slots = std::clamp<std::size_t>(slots, 1, impl_->voiceStreams);
 }
 
 std::size_t AudioEngine::slots() const { return impl_->slots; }

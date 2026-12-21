@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use openspeak_media::{MediaHandle, Route, Whisper};
 use openspeak_protocol::{
     AccountId, CAMERA, Channel, ChannelId, ErrorCode, MAX_VIEWS, MAX_WATCHED, Permission,
-    ServerMessage, SessionId, User,
+    SCREEN_SOUND_SLOTS, ServerMessage, SessionId, User,
 };
 use tokio::sync::mpsc;
 
@@ -314,6 +314,11 @@ impl Hub {
             max_watched: MAX_WATCHED as u32,
             screen_sound: true,
             max_views: if self.max_screen_kbps == 0 { 0 } else { MAX_VIEWS as u32 },
+            screen_sound_slots: if self.max_screen_kbps == 0 {
+                0
+            } else {
+                SCREEN_SOUND_SLOTS as u32
+            },
             ping: true,
         });
         self.settle(&mut state);

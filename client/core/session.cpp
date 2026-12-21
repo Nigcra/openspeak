@@ -339,6 +339,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 state.maxWatched = std::clamp(data.value("max_watched", 1), 1, kMaxWatched);
                 state.screenSound = data.value("screen_sound", false);
                 state.maxViews = std::clamp(data.value("max_views", 0), 0, kMaxViews);
+                state.screenSoundSlots = std::clamp(data.value("screen_sound_slots", 0), 0,
+                                                    static_cast<int>(AudioEngine::kScreenSoundSlots));
                 state.ping = data.value("ping", false);
                 for (const auto& c : data.at("channels"))
                     state.channels[c.at("id")] = parseChannel(c);
@@ -553,6 +555,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         std::vector<std::shared_ptr<rtc::Track>> viewTracks;
         std::shared_ptr<rtc::Track> soundTrack;
         std::shared_ptr<rtc::Track> cameraTrack;
+        /// How many of `receiving`, the first ones, are for the sound of screens.
+        int screenSoundSlots = 0;
     };
 
     Media currentMedia() const {
@@ -586,9 +590,14 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             const auto self = weak.lock();
             if (!self || s != rtc::PeerConnection::GatheringState::Complete)
                 return;
-            if (const auto connection = self->currentMedia().pc)
-                if (const auto offer = connection->localDescription())
-                    self->send("media_offer", {{"sdp", std::string(*offer)}});
+            const auto current = self->currentMedia();
+            if (current.pc)
+                if (const auto offer = current.pc->localDescription()) {
+                    json message{{"sdp", std::string(*offer)}};
+                    if (current.screenSoundSlots > 0)
+                        message["screen_sound_slots"] = current.screenSoundSlots;
+                    self->send("media_offer", message);
+                }
         });
 
         rtc::Description::Audio mic{"mic", rtc::Description::Direction::SendOnly};
@@ -603,6 +612,25 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             },
             [](const std::string&) {});
 
+        // The server takes the first ones for the sound of screens, if it said it can, so that
+        // it takes no place of a voice.
+        {
+            const std::lock_guard lock{stateMutex};
+            built.screenSoundSlots = state.screenSoundSlots;
+        }
+        for (int i = 0; i < built.screenSoundSlots; ++i) {
+            rtc::Description::Audio section{"screenin" + std::to_string(i),
+                                            rtc::Description::Direction::RecvOnly};
+            section.addOpusCodec(kOpusPayloadType);
+            auto track = pc->addTrack(section);
+            track->onMessage(
+                [weak, i](const rtc::binary& packet) {
+                    if (const auto self = weak.lock())
+                        self->engine.receiveScreenSound(static_cast<std::size_t>(i), packet);
+                },
+                [](const std::string&) {});
+            built.receiving.push_back(std::move(track));
+        }
         for (std::size_t i = 0; i < engine.slots(); ++i) {
             rtc::Description::Audio slot{"slot" + std::to_string(i),
                                          rtc::Description::Direction::RecvOnly};

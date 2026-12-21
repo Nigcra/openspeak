@@ -410,13 +410,17 @@ TEST_CASE("the sound of a screen is played apart from the voice of who shares it
     CHECK(sound.packetsSent() == 11);
 
     // What the server makes of it, on its way to somebody who watches.
-    const auto receive = [&](AudioEngine& receiver) {
+    // `apart`: on a stream of its own rather than among the voices, as newer servers send it.
+    const auto receive = [&](AudioEngine& receiver, bool apart = false) {
         for (const auto& bytes : sent) {
             auto packet = parseRtp(bytes);
             REQUIRE(packet);
             packet->speaker = 9;
             packet->screenSound = true;
-            receiver.receive(0, serializeRtp(*packet));
+            if (apart)
+                receiver.receiveScreenSound(AudioEngine::kScreenSoundSlots - 1, serializeRtp(*packet));
+            else
+                receiver.receive(0, serializeRtp(*packet));
         }
         std::this_thread::sleep_for(50ms);
         float leftDb = -120, rightDb = -120;
@@ -444,5 +448,20 @@ TEST_CASE("the sound of a screen is played apart from the voice of who shares it
         AudioEngine receiver{unprocessed()};
         receiver.setScreenVolume(9, 0);
         CHECK(receive(receiver).first < -60);
+    }
+    {
+        AudioEngine receiver{unprocessed()};
+        const auto [leftDb, rightDb] = receive(receiver, true);
+        CHECK(leftDb == doctest::Approx(-15).epsilon(0.15));
+        CHECK(receiver.speakers().empty());
+    }
+    {
+        AudioEngine receiver{unprocessed()};
+        receiver.setScreenVolume(9, 0);
+        CHECK(receive(receiver, true).first < -60);
+        // Beyond the streams for it, nothing happens.
+        receiver.receiveScreenSound(AudioEngine::kScreenSoundSlots, sent.front());
+        receiver.receive(AudioEngine::kMaxSlots, sent.front());
+        CHECK(receiver.traffic().received == sent.size());
     }
 }

@@ -238,10 +238,14 @@ pub struct Client {
     sound: Mid,
     screen: Mid,
     camera: Mid,
+    /// Where the sound of screens arrives apart from voices, if the server offered that.
+    screen_sound_mids: Vec<Mid>,
     connected: bool,
     pub heard: Vec<Heard>,
     /// The sound of screens: whose and what.
     pub screen_heard: Vec<Heard>,
+    /// How much of `screen_heard` came in the sections for it rather than among the voices.
+    pub screen_heard_apart: usize,
     next_sound_seq: u64,
     /// How many of the packets heard so far were whispered.
     pub whispers: usize,
@@ -276,11 +280,24 @@ impl Client {
         Self::start(ws, welcome).await
     }
 
+    /// Like `connect`, by a client from before the sound of screens had sections of its own.
+    pub async fn connect_old(server: SocketAddr, nickname: &str) -> Self {
+        let mut ws = Signaling::open(server).await;
+        let welcome = ws.login(nickname, None).await;
+        Self::start_as(ws, welcome, false).await
+    }
+
     /// Sets up voice on a connection that has just been admitted.
-    pub async fn start(mut ws: Signaling, welcome: ServerMessage) -> Self {
-        let ServerMessage::Welcome { session_id: id, .. } = welcome else {
+    pub async fn start(ws: Signaling, welcome: ServerMessage) -> Self {
+        Self::start_as(ws, welcome, true).await
+    }
+
+    /// `apart`: whether to receive the sound of screens apart from voices, if the server can.
+    pub async fn start_as(mut ws: Signaling, welcome: ServerMessage, apart: bool) -> Self {
+        let ServerMessage::Welcome { session_id: id, screen_sound_slots, .. } = welcome else {
             panic!("not welcome: {welcome:?}");
         };
+        let screen_sound_slots = if apart { screen_sound_slots } else { 0 };
 
         let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let mut config = Rtc::builder()
@@ -294,6 +311,10 @@ impl Client {
         let mut sdp = rtc.sdp_api();
         let mic = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
         let sound = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        // Those for the sound of screens first, then those for voices.
+        let screen_sound_mids: Vec<_> = (0..screen_sound_slots)
+            .map(|_| sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None))
+            .collect();
         for _ in 0..2 {
             sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         }
@@ -304,7 +325,8 @@ impl Client {
         }
         let (offer, pending) = sdp.apply().unwrap();
 
-        ws.send(&ClientMessage::MediaOffer { sdp: offer.to_sdp_string() }).await;
+        ws.send(&ClientMessage::MediaOffer { sdp: offer.to_sdp_string(), screen_sound_slots })
+            .await;
         let answer = ws
             .recv_until(|m| match m {
                 ServerMessage::MediaAnswer { sdp } => Some(sdp),
@@ -325,9 +347,11 @@ impl Client {
             sound,
             screen,
             camera,
+            screen_sound_mids,
             connected: false,
             heard: vec![],
             screen_heard: vec![],
+            screen_heard_apart: 0,
             next_sound_seq: 500,
             whispers: 0,
             whisper: None,
@@ -503,6 +527,11 @@ impl Client {
                     continue;
                 }
                 Output::Event(Event::RtpPacket(p)) => {
+                    let mid = self.rtc.direct_api().stream_rx(&p.header.ssrc).map(|s| s.mid());
+                    let apart = mid.is_some_and(|m| self.screen_sound_mids.contains(&m));
+                    let screen_sound = p.header.csrc_count == 2 && p.header.csrc[1] == SCREEN_SOUND;
+                    assert!(!apart || screen_sound, "voice where only the sound of screens goes");
+                    self.screen_heard_apart += usize::from(apart);
                     match p.header.csrc_count {
                         1 => {}
                         2 if p.header.csrc[1] == WHISPERED => self.whispers += 1,

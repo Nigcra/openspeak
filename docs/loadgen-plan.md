@@ -92,8 +92,13 @@ damit sich Läufe vergleichen lassen.
 | F | Kommen und Gehen | wie B, jede Minute trennen sich 10 % und melden sich nach 1–30 s neu an | Aufräumen, Wiederverbinden, Speicher |
 | G | Server-Neustart | wie B, dann `docker compose restart` über SSH | Kommen alle von selbst wieder, wie lange dauert es |
 | H | Dauerlauf | B + C + F gemischt, 8 Stunden (`--duration 8h`) | Speicher, Stabilität |
+| I | Bildschirm-Ton | I1: 20 in einer Gruppe, 2 teilen ihren Bildschirm mit Ton, alle sehen beide an, 12 reden; I2: alle in einer Gruppe, 4 Bildschirme mit Ton, 12 reden | Eigene Plätze für Bildschirm-Ton: fehlt keine Stimme und kein Ton; mit `--screen-sound-among-voices` wie ältere Clients |
 
 G startet den Testserver neu und läuft nur mit `--allow-restart`.
+
+Seit dem 21.12.2026 handeln die Clients wie der echte Client standardmäßig 12 Slots aus (`--slots`,
+vorher 8). I läuft nur, wenn es genannt wird (`--scenario i`). Die simulierten Clients teilen dabei
+keinen Bildschirm im eigentlichen Sinn: Sie melden das Teilen an und schicken nur den Ton.
 
 Der Server erlaubt jedem Client höchstens 5 Channel-Wechsel in 30 s; das Anlegen eines temporären
 Channels zählt mit. Die Szenarien bleiben weit darunter (jeder einzelne Client wechselt in C etwa
@@ -311,6 +316,14 @@ Slots hat – der teuerste Fall.
   aber die Grenze für diesen Rechner.
 - RAM stieg über die beiden Läufe von 48 auf 76 MiB; wie in den Läufen vorher. Der Dauerlauf H soll
   zeigen, ob das wächst oder sich einpendelt.
+
+### 21.12.2026, Szenario I (Bildschirm-Ton auf eigenen Plätzen), Debian-Testserver
+
+100 Clients, 12 Slots. Mit eigenen Plätzen: I1 (20er-Gruppe, 2 Bildschirme mit Ton, 12 reden) und I2
+(alle 100 in einem, 4 Bildschirme mit Ton, 12 reden) ohne Verlust, weder bei Stimmen noch beim
+Bildschirm-Ton. Wie ältere Clients (`--screen-sound-among-voices`) fehlen 7,5 % bzw. 29,4 % der
+Stimmen und 23,7 % bzw. 8,8 % des Bildschirm-Tons. Tabelle in
+[screen-sound-plan.md](screen-sound-plan.md#7-ergebnisse).
 
 Nebenbei gefunden: Die Regel in `.gitattributes`, die Migrationen mit LF auscheckt, erfasste die
 Unterordner `sqlite/` und `postgres/` nicht. Unter Windows bekamen sie CRLF, und ein dort gebauter

@@ -74,6 +74,7 @@ impl Metrics {
             packets_out: delta("voice_packets_sent_total"),
             rejected: delta("voice_packets_rejected_total"),
             no_slot: delta("voice_packets_no_slot_total"),
+            screen_no_slot: delta("screen_sound_packets_no_slot_total"),
             forward_p50_ms_at_most: quantile(0.5),
             forward_p99_ms_at_most: quantile(0.99),
             forward_max_ms_since_start: self.value("voice_forward_seconds_max") * 1000.0,
@@ -88,6 +89,7 @@ pub struct ServerDelta {
     pub packets_out: u64,
     pub rejected: u64,
     pub no_slot: u64,
+    pub screen_no_slot: u64,
     /// The upper bound of the bucket; the server only counts in buckets.
     pub forward_p50_ms_at_most: Option<f64>,
     pub forward_p99_ms_at_most: Option<f64>,

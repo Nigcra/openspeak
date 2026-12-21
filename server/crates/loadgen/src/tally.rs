@@ -88,6 +88,14 @@ pub struct Tally {
     pub received: u64,
     /// Arrived while the speaker or listener had just moved, so not checked.
     pub unsettled: u64,
+    /// The same for the sound of screens, which the sharer sends to all who watch it.
+    pub screen_sent: u64,
+    pub screen_expected: u64,
+    pub screen_received: u64,
+    /// Of `screen_received`, what came on the streams for it rather than among the voices.
+    pub screen_apart: u64,
+    /// Voice that came on a stream for the sound of screens.
+    pub misplaced: u64,
     /// Heard from a channel the listener was not in.
     pub leaks: u64,
     /// The server named another speaker than the one that sent it.

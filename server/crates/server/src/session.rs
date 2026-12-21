@@ -164,8 +164,10 @@ async fn read(
         };
         let result = match decode(&text) {
             // Offers are answered; everything else has visible effects or an error.
-            Ok(ClientMessage::MediaOffer { sdp }) => {
-                Err(match server.hub.media().connect(id, sdp).await {
+            Ok(ClientMessage::MediaOffer { sdp, screen_sound_slots }) => {
+                let offer =
+                    openspeak_media::Offer { sdp, screen_sound_slots: screen_sound_slots as usize };
+                Err(match server.hub.media().connect(id, offer).await {
                     Ok(sdp) => ServerMessage::MediaAnswer { sdp },
                     Err(e) => {
                         warn!(session = id, "media setup failed: {e}");

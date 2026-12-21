@@ -57,6 +57,16 @@ pub struct Whisper {
     pub channels: Vec<ChannelId>,
 }
 
+/// What a client offers for its media connection.
+#[derive(Debug, Clone, Default)]
+pub struct Offer {
+    pub sdp: String,
+    /// How many of the audio sections it receives in, the first ones, are for the sound of
+    /// screens. The rest are for voices, which then go there alone. At most
+    /// [`openspeak_protocol::SCREEN_SOUND_SLOTS`].
+    pub screen_sound_slots: usize,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {
     #[error("invalid SDP offer: {0}")]
@@ -81,6 +91,8 @@ pub struct MediaStats {
     pub packets_rejected: AtomicU64,
     /// Packets not delivered to a listener because all its slots were busy.
     pub packets_no_slot: AtomicU64,
+    /// Packets of the sound of screens not delivered because all streams for it were busy.
+    pub screen_sound_no_slot: AtomicU64,
     pub screen_bytes_in: AtomicU64,
     pub screen_bytes_out: AtomicU64,
     /// Video packets refused because a sender exceeded the limit.
@@ -117,7 +129,7 @@ impl MediaStats {
 }
 
 enum Command {
-    Connect { session: SessionId, sdp: String, reply: oneshot::Sender<Result<String, MediaError>> },
+    Connect { session: SessionId, offer: Offer, reply: oneshot::Sender<Result<String, MediaError>> },
     SetRoute { session: SessionId, route: Route },
     Disconnect { session: SessionId },
     BotSound { session: SessionId, payload: Vec<u8> },
@@ -183,10 +195,10 @@ impl MediaHandle {
     }
 
     /// Answers an SDP offer. Audio does not flow until [`Self::set_route`].
-    pub async fn connect(&self, session: SessionId, sdp: String) -> Result<String, MediaError> {
+    pub async fn connect(&self, session: SessionId, offer: Offer) -> Result<String, MediaError> {
         let (reply, answer) = oneshot::channel();
         self.commands
-            .send(Command::Connect { session, sdp, reply })
+            .send(Command::Connect { session, offer, reply })
             .map_err(|_| MediaError::Stopped)?;
         answer.await.map_err(|_| MediaError::Stopped)?
     }

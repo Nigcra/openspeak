@@ -1,6 +1,8 @@
 # Plan: Eigene Plätze für den Ton geteilter Bildschirme
 
 Stand: 21.12.2026, nach 0.1.19. Gehört zum [LAN-Plan](lan-voice-plan.md), Schritt 4.
+**Schritte 1–3 gebaut und gemessen** (siehe „Ergebnisse“ unten); offen sind der Test mit zwei echten
+PCs und die Freigabe.
 
 ## 1. Ziel
 
@@ -40,8 +42,9 @@ dort nie jemand warten.
 - `welcome` bekommt ein neues Feld `screen_sound_slots` (Zahl, hier 4). Fehlt es (alter Server), ist
   es 0.
 - Der Client fügt die neuen Abschnitte nur hinzu, wenn der Server sie ankündigt. Sie stehen im
-  Angebot hinter den Sprach-Plätzen und heißen `screenin0` bis `screenin3`. Am Namen (Mid) erkennt der
-  Server sie; Sprach-Plätze heißen weiter `slot0` usw.
+  Angebot **vor** den Sprach-Plätzen (beim echten Client heißen sie `screenin0` bis `screenin3`), und
+  `media_offer` sagt mit `screen_sound_slots`, wie viele es sind. Daran erkennt der Server sie, nicht
+  am Namen: str0m, auf dem Testclients und Lastgenerator aufbauen, kann die Namen nicht festlegen.
 - Keine neue Protokollversion nötig: Das Feld ist optional, und ohne die neuen Abschnitte bleibt
   alles wie bisher.
 
@@ -53,8 +56,9 @@ dort nie jemand warten.
 
 ### 3.2 Server
 
-- `Peer` bekommt eine zweite `SlotMap` mit eigenen Mids für Bildschirm-Ton. `drive_peer` sortiert
-  ausgehandelte Audio-Abschnitte nach ihrem Mid ein (`screenin…` dorthin, alles andere wie bisher).
+- `Peer` bekommt eine zweite `SlotMap` mit eigenen Mids für Bildschirm-Ton. `drive_peer` nimmt die
+  ersten so vielen Audio-Abschnitte dafür, wie `media_offer` angibt (höchstens 4), alle weiteren wie
+  bisher für Stimmen.
 - `play()` legt Bildschirm-Ton (`Audience::Watchers`) auf diese Plätze, wenn der Hörer welche hat,
   sonst wie bisher auf die Sprach-Plätze.
 - Eigene Kennzahl „Bildschirm-Ton ohne Platz“, damit man sieht, wenn doch etwas fehlt.
@@ -69,9 +73,8 @@ dort nie jemand warten.
   bisher, die Lautstärke je Bildschirm gilt weiter.
 - `Session` fügt die Abschnitte `screenin0…3` hinzu, wenn `welcome` sie ankündigt, und leitet ihre
   Pakete an die neuen Puffer.
-- Prüfen, ob der Bildschirm-Ton heute irgendwo als „spricht gerade“ zählt (`speakers()`, Anzeige in
-  der Liste). Wenn ja: auf den eigenen Plätzen nicht mehr.
-- Die Verbindungsanzeige zählt Bildschirm-Ton weiter mit, aber getrennt ausweisbar.
+- Geprüft: Bildschirm-Ton zählt schon heute nicht als „spricht gerade“; das bleibt so.
+- Die Verbindungsanzeige zählt Bildschirm-Ton wie bisher zusammen mit den Stimmen.
 
 ### 3.4 Lastgenerator
 
@@ -96,9 +99,37 @@ dort nie jemand warten.
 Mittel. Die meiste Arbeit steckt im Client (Session und AudioEngine) und in den Tests; der Server-Teil
 ist klein, weil die Platzverwaltung schon für beliebige Quellen gebaut ist.
 
-## 6. Offene Fragen
+## 6. Entschieden
 
-- Sollen Musik-Bots auch eigene Plätze bekommen? Sie senden heute wie eine Stimme und laufen oft
-  dauernd. Vorschlag: nicht in diesem Schritt; erst ansehen, wenn es stört.
-- 4 Plätze für Bildschirm-Ton (so viele, wie man ansehen kann) oder weniger? Vorschlag: 4, weil sonst
-  wieder jemand warten müsste. Sie kosten nur, wenn wirklich so viele Bildschirme mit Ton laufen.
+Am 21.12.2026: Musik-Bots bleiben auf den Sprach-Plätzen (erst ansehen, wenn es stört). Es gibt 4
+Plätze für Bildschirm-Ton, so viele, wie man Bildschirme gleichzeitig ansehen kann.
+
+## 7. Ergebnisse
+
+**21.12.2026, gebaut** (Server, Client, Lastgenerator; unveröffentlicht). Tests:
+
+- Server: neuer Test `the_sound_of_screens_takes_no_place_of_a_voice`. Ein Hörer mit 2 Sprach-Plätzen
+  sieht 2 Bildschirme mit Ton, während 2 reden: Er hört alle 4, Bildschirm-Ton nur auf den eigenen
+  Plätzen. Ein alter Client hört wie bisher nur 2 davon. Mit abgeschalteter Neuerung schlägt der Test
+  fehl.
+- Client: Engine-Test für die eigenen Puffer; der App-Test „screensAreHeard“ läuft jetzt über die
+  eigenen Plätze. Gegen einen alten Server (kein `screen_sound_slots`) bietet der Client nichts Neues
+  an und verhält sich wie bisher.
+- Nebenbei: Der Server-Test `bandwidth_is_limited` war schon vorher wackelig (3 von 8 Läufen
+  fehlgeschlagen, auch ohne diese Änderung): Der Testempfänger las zu selten, sein UDP-Puffer lief
+  über. Er liest jetzt öfter; 8 von 8 bestanden.
+
+**Lastgenerator, Szenario I, Debian-Testserver** (Build mit mehreren Kernen, 100 Clients, 12 Slots,
+je 2 Minuten; danach wieder 0.1.19). „Wie ältere Clients“ heißt `--screen-sound-among-voices`.
+
+| Szenario | | Stimmen fehlen | Bildschirm-Ton fehlt | Median / p99 | CPU |
+|---|---|---|---|---|---|
+| I1: 20er-Gruppe, 2 Bildschirme mit Ton, 12 reden | **eigene Plätze** | **0 %** | **0 %** | 0,9 / 3,5 ms | 67 % |
+| | wie ältere Clients | 7,5 % | 23,7 % | 0,9 / 3,2 ms | 62 % |
+| I2: alle 100 in einem, 4 Bildschirme mit Ton, 12 reden | **eigene Plätze** | **0 %** | **0 %** | 3,1 / 21,4 ms | 265 % |
+| | wie ältere Clients | 29,4 % | 8,8 % | 2,6 / 13,5 ms | 209 % |
+
+- Mit eigenen Plätzen fehlt nichts mehr; Bildschirm-Ton kam zu 100 % auf seinen eigenen Plätzen an.
+- I2 ist der schlimmste Fall (bis zu 16 Kopien je Hörer, 99 000 Kopien/s) und kostet so viel wie E3
+  mit 16 Slots: 2,6 von 4 Kernen, max 112 ms, aber ohne Verlust und ohne UDP-Fehler.
+- B (LAN-Party) zur Gegenprobe: unverändert (p99 2,7 ms, 0 % fehlen, 48 % CPU).

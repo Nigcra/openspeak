@@ -253,3 +253,8 @@ dafür nichts Neues. Vorschlag: Standard 12, Auswahl 8/12/16 in den Einstellunge
 **21.12.2026, eingebaut:** Einstellungen → Stimme → „Andere hören“: 8, 12 oder 16 gleichzeitig hörbare
 Sprecher, Standard 12, wirkt beim nächsten Verbinden. Damit der Ton geteilter Bildschirme keinen
 dieser Plätze mehr belegt, gibt es den Plan [screen-sound-plan.md](screen-sound-plan.md).
+
+**21.12.2026, Bildschirm-Ton auf eigenen Plätzen gebaut:** 4 eigene Empfangs-Plätze für den Ton
+geteilter Bildschirme. Auf dem Testserver mit 100 Clients, 12 Sprechern und 2 bzw. 4 Bildschirmen mit
+Ton fehlt keine Stimme und kein Bildschirm-Ton mehr (vorher bis zu 29 % der Stimmen). Einzelheiten in
+[screen-sound-plan.md](screen-sound-plan.md#7-ergebnisse).

@@ -215,6 +215,54 @@ async fn screens_are_heard_by_those_who_want_to() {
 }
 
 #[tokio::test]
+async fn the_sound_of_screens_takes_no_place_of_a_voice() {
+    let server = start_server(None).await;
+    let mut a = Client::connect(server, "a").await;
+    let mut b = Client::connect(server, "b").await;
+    let mut c = Client::connect(server, "c").await;
+    let mut d = Client::connect(server, "d").await;
+    // Both have places for 2 voices; the first also 4 for the sound of screens.
+    let mut new = Client::connect(server, "new").await;
+    let mut old = Client::connect_old(server, "old").await;
+
+    share(&mut a, true).await;
+    share(&mut b, true).await;
+    for listener in [&mut new, &mut old] {
+        watch_with_sound(listener, &[a.id, b.id]).await;
+    }
+    for sharer in [&mut a, &mut b] {
+        while watchers(sharer).await != [new.id, old.id] {}
+    }
+
+    // Two play the sound of their screens while two others talk, which fills the places for
+    // voices.
+    for _ in 0..5 {
+        for sharer in [&mut a, &mut b] {
+            sharer.play_screen_sound(b"music");
+            sharer.run_for(Duration::from_millis(10)).await;
+        }
+        for speaker in [&mut c, &mut d] {
+            speaker.speak(b"hello");
+            speaker.run_for(Duration::from_millis(10)).await;
+        }
+        new.run_for(MOMENT).await;
+        old.run_for(MOMENT).await;
+    }
+    let sources = |heard: &[(u32, Vec<u8>)]| {
+        let mut ids: Vec<_> = heard.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    assert_eq!(sources(&new.heard), [c.id, d.id]);
+    assert_eq!(sources(&new.screen_heard), [a.id, b.id]);
+    assert_eq!(new.screen_heard_apart, new.screen_heard.len());
+    // An older client hears what fits in its places, as before.
+    assert_eq!(sources(&old.heard).len() + sources(&old.screen_heard).len(), 2);
+    assert_eq!(old.screen_heard_apart, 0);
+}
+
+#[tokio::test]
 async fn screens_stay_in_the_channel_they_were_shared_in() {
     let server = start_server(None).await;
     let mut a = Client::connect(server, "a").await;
@@ -264,7 +312,8 @@ async fn bandwidth_is_limited() {
     let start = std::time::Instant::now();
     for n in 0..500 {
         a.show(n == 0, &content);
-        if n % 20 == 19 {
+        // Often enough that what reaches the receiver fits in its socket's buffer.
+        if n % 5 == 4 {
             a.run_for(Duration::from_millis(1)).await;
             b.run_for(Duration::from_millis(1)).await;
         }

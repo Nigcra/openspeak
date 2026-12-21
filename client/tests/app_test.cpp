@@ -1188,6 +1188,8 @@ private Q_SLOTS:
             QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
         QTRY_VERIFY(b.item(QStringLiteral("Anna")));
         QVERIFY(b.connection().server().screenSound);
+        // Heard apart from voices.
+        QCOMPARE(b.connection().server().screenSoundSlots, 4);
         // No sounds about people coming in between.
         auto quiet = b.settings();
         quiet.soundPercent = 0;

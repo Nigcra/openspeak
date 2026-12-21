@@ -23,6 +23,9 @@ pub const H264_PAYLOAD_TYPE: u8 = 102;
 pub const MAX_WATCHED: usize = 4;
 /// Video sections a client may receive in, screens and webcams together.
 pub const MAX_VIEWS: usize = 10;
+/// Audio sections a client may receive the sound of shared screens in, apart from voices:
+/// one for each screen it can watch.
+pub const SCREEN_SOUND_SLOTS: usize = MAX_WATCHED;
 /// Marks the webcam of a session: in `Watch`, `Watchers` and as the CSRC of its pictures,
 /// the session id with this bit set stands for its webcam rather than its screen.
 pub const CAMERA: u32 = 0x8000_0000;
@@ -135,6 +138,11 @@ pub enum ClientMessage {
     /// SDP offer for the one media session of this connection.
     MediaOffer {
         sdp: String,
+        /// How many of the audio sections the client receives in are for the sound of screens:
+        /// the first ones, before those for voices. At most what the welcome allows; older
+        /// clients leave it out and hear it among the voices.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        screen_sound_slots: u32,
     },
     /// Answered at once with a pong of the same `id`, so that clients can measure the time
     /// there and back. Only to servers that say `ping` in their welcome.
@@ -308,6 +316,11 @@ pub enum ServerMessage {
         /// video sections; 0 from servers without webcams.
         #[serde(default)]
         max_views: u32,
+        /// How many audio sections the client may offer for the sound of screens, so that it
+        /// takes no place of a voice; see `ClientMessage::MediaOffer`. 0 from older servers,
+        /// which put it among the voices.
+        #[serde(default)]
+        screen_sound_slots: u32,
         /// Whether the server answers pings. Older servers would refuse them as unknown.
         #[serde(default)]
         ping: bool,
@@ -607,6 +620,10 @@ pub fn decode<T: DeserializeOwned>(text: &str) -> Result<T, DecodeError> {
         return Err(DecodeError::Version(v));
     }
     Ok(serde_json::from_str(text)?)
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[cfg(test)]

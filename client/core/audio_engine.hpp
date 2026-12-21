@@ -24,6 +24,9 @@ class AudioEngine {
 public:
     /// Receive streams there is room for, whatever `slots` says.
     static constexpr std::size_t kMaxSlots = 16;
+    /// Streams for the sound of shared screens, apart from voices: one for each screen that
+    /// can be watched at once.
+    static constexpr std::size_t kScreenSoundSlots = 4;
 
     struct Config {
         int frameMs = 20;  ///< 10 or 20.
@@ -71,6 +74,8 @@ public:
     void renderStereo(std::span<float> out);
     /// A packet that arrived on receive stream `slot`.
     void receive(std::size_t slot, std::span<const std::byte> rtp);
+    /// A packet that arrived on stream `index` for the sound of screens.
+    void receiveScreenSound(std::size_t index, std::span<const std::byte> rtp);
     /// RTCP that the server sent about our microphone.
     void receiveFeedback(std::span<const std::byte> rtcp);
     /// Plays a short sound at 48 kHz in mono on top of the voices, also while the sound is

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ChannelId, ClientMessage, OPUS_PAYLOAD_TYPE, ServerMessage, SessionId, decode, encode,
+    ChannelId, ClientMessage, MAX_WATCHED, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, ServerMessage,
+    SessionId, decode, encode,
 };
 use str0m::change::SdpAnswer;
 use str0m::media::{Direction, MediaKind, Mid};
@@ -40,6 +41,9 @@ pub struct Shared {
     pub password: Option<String>,
     /// Receive streams each client negotiates, as the real client does.
     pub slots: usize,
+    /// Whether to hear the sound of screens on streams of its own, if the server offers them,
+    /// as newer clients do; otherwise among the voices, as older ones.
+    pub screen_sound_apart: bool,
     pub run: u32,
     pub seed: u64,
     pub start: Instant,
@@ -71,6 +75,10 @@ pub struct Member {
     pub moved: Option<Instant>,
     /// Whether its media connection is up.
     pub media: bool,
+    /// Shares its screen, of which only the sound is sent.
+    pub sharing: bool,
+    /// Watches, with sound, everybody sharing in its channel.
+    pub watching: bool,
 }
 
 impl Member {
@@ -96,6 +104,10 @@ pub enum Command {
         reply: oneshot::Sender<Result<ChannelId, String>>,
     },
     Talk(Talk),
+    /// Shares the screen, sending its sound all the time, or stops.
+    Share(bool),
+    /// Watches everybody who shares in the channel, with sound, or stops.
+    Watch(bool),
     /// Drops the connection and comes back after this long.
     Away(Duration),
     Quit,
@@ -125,6 +137,10 @@ struct Bot {
     wanted: Option<ChannelId>,
     /// Packets sent, over all connections.
     seq: u32,
+    sharing: bool,
+    watching: bool,
+    /// Packets of the sound of the screen sent, over all connections.
+    screen_seq: u32,
 }
 
 /// How a connection ended.
@@ -145,6 +161,9 @@ pub async fn run(index: usize, shared: Arc<Shared>, commands: mpsc::UnboundedRec
         talk: Talk::Silent,
         wanted: None,
         seq: 0,
+        sharing: false,
+        watching: false,
+        screen_seq: 0,
     };
     let mut failures = 0;
     loop {
@@ -187,6 +206,8 @@ pub async fn run(index: usize, shared: Arc<Shared>, commands: mpsc::UnboundedRec
                     None | Some(Command::Quit) => return,
                     Some(Command::Talk(talk)) => bot.talk = talk,
                     Some(Command::Join(channel)) => bot.wanted = Some(channel),
+                    Some(Command::Share(sharing)) => bot.sharing = sharing,
+                    Some(Command::Watch(watching)) => bot.watching = watching,
                     Some(Command::Create { reply, .. }) => {
                         let _ = reply.send(Err("not connected".into()));
                     }
@@ -204,6 +225,10 @@ struct Connection {
     udp: UdpSocket,
     local: SocketAddr,
     mic: Mid,
+    /// Where the sound of the screen goes out.
+    sound: Mid,
+    /// Where the sound of screens comes in apart from voices, if the server offered that.
+    screen_mids: Vec<Mid>,
     connected: bool,
     channel: ChannelId,
     channels: HashSet<ChannelId>,
@@ -216,6 +241,8 @@ struct Connection {
     frames: u32,
     /// Last sequence number and arrival of each speaker heard.
     heard: HashMap<u16, (u32, Instant)>,
+    /// The same for the sound of screens.
+    screen_heard: HashMap<u16, (u32, Instant)>,
 }
 
 impl Connection {
@@ -246,12 +273,13 @@ impl Connection {
             h264: false,
         };
         ws.send(Message::text(encode(&hello))).await?;
-        let (session, channels, mut channel) = match next(&mut ws).await? {
-            ServerMessage::Welcome { session_id, channels, users, .. } => {
+        let (session, channels, mut channel, screen_sound_slots) = match next(&mut ws).await? {
+            ServerMessage::Welcome { session_id, channels, users, screen_sound_slots, .. } => {
                 let me = users.iter().find(|u| u.session_id == session_id);
                 let channel = me.map(|u| u.channel_id).context("not in the user list")?;
                 let channels: HashSet<_> = channels.iter().map(|c| c.id).collect();
-                (session_id, channels, channel)
+                let apart = if shared.screen_sound_apart { screen_sound_slots } else { 0 };
+                (session_id, channels, channel, apart)
             }
             ServerMessage::Error { code, message, .. } => {
                 shared.tally().error(format!("{code:?}"));
@@ -271,12 +299,20 @@ impl Connection {
         rtc.add_local_candidate(Candidate::host(local, "udp")?);
         let mut sdp = rtc.sdp_api();
         let mic = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        let sound = sdp.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        // Those for the sound of screens first, then those for voices.
+        let screen_mids: Vec<_> = (0..screen_sound_slots)
+            .map(|_| sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None))
+            .collect();
         for _ in 0..shared.slots {
             sdp.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         }
         let (offer, pending) = sdp.apply().context("no offer")?;
-        ws.send(Message::text(encode(&ClientMessage::MediaOffer { sdp: offer.to_sdp_string() })))
-            .await?;
+        ws.send(Message::text(encode(&ClientMessage::MediaOffer {
+            sdp: offer.to_sdp_string(),
+            screen_sound_slots,
+        })))
+        .await?;
         let answer = loop {
             match next(&mut ws).await? {
                 ServerMessage::MediaAnswer { sdp } => break sdp,
@@ -290,7 +326,7 @@ impl Connection {
         rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer)?)?;
 
         shared.roster()[bot.index] =
-            Member { session: Some(session), channel: Some(channel), moved: None, media: false };
+            Member { session: Some(session), channel: Some(channel), ..Member::default() };
         let now = Instant::now();
         let mut connection = Self {
             ws,
@@ -299,6 +335,8 @@ impl Connection {
             udp,
             local,
             mic,
+            sound,
+            screen_mids,
             connected: false,
             channel,
             channels,
@@ -308,6 +346,7 @@ impl Connection {
             start_of_talkspurt: true,
             frames: 0,
             heard: HashMap::new(),
+            screen_heard: HashMap::new(),
         };
         let mut buf = vec![0; 2048];
         while !connection.connected {
@@ -329,6 +368,12 @@ impl Connection {
             } else {
                 bot.wanted = None;
             }
+        }
+        if bot.sharing {
+            connection.share(bot, true).await?;
+        }
+        if bot.watching {
+            connection.watch(bot, true).await?;
         }
         Ok(connection)
     }
@@ -385,6 +430,14 @@ impl Connection {
                         self.ws.send(Message::text(encode(&create))).await?;
                         self.creating = Some(reply);
                     }
+                    Some(Command::Share(sharing)) => {
+                        bot.sharing = sharing;
+                        self.share(bot, sharing).await?;
+                    }
+                    Some(Command::Watch(watching)) => {
+                        bot.watching = watching;
+                        self.watch(bot, watching).await?;
+                    }
                     Some(Command::Away(wait)) => return Ok(End::Away(wait)),
                 },
             }
@@ -406,6 +459,33 @@ impl Connection {
         }
         self.moving(bot);
         self.ws.send(Message::text(encode(&ClientMessage::Join { channel_id: channel }))).await?;
+        Ok(())
+    }
+
+    async fn share(&mut self, bot: &Bot, sharing: bool) -> Result<()> {
+        bot.shared.roster()[bot.index].sharing = sharing;
+        self.ws.send(Message::text(encode(&ClientMessage::SetSharing { sharing }))).await?;
+        Ok(())
+    }
+
+    /// Everybody sharing in the channel now, as many as can be watched.
+    async fn watch(&mut self, bot: &Bot, watching: bool) -> Result<()> {
+        let sharers: Vec<_> = if watching {
+            let roster = bot.shared.roster();
+            roster
+                .iter()
+                .enumerate()
+                .filter(|(i, m)| *i != bot.index && m.sharing && m.channel == Some(self.channel))
+                .filter_map(|(_, m)| m.session)
+                .take(MAX_WATCHED)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        bot.shared.roster()[bot.index].watching = watching;
+        let watch =
+            ClientMessage::Watch { session_id: None, session_ids: Some(sharers), sound: watching };
+        self.ws.send(Message::text(encode(&watch))).await?;
         Ok(())
     }
 
@@ -477,6 +557,9 @@ impl Connection {
     fn heard(&mut self, bot: &Bot, packet: &RtpPacket) {
         let now = Instant::now();
         let shared = &bot.shared;
+        let screen = packet.header.csrc_count == 2 && packet.header.csrc[1] == SCREEN_SOUND;
+        let mid = self.rtc.direct_api().stream_rx(&packet.header.ssrc).map(|s| s.mid());
+        let apart = mid.is_some_and(|m| self.screen_mids.contains(&m));
         let Some(stamp) = Stamp::read(&packet.payload).filter(|s| s.run == shared.run) else {
             shared.tally().foreign += 1;
             return;
@@ -489,7 +572,15 @@ impl Connection {
         let source = (packet.header.csrc_count > 0).then(|| packet.header.csrc[0]);
 
         let mut tally = shared.tally();
-        tally.delay.add(delay);
+        if apart && !screen {
+            tally.misplaced += 1;
+            tally.example(format!("{} got voice where only the sound of screens goes", bot.name));
+        }
+        if screen {
+            tally.screen_apart += u64::from(apart);
+        } else {
+            tally.delay.add(delay);
+        }
         if named.is_some() && source != named {
             tally.wrong_source += 1;
             tally.example(format!(
@@ -498,7 +589,8 @@ impl Connection {
                 nickname(stamp.speaker.into())
             ));
         }
-        match self.heard.get(&stamp.speaker) {
+        let heard = if screen { &mut self.screen_heard } else { &mut self.heard };
+        match heard.get(&stamp.speaker) {
             Some(&(last, _)) if stamp.seq == last => tally.duplicates += 1,
             Some(&(last, _)) if stamp.seq < last => tally.reordered += 1,
             Some(&(last, at)) => {
@@ -509,14 +601,18 @@ impl Connection {
             }
             None => {}
         }
-        if self.heard.get(&stamp.speaker).is_none_or(|&(last, _)| stamp.seq > last) {
-            self.heard.insert(stamp.speaker, (stamp.seq, now));
+        if heard.get(&stamp.speaker).is_none_or(|&(last, _)| stamp.seq > last) {
+            heard.insert(stamp.speaker, (stamp.seq, now));
         }
         let settled = Duration::from_millis(stamp.settled_ms.into()) >= SETTLE && me.settled(now);
         if !settled {
             tally.unsettled += 1;
         } else if stamp.channel == self.channel {
-            tally.received += 1;
+            if screen {
+                tally.screen_received += 1;
+            } else {
+                tally.received += 1;
+            }
         } else {
             tally.leaks += 1;
             tally.example(format!(
@@ -529,10 +625,13 @@ impl Connection {
         }
     }
 
-    /// Every 20 ms: talks or not.
+    /// Every 20 ms: plays the sound of the screen if sharing, and talks or not.
     fn tick(&mut self, bot: &mut Bot, late: Duration) {
         let now = Instant::now();
         self.frames = self.frames.wrapping_add(1);
+        if bot.sharing {
+            self.play_screen_sound(bot, now);
+        }
         let talking = match bot.talk {
             Talk::Silent => false,
             Talk::Always => true,
@@ -602,6 +701,57 @@ impl Connection {
         tally.sent += 1;
         tally.expected += expected;
         tally.timer_late.add(late);
+    }
+}
+
+impl Connection {
+    /// One packet of the sound of the screen, which never stops.
+    fn play_screen_sound(&mut self, bot: &mut Bot, now: Instant) {
+        let shared = bot.shared.clone();
+        let (expected, settled_ms) = {
+            let roster = shared.roster();
+            let me = roster[bot.index];
+            let since = me.moved.map_or(Duration::MAX, |m| now.saturating_duration_since(m));
+            let expected = if me.settled(now) {
+                roster
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, m)| {
+                        *i != bot.index
+                            && m.media
+                            && m.watching
+                            && m.channel == Some(self.channel)
+                            && m.settled(now)
+                    })
+                    .count()
+            } else {
+                0
+            };
+            (expected as u64, since.as_millis().min(u128::from(u16::MAX)) as u16)
+        };
+        let stamp = Stamp {
+            run: shared.run,
+            speaker: bot.index as u16,
+            channel: self.channel,
+            settled_ms,
+            seq: bot.screen_seq,
+            sent_us: shared.micros(now),
+        };
+        bot.screen_seq += 1;
+        let packet = RtpWrite::new(
+            OPUS_PAYLOAD_TYPE.into(),
+            u64::from(bot.screen_seq).into(),
+            self.frames.wrapping_mul(960),
+            now,
+            stamp.packet(),
+        );
+        let mut api = self.rtc.direct_api();
+        let Some(stream) = api.stream_tx_by_mid(self.sound, None) else { return };
+        stream.write_rtp(packet);
+        let _ = self.rtc.handle_input(Input::Timeout(Instant::now()));
+        let mut tally = shared.tally();
+        tally.screen_sent += 1;
+        tally.screen_expected += expected;
     }
 }
 

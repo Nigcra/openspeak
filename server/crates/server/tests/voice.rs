@@ -148,7 +148,7 @@ async fn logins_are_checked() {
     let mut second = Signaling::open(server).await;
     assert_eq!(code(second.login("mick", Some("secret")).await), ErrorCode::NicknameInUse);
 
-    first.send(&ClientMessage::MediaOffer { sdp: "garbage".into() }).await;
+    first.send(&ClientMessage::MediaOffer { sdp: "garbage".into(), screen_sound_slots: 0 }).await;
     assert_eq!(first.error().await, ErrorCode::MediaFailed);
     first.send(&ClientMessage::Join { channel_id: 99 }).await;
     assert_eq!(first.error().await, ErrorCode::UnknownChannel);

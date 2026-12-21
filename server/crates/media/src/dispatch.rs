@@ -169,10 +169,13 @@ impl Dispatcher {
 
     fn command(&self, command: Command) {
         match command {
-            Command::Connect { session, sdp, reply } => {
+            Command::Connect { session, offer, reply } => {
                 let shard = self.directory.assign(session);
-                let _ =
-                    self.shards[shard].commands.send(ShardCommand::Connect { session, sdp, reply });
+                let _ = self.shards[shard].commands.send(ShardCommand::Connect {
+                    session,
+                    offer,
+                    reply,
+                });
             }
             // Every shard has listeners who may hear the session, or that it may hear.
             Command::SetRoute { session, route } => {
