@@ -39,6 +39,8 @@ The order puts technical risk first. Each step should leave something usable.
 
    In 0.1.16: icons for channels, found in the web interface without an account (done).
    In 0.1.17: a symbol for administrators, and icons for groups next to their members (done).
+   In 0.1.18: screens of others decoded and drawn by the graphics card, the original size by
+   default, still pictures that become sharp (done).
 
    In 0.1.3: encoding screens in H.264 on the graphics card (NVIDIA, AMD, Intel) through Media
    Foundation, with VP9 on the processor when that is not possible or somebody watching cannot

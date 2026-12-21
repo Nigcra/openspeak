@@ -3,6 +3,19 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.18
+
+- **Watching screens with the graphics card:** The screens of others are now unpacked and drawn by
+  the graphics card. On a laptop with Intel graphics, watching took 1.5 to 3 % of the processor
+  instead of 12 to 18 %, and the picture was smoother and sharper. Text also stays sharper when a
+  screen is shown larger or smaller than it was sent. It follows the setting “Graphics card, if it
+  can”; with “Processor only”, everything works as before.
+- **Sharper screens:** When sharing, “Original size (up to 4K)” is now chosen at first, as making a
+  screen smaller costs the most sharpness. Whoever chose a size before keeps it. Without a suitable
+  graphics card, the processor may manage fewer pictures per second at that size.
+- **Still pictures become sharp:** A screen that does not change, such as a page of text, now
+  becomes clearly sharper within about a second when the processor encodes it.
+
 ## 0.1.17
 
 - **Recognize admins:** Administrators now have a small golden shield next to their name, in the
