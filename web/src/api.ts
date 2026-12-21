@@ -11,6 +11,7 @@ export const permissions = [
   "share_screen",
   "webcam",
   "send_files",
+  "priority_speaker",
   "manage_channels",
   "move_users",
   "create_temporary_channels",
@@ -24,7 +25,7 @@ export const permissions = [
 ] as const;
 export type Permission = (typeof permissions)[number];
 /// The others apply to the whole server only.
-export const channelPermissions: readonly Permission[] = permissions.slice(0, 9);
+export const channelPermissions: readonly Permission[] = permissions.slice(0, 10);
 
 export type Subject =
   | { kind: "everyone" }

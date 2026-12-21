@@ -24,6 +24,7 @@ export const permissionTexts: Record<Permission, Text> = {
   share_screen: "Share the screen",
   webcam: "Show the webcam",
   send_files: "Send files",
+  priority_speaker: "Speak with priority",
   manage_channels: "Create, rename and delete channels",
   move_users: "Move people",
   create_temporary_channels: "Create temporary channels",

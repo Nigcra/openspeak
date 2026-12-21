@@ -34,6 +34,8 @@ public:
     void setTransmitHint(const QString& hint);
     /// Empty if there is none on this system.
     void setWhisperKey(const QString& name);
+    /// The same for speaking with priority.
+    void setPriorityKey(const QString& name);
     void log(const QString& text);
     void clear();
     /// What is being shared, such as "Screen 1 (2560 × 1440)" or a window's title; shown while sharing.
@@ -67,9 +69,11 @@ private:
     void dress();
     void updateState();
     void updateSpeaking();
-    enum class Voice { Silent, Speaking, Whispering };
+    enum class Voice { Silent, Speaking, Whispering, Priority };
     void updateUserItem(QTreeWidgetItem* item, const User& user, Voice voice);
     void updateWhisper();
+    /// Shows the button only to those who may, and lets go of it otherwise.
+    void updatePriority();
     void updateHint();
     void updateSharing();
     void updateShareCodec();
@@ -122,6 +126,8 @@ private:
     QPushButton* sound_;
     QPushButton* share_;
     QPushButton* camera_;
+    QPushButton* priority_;
+    QString priorityKey_;
     QPushButton* link_;
     QPushButton* settings_;
     QPushButton* disconnect_;

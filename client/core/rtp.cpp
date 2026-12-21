@@ -47,8 +47,9 @@ std::optional<RtpPacket> parseRtp(std::span<const std::byte> data, std::uint8_t 
     if (csrcCount > 1) {
         const auto mark = read(data, kHeaderSize + 4, 4);
         packet.screenSound = mark == kScreenSoundMark;
+        packet.priority = mark == kPriorityMark;
         // Older servers used any second CSRC for this.
-        packet.whispered = !packet.screenSound;
+        packet.whispered = !packet.screenSound && !packet.priority;
     }
     if (flags & 0x10) {  // header extension
         if (begin + 4 > end)
@@ -80,6 +81,8 @@ std::vector<std::byte> serializeRtp(const RtpPacket& packet) {
             sources.push_back(kScreenSoundMark);
         else if (packet.whispered)
             sources.push_back(kWhisperedMark);
+        else if (packet.priority)
+            sources.push_back(kPriorityMark);
     }
     out.reserve(kHeaderSize + 4 * sources.size() + packet.payload.size());
     append(out, 2u << 6 | static_cast<unsigned>(sources.size()), 1);

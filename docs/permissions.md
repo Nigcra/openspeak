@@ -26,7 +26,7 @@ new profile. *Hand over* under *Accounts* gives the new profile the name, groups
 old one; the old key stops working.
 
 Accounts belong to any number of groups. A new database has the groups *Admin* (everything) and
-*Moderator* (manage channels, move, mute, kick, ban, read the audit log).
+*Moderator* (manage channels, move, mute, kick, ban, read the audit log, speak with priority).
 
 ## What can be allowed
 
@@ -39,6 +39,7 @@ Accounts belong to any number of groups. A new database has the groups *Admin* (
 | `share_screen` | yes | Show the own screen to those in the same channel who want to see it |
 | `webcam` | yes | Show the own webcam to those in the same channel who want to see it |
 | `send_files` | yes | Offer files to the own channel. Server-wide it also covers single people |
+| `priority_speaker` | yes | Speak with priority: while one holds the key for it, the others in the channel are turned down for those who hear it, and one is heard even when many talk at once |
 | `manage_channels` | yes | Create, rename and delete channels |
 | `move_users` | yes | Move others; needed in both channels |
 | `create_temporary_channels` | | Create channels that disappear when empty |
@@ -94,8 +95,9 @@ Example: members only in a channel, but Bob may not speak anywhere:
 there. To silence somebody completely, deny both. When whispering was added, existing rules for
 `speak` were copied to `whisper`, and later to `share_screen` in the same way; rules for
 `share_screen` were copied to `webcam` when webcams were added. Rules for `write`
-were copied to `send_files` when files were added. Watching a screen or a webcam needs
-no permission of its own: whoever is in the channel may.
+were copied to `send_files` when files were added, and rules for `kick` to `priority_speaker` when
+speaking with priority was added. Watching a screen or a webcam needs no permission of its own:
+whoever is in the channel may.
 
 Changes take effect at once. Losing `join` for the channel somebody is in moves them to the
 first channel, losing `speak` silences them in the middle of a sentence, and

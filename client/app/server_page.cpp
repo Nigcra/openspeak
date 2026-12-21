@@ -397,6 +397,10 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     camera_ = new QPushButton;
     camera_->setObjectName("camera");
     camera_->setAccessibleName(tr("Camera"));
+    priority_ = new QPushButton;
+    priority_->setObjectName("priority");
+    priority_->setAccessibleName(tr("Speak with priority"));
+    priority_->setVisible(false);
     link_ = new QPushButton;
     link_->setObjectName("link");
     link_->setAccessibleName(tr("Connection status"));
@@ -408,7 +412,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     disconnect_->setToolTip(tr("Disconnect"));
     disconnect_->setAccessibleName(tr("Disconnect"));
 
-    for (auto* button : {share_, camera_, link_, settings_, disconnect_})
+    for (auto* button : {share_, camera_, priority_, link_, settings_, disconnect_})
         button->setProperty("quiet", true);  // For the style sheet.
 
     auto* controls = new QHBoxLayout;
@@ -416,6 +420,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     controls->addWidget(sound_);
     controls->addWidget(share_);
     controls->addWidget(camera_);
+    controls->addWidget(priority_);
     controls->addStretch(1);
     controls->addWidget(link_);
     controls->addWidget(settings_);
@@ -478,6 +483,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     for (const auto signal : {&QPushButton::pressed, &QPushButton::released})
         connect(whisperButton_, signal, this, &ServerPage::updateWhisper);
     connect(whisperClear_, &QPushButton::clicked, &connection_, &Connection::clearWhisper);
+    for (const auto signal : {&QPushButton::pressed, &QPushButton::released})
+        connect(priority_, signal, this, &ServerPage::updatePriority);
     connect(microphone_, &QPushButton::clicked, this,
             [this] { connection_.setMuted(!connection_.muted() && !connection_.deafened()); });
     connect(sound_, &QPushButton::clicked, this,
@@ -543,6 +550,25 @@ void ServerPage::setTransmitHint(const QString& hint) {
 void ServerPage::setWhisperKey(const QString& name) {
     whisperKey_ = name;
     updateWhisper();
+}
+
+void ServerPage::setPriorityKey(const QString& name) {
+    priorityKey_ = name;
+    updatePriority();
+}
+
+void ServerPage::updatePriority() {
+    const bool allowed = connection_.state() == Connection::State::Online && connection_.mayPrioritySpeak();
+    audio_.setPriorityAllowed(allowed);
+    audio_.setPriorityButton(allowed && priority_->isDown());
+    priority_->setVisible(allowed);
+    priority_->setToolTip(
+        priorityKey_.isEmpty()
+            ? tr("Hold to speak with priority: everyone in the channel hears you, and the others turned down")
+            : tr("Hold this or %1 to speak with priority: everyone in the channel hears you, and the others "
+                 "turned down",
+                 "a key")
+                  .arg(priorityKey_));
 }
 
 /// Names of those who would hear us.
@@ -786,7 +812,9 @@ void ServerPage::updateState() {
     disconnect_->setIcon(icon(QStringLiteral("disconnect"), nativeLook() ? normal : warningColor()));
 
     whisperButton_->setIcon(icon(QStringLiteral("whisper"), normal));
+    priority_->setIcon(icon(QStringLiteral("megaphone"), normal));
     updateWhisper();
+    updatePriority();
     updateSharing();
     updateCamera();
 
@@ -929,7 +957,9 @@ void ServerPage::updateSpeaking() {
     const auto& server = connection_.server();
     QStringList whisperers;
     for (const auto& speaker : audio_.engine().speakers()) {
-        voices.insert(speaker.sessionId, speaker.whispering ? Voice::Whispering : Voice::Speaking);
+        voices.insert(speaker.sessionId, speaker.whispering ? Voice::Whispering
+                                         : speaker.priority ? Voice::Priority
+                                                            : Voice::Speaking);
         const auto user = server.users.find(speaker.sessionId);
         if (speaker.whispering && user != server.users.end())
             whisperers << QString::fromStdString(user->second.nickname);
@@ -943,7 +973,9 @@ void ServerPage::updateSpeaking() {
     updateHint();
     updateWhisper();
     if (audio_.engine().transmitting() && connection_.voiceReady())
-        voices.insert(server.ownSessionId, audio_.engine().whispering() ? Voice::Whispering : Voice::Speaking);
+        voices.insert(server.ownSessionId, audio_.engine().whispering()         ? Voice::Whispering
+                                           : audio_.engine().prioritySpeaking() ? Voice::Priority
+                                                                                : Voice::Speaking);
     for (auto it = userItems_.cbegin(); it != userItems_.cend(); ++it)
         if (const auto user = server.users.find(it.key()); user != server.users.end())
             updateUserItem(it.value(), user->second, voices.value(it.key(), Voice::Silent));
@@ -955,13 +987,15 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
                       : user.deafened ? QStringLiteral("headphones-off")
                       : user.muted  ? QStringLiteral("microphone-off")
                       : voice == Voice::Whispering ? QStringLiteral("whisper")
+                      : voice == Voice::Priority   ? QStringLiteral("megaphone")
                       : voice == Voice::Speaking   ? QStringLiteral("speaking")
                       : user.bot                   ? QStringLiteral("bot")
                                                    : QStringLiteral("user");
     if (item->data(0, kLookRole).toString() == look)
         return;
     item->setData(0, kLookRole, look);
-    const auto color = look == QStringLiteral("speaking") ? speakingColor()
+    const bool speaking = look == QStringLiteral("speaking") || look == QStringLiteral("megaphone");
+    const auto color = speaking                           ? speakingColor()
                        : look == QStringLiteral("whisper") ? whisperColor()
                        : look == QStringLiteral("user") || look == QStringLiteral("away") ||
                                look == QStringLiteral("bot")
@@ -969,7 +1003,7 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
                                                           : warningColor();
     item->setIcon(0, icon(look, color));
     if (!nativeLook()) {
-        const bool heard = look == QStringLiteral("speaking") || look == QStringLiteral("whisper");
+        const bool heard = speaking || look == QStringLiteral("whisper");
         auto font = item->font(0);
         font.setWeight(heard ? QFont::DemiBold : QFont::Normal);
         item->setFont(0, font);
@@ -984,6 +1018,7 @@ void ServerPage::updateUserItem(QTreeWidgetItem* item, const User& user, Voice v
     item->setData(0, Qt::AccessibleDescriptionRole,
                   user.silenced ? tr("muted by a moderator") : user.away ? tr("away") : user.deafened ? tr("sound off") : user.muted ? tr("microphone off")
                   : voice == Voice::Whispering ? tr("whispering")
+                  : voice == Voice::Priority   ? tr("speaking with priority")
                   : voice == Voice::Speaking   ? tr("speaking")
                                                : QString{});
 }

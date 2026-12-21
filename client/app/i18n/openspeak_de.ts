@@ -1010,6 +1010,10 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Kamera</translation>
     </message>
     <message>
+        <source>Speak with priority</source>
+        <translation>Mit Vorrang sprechen</translation>
+    </message>
+    <message>
         <source>Connection status</source>
         <translation>Verbindungsstatus</translation>
     </message>
@@ -1045,6 +1049,15 @@ Klicken für den Verbindungsstatus</translation>
         <source>%1 went to %2</source>
         <comment>a person, a channel</comment>
         <translation>%1 ist jetzt in %2</translation>
+    </message>
+    <message>
+        <source>Hold to speak with priority: everyone in the channel hears you, and the others turned down</source>
+        <translation>Halten, um mit Vorrang zu sprechen: Alle im Channel hören dich, die anderen leiser</translation>
+    </message>
+    <message>
+        <source>Hold this or %1 to speak with priority: everyone in the channel hears you, and the others turned down</source>
+        <comment>a key</comment>
+        <translation>Diesen Knopf oder %1 halten, um mit Vorrang zu sprechen: Alle im Channel hören dich, die anderen leiser</translation>
     </message>
     <message>
         <source>everyone in %1</source>
@@ -1222,6 +1235,10 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>whispering</source>
         <translation>flüstert</translation>
+    </message>
+    <message>
+        <source>speaking with priority</source>
+        <translation>spricht mit Vorrang</translation>
     </message>
     <message>
         <source>speaking</source>
@@ -1443,6 +1460,10 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Solange du sie hältst, hören dich nur die, die du mit einem Rechtsklick ausgewählt hast.</translation>
     </message>
     <message>
+        <source>While you hold it, everyone in your channel hears you, and the others turned down. Only if the server allows you to.</source>
+        <translation>Solange du sie hältst, hören dich alle in deinem Channel, und die anderen werden leiser. Nur wenn der Server es dir erlaubt.</translation>
+    </message>
+    <message>
         <source>Turns your microphone off, and on again when pressed once more.</source>
         <translation>Schaltet dein Mikrofon aus und beim nächsten Drücken wieder ein.</translation>
     </message>
@@ -1457,6 +1478,10 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Whisper</source>
         <translation>Flüstern</translation>
+    </message>
+    <message>
+        <source>Speak with priority</source>
+        <translation>Mit Vorrang sprechen</translation>
     </message>
     <message>
         <source>Microphone off and on</source>

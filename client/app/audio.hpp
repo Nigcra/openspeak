@@ -42,6 +42,9 @@ public:
     /// A button does the same as the key, which does not exist everywhere.
     void setWhisperButton(bool held);
     bool whisperHeld() const;
+    /// The same for speaking with priority, which only counts while it is allowed.
+    void setPriorityButton(bool held);
+    void setPriorityAllowed(bool allowed);
 
     /// Keeps the devices open for as long as it exists.
     class Use {
@@ -92,11 +95,18 @@ private:
     // A device that keeps stopping is given up after a few times.
     QElapsedTimer lossesSince_;
     int losses_ = 0;
-    mutable std::mutex whisperMutex_;  // Keys report on threads of their own.
+    /// Tells the engine whether to speak with priority; with `keysMutex_` held.
+    void updatePriority();
+
+    mutable std::mutex keysMutex_;  // Keys report on threads of their own.
     bool whisperButton_ = false;
     bool whisperKeyDown_ = false;
+    bool priorityButton_ = false;
+    bool priorityKeyDown_ = false;
+    bool priorityAllowed_ = false;
     Key talkKey_;
     Key whisperKey_;
+    Key priorityKey_;
     Key muteKey_;
     Key deafenKey_;
     bool open_ = false;  // The devices, which may still be while sounds end.

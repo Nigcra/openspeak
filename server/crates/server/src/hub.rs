@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use openspeak_media::{MediaHandle, Route, Whisper};
 use openspeak_protocol::{
-    AccountId, CAMERA, Channel, ChannelId, ErrorCode, MAX_VIEWS, MAX_WATCHED, Permission,
-    SCREEN_SOUND_SLOTS, ServerMessage, SessionId, User,
+    AccountId, CAMERA, Channel, ChannelId, ErrorCode, MAX_VIEWS, MAX_WATCHED, PRIORITY_SPEECH,
+    Permission, SCREEN_SOUND_SLOTS, ServerMessage, SessionId, User,
 };
 use tokio::sync::mpsc;
 
@@ -535,6 +535,8 @@ impl Hub {
         let empty = sessions.is_empty() && channels.is_empty();
         let result = if sessions.len() + channels.len() > MAX_WHISPER_TARGETS {
             Err(refuse(ErrorCode::InvalidRequest, "this is too many to whisper to"))
+        } else if whisper == PRIORITY_SPEECH && !empty {
+            Err(refuse(ErrorCode::InvalidRequest, "this id marks speaking with priority"))
         } else if !sessions.is_empty() && !state.can(id, Permission::Whisper, None)
             || channels.iter().any(|c| !state.can(id, Permission::Whisper, Some(*c)))
         {
@@ -1317,10 +1319,12 @@ impl State {
             allowed.channels.retain(|id| can(Permission::Whisper, Some(*id)));
             allowed
         });
+        let may_speak = !silent && can(Permission::Speak, Some(user.channel_id));
         Route {
             channel: user.channel_id,
-            may_speak: !silent && can(Permission::Speak, Some(user.channel_id)),
+            may_speak,
             may_hear: !user.deafened,
+            priority: may_speak && can(Permission::PrioritySpeaker, Some(user.channel_id)),
             whisper,
             sharing: user.sharing,
             camera: user.camera,

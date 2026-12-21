@@ -93,6 +93,9 @@ public:
     bool away() const { return away_; }
     void setAway(bool away);
 
+    /// Whether we may speak with priority in the channel we are in.
+    bool mayPrioritySpeak() const;
+
     /// Whether the server would let us do this, in a channel or in general.
     bool can(const char* permission) const { return server_.permissions.can(permission); }
     bool can(const char* permission, std::uint32_t channel) const {

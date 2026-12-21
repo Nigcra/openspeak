@@ -2462,6 +2462,9 @@ private Q_SLOTS:
         QVERIFY(chefAccount && adminGroup);
         api("PUT", QStringLiteral("/accounts/%1/groups/%2").arg(chefAccount).arg(adminGroup));
         QTRY_VERIFY(chef.connection().can(permission::kKick, 1));
+        // Speaking with priority is offered to those who may, admins among them.
+        QTRY_VERIFY(!chef.get<QPushButton>("priority")->isHidden());
+        QVERIFY(anna.get<QPushButton>("priority")->isHidden());
 
         // A new limit for shared screens reaches everybody at once.
         QCOMPARE(anna.connection().server().maxScreenKbps, 12000);

@@ -34,6 +34,11 @@ pub const CAMERA: u32 = 0x8000_0000;
 pub const WHISPERED: u32 = 1;
 /// Second CSRC of the sound of a shared screen, which the first CSRC is sharing.
 pub const SCREEN_SOUND: u32 = 2;
+/// Second CSRC of voice spoken with priority: while it is heard, the others are turned down.
+pub const PRIORITY: u32 = 3;
+/// What a client puts as the only CSRC on voice it wants to speak with priority, in place of a
+/// whisper id. It is heard in the channel as usual, with priority if `priority_speaker` allows.
+pub const PRIORITY_SPEECH: u32 = u32::MAX;
 
 /// Identifies one connection. Also sent as the RTP CSRC of forwarded packets,
 /// which is how receivers know who is speaking.
@@ -58,6 +63,8 @@ pub enum Permission {
     Webcam,
     /// Offering files: in a channel, or to single people if it is server-wide.
     SendFiles,
+    /// Speaking so that the others in the channel are turned down for those who hear it.
+    PrioritySpeaker,
     CreateTemporaryChannels,
     ManageChannels,
     MoveUsers,
@@ -73,7 +80,7 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Join,
         Self::Speak,
         Self::Whisper,
@@ -81,6 +88,7 @@ impl Permission {
         Self::ShareScreen,
         Self::Webcam,
         Self::SendFiles,
+        Self::PrioritySpeaker,
         Self::CreateTemporaryChannels,
         Self::ManageChannels,
         Self::MoveUsers,
@@ -104,6 +112,7 @@ impl Permission {
                 | Self::ShareScreen
                 | Self::Webcam
                 | Self::SendFiles
+                | Self::PrioritySpeaker
                 | Self::ManageChannels
                 | Self::MoveUsers
         )

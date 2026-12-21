@@ -352,6 +352,12 @@ bool Connection::mayWatch(const User& user) const {
            own->channelId == user.channelId;
 }
 
+bool Connection::mayPrioritySpeak() const {
+    const auto* user = self();
+    return voiceReady_ && user && can(permission::kSpeak, user->channelId) &&
+           can(permission::kPrioritySpeaker, user->channelId);
+}
+
 bool Connection::mayShowCamera() const {
     const auto* user = self();
     return voiceReady_ && camerasSupported() && user && !user->bot && can(permission::kWebcam, user->channelId);

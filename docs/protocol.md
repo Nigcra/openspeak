@@ -179,6 +179,16 @@ Clients should therefore use a new `id` whenever they choose other people.
 `set_whisper` replaces the previous choice, also when it is refused, and is not confirmed. With
 empty lists it only ends the previous one. Somebody who is not connected any more is ignored.
 
+## Speaking with priority
+
+A packet with the CSRC `4294967295` (`0xffffffff`) in place of a whisper id is spoken with
+priority. It goes to the channel like any other. If the speaker has `priority_speaker` there, the
+server gives it a slot even when all are busy, taking the one of somebody without priority that
+has been silent longest, and marks it with a second CSRC of 3. While clients hear such packets,
+they turn down everything else by 18 dB, except whispers and others with priority. Without the
+permission it is heard as usual. `set_whisper` refuses this id. Clients send the mark only where
+they have the permission: older servers take it for an unknown whisper and drop the packet.
+
 ## Screens
 
 Whoever has `share_screen` in their channel offers their screen with `set_sharing`, and everybody sees
@@ -265,7 +275,7 @@ The client offers one `sendonly` audio section for the microphone and up to 32 `
 - The first CSRC of packets to clients is the `session_id` of the speaker. When it changes, the
   slot has been given to somebody else and decoder state must be reset
 - A second CSRC of 1 means that the packet was whispered, one of 2 that it is the sound of the
-  screen the first CSRC shares, see below
+  screen the first CSRC shares, see below, and one of 3 that it is spoken with priority
 - The marker bit starts a talkspurt
 - Clients announce their SSRC in the offer, the server those of all slots in the answer
 

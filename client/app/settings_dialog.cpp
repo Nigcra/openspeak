@@ -225,6 +225,9 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     whisperKey_ = new KeyButton{settings.whisperCode, settings.whisperName};
     whisperKey_->setToolTip(tr("While you hold it, only those hear you whom you have chosen with a "
                                "right click."));
+    priorityKey_ = new KeyButton{settings.priorityCode, settings.priorityName};
+    priorityKey_->setToolTip(tr("While you hold it, everyone in your channel hears you, and the others "
+                                "turned down. Only if the server allows you to."));
     muteKey_ = new KeyButton{settings.muteCode, settings.muteName};
     muteKey_->setToolTip(tr("Turns your microphone off, and on again when pressed once more."));
     deafenKey_ = new KeyButton{settings.deafenCode, settings.deafenName};
@@ -233,6 +236,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* keys = new QGroupBox{tr("Keys that work in every program")};
     auto* keysForm = new QFormLayout{keys};
     keysForm->addRow(tr("Whisper"), keyRow(whisperKey_, "whisperKey"));
+    keysForm->addRow(tr("Speak with priority"), keyRow(priorityKey_, "priorityKey"));
     keysForm->addRow(tr("Microphone off and on"), keyRow(muteKey_, "muteKey"));
     keysForm->addRow(tr("Sound off and on"), keyRow(deafenKey_, "deafenKey"));
     keys->setVisible(KeyWatcher::supported());
@@ -487,6 +491,8 @@ void SettingsDialog::collect() {
     settings_.pushToTalkName = key_->name();
     settings_.whisperCode = whisperKey_->code();
     settings_.whisperName = whisperKey_->name();
+    settings_.priorityCode = priorityKey_->code();
+    settings_.priorityName = priorityKey_->name();
     settings_.muteCode = muteKey_->code();
     settings_.muteName = muteKey_->name();
     settings_.deafenCode = deafenKey_->code();

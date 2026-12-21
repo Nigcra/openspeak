@@ -674,6 +674,8 @@ void MainWindow::applySettings(const Settings& settings) {
         window->setGpu(settings_.screenHardware);
     cameraCapture_.setTurn(settings_.cameraDegrees, settings_.cameraMirror);
     serverPage_->setWhisperKey(KeyWatcher::supported() ? settings_.whisperName : QString{});
+    serverPage_->setPriorityKey(KeyWatcher::supported() && settings_.priorityCode != 0 ? settings_.priorityName
+                                                                                        : QString{});
     // Tests check by hand.
     const bool checkUpdates = useDevices_ && settings_.checkUpdates && updatesSupported() && !updatesForbidden();
     if (!checkUpdates)

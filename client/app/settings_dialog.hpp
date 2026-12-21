@@ -100,6 +100,7 @@ private:
     QLabel* keyLabel_;
     KeyButton* key_;
     KeyButton* whisperKey_;
+    KeyButton* priorityKey_;
     KeyButton* muteKey_;
     KeyButton* deafenKey_;
     QSlider* soundVolume_;

@@ -132,6 +132,8 @@ Settings Settings::load() {
     s.pushToTalkName = text("transmit/keyName", QStringLiteral("F8"));
     s.whisperCode = number("whisper/keyCode", KeyWatcher::codeOf("F9").value_or(0), 0, 0xffff);
     s.whisperName = text("whisper/keyName", QStringLiteral("F9"));
+    s.priorityCode = number("priority/keyCode", 0, 0, 0xffff);
+    s.priorityName = text("priority/keyName");
     s.processing.echoCancellation = flag("processing/echo", true);
     s.processing.noiseSuppression = flag("processing/noise", true);
     s.processing.automaticGain = flag("processing/gain", true);
@@ -202,6 +204,8 @@ void Settings::save() const {
     set("transmit/keyName", pushToTalkName);
     set("whisper/keyCode", whisperCode);
     set("whisper/keyName", whisperName);
+    set("priority/keyCode", priorityCode);
+    set("priority/keyName", priorityName);
     set("processing/echo", processing.echoCancellation);
     set("processing/noise", processing.noiseSuppression);
     set("processing/gain", processing.automaticGain);

@@ -251,6 +251,100 @@ TEST_CASE("speakers are decoded, mixed and individually adjustable") {
     CHECK(receiver.speakers().size() == 2);
 }
 
+TEST_CASE("speaking with priority turns the others down, but not whispers") {
+    AudioEngine sender{unprocessed()};
+    AudioEngine receiver{unprocessed()};
+    Recorder recorder{sender};
+    sender.setGate({.mode = TransmitMode::Continuous});
+    for (std::size_t i = 0; i < 40; ++i) {
+        sender.capture(tone(0.25f, i * kBlock));
+        if (i % 10 == 9)  // The queue of the microphone holds 200 ms.
+            std::this_thread::sleep_for(20ms);
+    }
+    const auto packets = recorder.take();
+    REQUIRE(packets.size() == 20);
+    // Adds a second CSRC as well, as the server does for whispers and priority.
+    const auto marked = [](std::uint8_t speaker, std::uint8_t mark, std::vector<std::byte> rtp) {
+        rtp = from(speaker, std::move(rtp));
+        rtp[0] = std::byte{0x82};
+        rtp.insert(rtp.begin() + 16, {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{mark}});
+        return rtp;
+    };
+    // Only 7 is heard; 8 speaks with priority, but is turned off here.
+    receiver.setUserVolume(8, 0);
+    const auto level = [&](std::optional<std::uint8_t> mark7, std::optional<std::uint8_t> mark8) {
+        for (const auto& p : packets) {
+            receiver.receive(0, mark7 ? marked(7, *mark7, p) : from(7, p));
+            if (mark8)
+                receiver.receive(1, marked(8, *mark8, p));
+        }
+        std::this_thread::sleep_for(50ms);  // initial buffering
+        std::vector<float> out(kBlock);
+        float last = -120;
+        for (int i = 0; i < 20; ++i) {  // past the ramp
+            receiver.render(out);
+            last = levelDb(out);
+        }
+        return last;
+    };
+
+    SUBCASE("alone") { CHECK(level(std::nullopt, std::nullopt) == doctest::Approx(-15).epsilon(0.15)); }
+    SUBCASE("turned down") {
+        CHECK(level(std::nullopt, kPriorityMark) == doctest::Approx(-33).epsilon(0.1));
+        const auto speakers = receiver.speakers();
+        CHECK(std::ranges::count_if(speakers, [](const auto& s) { return s.priority; }) == 1);
+    }
+    SUBCASE("whispering") {
+        CHECK(level(kWhisperedMark, kPriorityMark) == doctest::Approx(-15).epsilon(0.15));
+    }
+    SUBCASE("two with priority") {
+        CHECK(level(kPriorityMark, kPriorityMark) == doctest::Approx(-15).epsilon(0.15));
+    }
+}
+
+TEST_CASE("speaking with priority marks the packets and needs no open gate") {
+    AudioEngine engine{unprocessed()};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::PushToTalk});
+    const auto speak = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i)
+            engine.capture(tone(0.5f));
+        return recorder.take();
+    };
+    const auto mark = [](const std::vector<std::byte>& p) { return parseRtp(p)->speaker; };
+    CHECK(speak(10).empty());
+
+    engine.setPrioritySpeaking(true);
+    auto packets = speak(10);
+    REQUIRE(packets.size() == 5);
+    for (const auto& p : packets)
+        CHECK(mark(p) == kPrioritySpeech);
+    CHECK(engine.prioritySpeaking());
+
+    // It ends like push-to-talk, with the mark to the last.
+    engine.setPrioritySpeaking(false);
+    packets = speak(10);
+    REQUIRE(packets.size() == 2);
+    for (const auto& p : packets)
+        CHECK(mark(p) == kPrioritySpeech);
+    CHECK_FALSE(engine.prioritySpeaking());
+
+    // Whispering goes first.
+    engine.setWhisperTarget(5);
+    engine.setWhispering(true);
+    engine.setPrioritySpeaking(true);
+    packets = speak(10);
+    REQUIRE_FALSE(packets.empty());
+    for (const auto& p : packets)
+        CHECK(mark(p) == 5u);
+    CHECK_FALSE(engine.prioritySpeaking());
+
+    engine.setMuted(true);
+    engine.setWhispering(false);
+    speak(10);
+    CHECK(speak(10).empty());
+}
+
 TEST_CASE("garbage from the network is harmless") {
     AudioEngine engine{unprocessed()};
     std::vector<float> out(kBlock);

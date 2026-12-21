@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use openspeak_protocol::{
-    CAMERA, ChannelId, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, SCREEN_SOUND,
-    SCREEN_SOUND_SLOTS, SessionId, VP9_PAYLOAD_TYPE, WHISPERED,
+    CAMERA, ChannelId, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, PRIORITY, PRIORITY_SPEECH,
+    SCREEN_SOUND, SCREEN_SOUND_SLOTS, SessionId, VP9_PAYLOAD_TYPE, WHISPERED,
 };
 use str0m::change::SdpOffer;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
@@ -83,6 +83,8 @@ pub struct Sound {
     from: SessionId,
     source: SourceId,
     audience: Audience,
+    /// Spoken with priority: it takes a slot even if all are busy.
+    priority: bool,
     /// CSRCs for the listeners.
     sources: Vec<u32>,
     stretch: u64,
@@ -595,10 +597,14 @@ impl Shard {
             return;
         }
         let header = &packet.header;
-        let whisper_id = (header.csrc_count > 0).then(|| header.csrc[0]);
+        let mark = (header.csrc_count > 0).then(|| header.csrc[0]);
+        // Speaking with priority goes to the channel as well: no new stretch.
+        let priority = mark == Some(PRIORITY_SPEECH);
+        let whisper_id = mark.filter(|_| !priority);
         let Some(stretch) = peer.stretches.enter(whisper_id, *packet.seq_no) else { return };
         let voice = Voice {
             whisper_id,
+            priority,
             stretch,
             seq: *packet.seq_no,
             timestamp: header.timestamp,
@@ -620,6 +626,7 @@ impl Shard {
             while let Some(packet) = self.bots.get_mut(&bot).and_then(|b| b.next(now)) {
                 let voice = Voice {
                     whisper_id: None,
+                    priority: false,
                     stretch: packet.stretch,
                     seq: packet.seq,
                     timestamp: packet.timestamp,
@@ -633,8 +640,9 @@ impl Shard {
 
     /// Decides who may hear voice, then lets every shard pass it on.
     fn deliver(&mut self, speaker: SessionId, voice: Voice, received: Instant) {
-        let Voice { whisper_id, stretch, seq, timestamp, marker, payload } = voice;
+        let Voice { whisper_id, priority, stretch, seq, timestamp, marker, payload } = voice;
         let Some(from) = self.routes.get(&speaker) else { return };
+        let priority = priority && from.priority;
         // A whisper that is unknown or not allowed is heard by nobody.
         let audience = match whisper_id {
             Some(id) => match from.whisper.as_ref().filter(|w| w.id == id) {
@@ -644,14 +652,17 @@ impl Shard {
             None if from.may_speak => Audience::Channel(from.channel),
             None => return,
         };
+        let priority = priority && matches!(audience, Audience::Channel(_));
         let sources = match audience {
             Audience::Whisper(_) => vec![speaker, WHISPERED],
+            _ if priority => vec![speaker, PRIORITY],
             _ => vec![speaker],
         };
         self.spread(Sound {
             from: speaker,
             source: voice_of(speaker),
             audience,
+            priority,
             sources,
             stretch,
             seq,
@@ -685,6 +696,7 @@ impl Shard {
             from: sharer,
             source: screen_sound_of(sharer),
             audience: Audience::Watchers,
+            priority: false,
             sources: vec![sharer, SCREEN_SOUND],
             stretch,
             seq: *packet.seq_no,
@@ -735,6 +747,7 @@ impl Shard {
             };
             let rewritten = slots.rewrite(
                 sound.source,
+                sound.priority,
                 sound.stretch,
                 sound.seq,
                 sound.timestamp,
@@ -940,6 +953,8 @@ fn is_video(payload_type: u8) -> bool {
 /// A packet of voice, from a client or a bot.
 struct Voice {
     whisper_id: Option<u32>,
+    /// Marked with [`PRIORITY_SPEECH`], which only counts if the route allows it.
+    priority: bool,
     stretch: u64,
     seq: u64,
     timestamp: u32,

@@ -67,6 +67,9 @@ struct Settings {
     QString pushToTalkName;
     int whisperCode = 0;
     QString whisperName;
+    /// Speak with priority, if the server allows it. 0 if none.
+    int priorityCode = 0;
+    QString priorityName;
     /// Turn the microphone or all sound off and on again, in every program. 0 if none.
     int muteCode = 0;
     QString muteName;

@@ -206,6 +206,7 @@ const de = {
   "Share the screen": "Bildschirm teilen",
   "Show the webcam": "Webcam zeigen",
   "Send files": "Dateien senden",
+  "Speak with priority": "Mit Vorrang sprechen",
   "Create, rename and delete channels": "Channels erstellen, umbenennen und löschen",
   "Move people": "Personen verschieben",
   "Create temporary channels": "Temporäre Channels erstellen",

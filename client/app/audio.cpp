@@ -41,6 +41,7 @@ Audio::Audio(bool useDevices, QObject* parent) : QObject{parent}, engine_{{}} {
 Audio::~Audio() {
     talkKey_.watch(0, {});
     whisperKey_.watch(0, {});
+    priorityKey_.watch(0, {});
     muteKey_.watch(0, {});
     deafenKey_.watch(0, {});
 }
@@ -77,14 +78,30 @@ void Audio::apply(const Settings& settings) {
 }
 
 void Audio::setWhisperButton(bool held) {
-    const std::lock_guard lock{whisperMutex_};
+    const std::lock_guard lock{keysMutex_};
     whisperButton_ = held;
     engine_.setWhispering(whisperButton_ || whisperKeyDown_);
 }
 
 bool Audio::whisperHeld() const {
-    const std::lock_guard lock{whisperMutex_};
+    const std::lock_guard lock{keysMutex_};
     return whisperButton_ || whisperKeyDown_;
+}
+
+void Audio::setPriorityButton(bool held) {
+    const std::lock_guard lock{keysMutex_};
+    priorityButton_ = held;
+    updatePriority();
+}
+
+void Audio::setPriorityAllowed(bool allowed) {
+    const std::lock_guard lock{keysMutex_};
+    priorityAllowed_ = allowed;
+    updatePriority();
+}
+
+void Audio::updatePriority() {
+    engine_.setPrioritySpeaking(priorityAllowed_ && (priorityButton_ || priorityKeyDown_));
 }
 
 void Audio::Key::watch(int newCode, std::function<void(bool)> changed) {
@@ -100,9 +117,14 @@ void Audio::watchKeys() {
     talkKey_.watch(talk ? settings_.pushToTalkCode : 0,
                    [this](bool down) { engine_.setPushToTalk(down); });
     whisperKey_.watch(users_ > 0 ? settings_.whisperCode : 0, [this](bool down) {
-        const std::lock_guard lock{whisperMutex_};
+        const std::lock_guard lock{keysMutex_};
         whisperKeyDown_ = down;
         engine_.setWhispering(whisperButton_ || whisperKeyDown_);
+    });
+    priorityKey_.watch(users_ > 0 ? settings_.priorityCode : 0, [this](bool down) {
+        const std::lock_guard lock{keysMutex_};
+        priorityKeyDown_ = down;
+        updatePriority();
     });
     // They report on a thread of their own, and only pressing counts.
     muteKey_.watch(users_ > 0 ? settings_.muteCode : 0, [this](bool down) {

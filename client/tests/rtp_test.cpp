@@ -62,6 +62,24 @@ TEST_CASE("the sound of screens is marked apart from voice") {
     CHECK((again->speaker == 42 && again->screenSound && again->payload == received->payload));
 }
 
+TEST_CASE("speaking with priority is marked") {
+    const auto received = parseRtp(bytes({0x82, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,  // two CSRCs
+                                          0, 0, 0, 42, 0, 0, 0, 3, 9}));
+    REQUIRE(received);
+    CHECK(received->speaker == 42);
+    CHECK(received->priority);
+    CHECK_FALSE(received->whispered);
+    CHECK_FALSE(received->screenSound);
+    const auto again = parseRtp(serializeRtp(*received));
+    REQUIRE(again);
+    CHECK((again->speaker == 42 && again->priority));
+
+    RtpPacket sent;
+    sent.payload = {1};
+    sent.whisperId = kPrioritySpeech;
+    CHECK(parseRtp(serializeRtp(sent))->speaker == 0xffffffffu);
+}
+
 TEST_CASE("RTP optional parts are skipped") {
     const auto packet = parseRtp(bytes({0xb1, 111, 0, 7, 0, 0, 0, 1, 0, 0, 0, 2,  // P, X, one CSRC
                                         0, 0, 0, 42,                              // CSRC

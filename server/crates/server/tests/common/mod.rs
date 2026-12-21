@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, ErrorCode, H264_PAYLOAD_TYPE, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, ServerMessage,
-    SessionId, VP9_PAYLOAD_TYPE, WHISPERED, decode, encode,
+    ClientMessage, ErrorCode, H264_PAYLOAD_TYPE, OPUS_PAYLOAD_TYPE, PRIORITY, SCREEN_SOUND,
+    ServerMessage, SessionId, VP9_PAYLOAD_TYPE, WHISPERED, decode, encode,
 };
 use openspeak_server::{Config, FileRelay, app, store::Store};
 use str0m::change::SdpAnswer;
@@ -249,7 +249,10 @@ pub struct Client {
     next_sound_seq: u64,
     /// How many of the packets heard so far were whispered.
     pub whispers: usize,
-    /// Marks what is said from now on as whispered, see `ClientMessage::SetWhisper`.
+    /// How many were spoken with priority.
+    pub priorities: usize,
+    /// Marks what is said from now on as whispered, see `ClientMessage::SetWhisper`, or with
+    /// `PRIORITY_SPEECH` as spoken with priority.
     pub whisper: Option<u32>,
     next_seq: u64,
     /// Packets of video received: whose, their sequence numbers and contents.
@@ -354,6 +357,7 @@ impl Client {
             screen_heard_apart: 0,
             next_sound_seq: 500,
             whispers: 0,
+            priorities: 0,
             whisper: None,
             next_seq: 1000,
             seen: vec![],
@@ -535,6 +539,7 @@ impl Client {
                     match p.header.csrc_count {
                         1 => {}
                         2 if p.header.csrc[1] == WHISPERED => self.whispers += 1,
+                        2 if p.header.csrc[1] == PRIORITY => self.priorities += 1,
                         2 if p.header.csrc[1] == SCREEN_SOUND => {
                             self.screen_heard.push((p.header.csrc[0], p.payload.to_vec()));
                             continue;

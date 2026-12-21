@@ -33,6 +33,10 @@ constexpr double kReportValidMs = 10000;
 /// Silence after whispering, before the channel hears us again. Sound cards and above all
 /// Bluetooth headsets deliver late, so the last whispered word may still be on its way.
 constexpr int kWhisperGuardMs = 200;
+/// How much the others are turned down while somebody speaks with priority: 18 dB, as in Mumble.
+constexpr float kPriorityDucking = 0.125f;
+/// Turning down and back up takes this long, so that it does not click.
+constexpr float kDuckingRampSamples = kSampleRate * 50 / 1000;
 
 double steadyClockMs() {
     using namespace std::chrono;
@@ -94,6 +98,7 @@ public:
         count(packet);
         lastPacketMs_ = now;
         whispering_ = packet.whispered;
+        priority_ = packet.priority;
         jitter_.push(std::move(packet), now);
     }
 
@@ -108,7 +113,19 @@ public:
         const std::lock_guard lock{mutex_};
         if (speaker_ == 0 || screen_ || now - lastPacketMs_ > kSpeakerTimeoutMs)
             return std::nullopt;
-        return AudioEngine::Speaker{speaker_, whispering_, jitter_.stats()};
+        return AudioEngine::Speaker{speaker_, whispering_, priority_, jitter_.stats()};
+    }
+
+    /// Whether somebody speaks here with priority now.
+    bool speaksWithPriority(double now) const {
+        const std::lock_guard lock{mutex_};
+        return priority_ && speaker_ != 0 && !screen_ && now - lastPacketMs_ <= kSpeakerTimeoutMs;
+    }
+
+    /// Not turned down for somebody with priority: they themselves, and whispers.
+    bool keepsVolume() const {
+        const std::lock_guard lock{mutex_};
+        return !screen_ && (priority_ || whispering_);
     }
 
     /// Adds what arrived and what was lost in between to the totals.
@@ -118,19 +135,26 @@ public:
         traffic.lost += lost_;
     }
 
-    /// Adds to `out`, which has `channels` interleaved channels: one or two.
-    void mixInto(std::span<float> out, std::size_t channels, double now) {
+    /// Adds to `out`, which has `channels` interleaved channels: one or two. `ducking` is where
+    /// the volume is to go, gradually: 1, or less while somebody else speaks with priority.
+    void mixInto(std::span<float> out, std::size_t channels, double now, float ducking) {
+        constexpr float step = (1 - kPriorityDucking) / kDuckingRampSamples;
         while (!out.empty()) {
-            if (position_ == available_ && !decodeNext(now))
+            if (position_ == available_ && !decodeNext(now)) {
+                ducking_ = ducking;  // Whoever starts next starts at the right volume.
                 return;
+            }
             const auto frames = std::min(out.size() / channels, (available_ - position_) / kChannels);
             const float* in = pcm_.data() + position_;
-            if (channels == kChannels) {
-                for (std::size_t i = 0; i < frames * kChannels; ++i)
-                    out[i] += in[i] * frameVolume_;
-            } else {
-                for (std::size_t i = 0; i < frames; ++i)
-                    out[i] += (in[2 * i] + in[2 * i + 1]) * 0.5f * frameVolume_;
+            for (std::size_t i = 0; i < frames; ++i) {
+                ducking_ += std::clamp(ducking - ducking_, -step, step);
+                const float volume = frameVolume_ * ducking_;
+                if (channels == kChannels) {
+                    out[2 * i] += in[2 * i] * volume;
+                    out[2 * i + 1] += in[2 * i + 1] * volume;
+                } else {
+                    out[i] += (in[2 * i] + in[2 * i + 1]) * 0.5f * volume;
+                }
             }
             position_ += frames * kChannels;
             out = out.subspan(frames * channels);
@@ -198,6 +222,7 @@ private:
     float volume_ = 1;
     double lastPacketMs_ = 0;
     bool whispering_ = false;
+    bool priority_ = false;
     bool decoderStale_ = false;
 
     // Audio thread only.
@@ -207,6 +232,7 @@ private:
     std::size_t available_ = 0;
     int frameSamples_ = kSampleRate / 50;
     float frameVolume_ = 1;
+    float ducking_ = 1;
 };
 
 }  // namespace
@@ -262,8 +288,9 @@ struct AudioEngine::Impl {
     void render(std::span<float> out, std::size_t channels) {
         std::ranges::fill(out, 0.0f);
         const double now = config.clock();
+        const bool priority = std::ranges::any_of(streams, [now](const Stream& s) { return s.speaksWithPriority(now); });
         for (auto& stream : streams)
-            stream.mixInto(out, channels, now);
+            stream.mixInto(out, channels, now, priority && !stream.keepsVolume() ? kPriorityDucking : 1.0f);
         const float volume = deafened ? 0.0f : outputVolume.load();
         for (float& sample : out)
             sample *= volume;
@@ -312,15 +339,21 @@ struct AudioEngine::Impl {
         microphoneDb = level;
 
         chooseAudience();
-        if (audience || guardMs > 0)
+        // Whispering goes first; it may still be ending.
+        const bool priority = priorityHeld && !audience && !wanted;
+        if (audience || priority || guardMs > 0)
             gate.close();
         const bool silenced =
             muted || deafened || audience != wanted || audience == kNobody || guardMs > 0;
         const bool open =
-            (audience || gate.update(level, config.frameMs, settings, pushToTalk)) && !silenced;
+            (audience || priority || gate.update(level, config.frameMs, settings, pushToTalk)) && !silenced;
         guardMs = std::max(0, guardMs - config.frameMs);
         transmitting = open;
         whispering = open && audience;
+        prioritySpeaking = open && priority;
+        // The end of it as well, so that the others come back up gently.
+        if (open)
+            withPriority = priority;
         const bool starting = open && tail == 0;
         const bool send = open || tail > 0;
         if (open) {
@@ -367,6 +400,8 @@ struct AudioEngine::Impl {
         packet.ssrc = ssrc;
         packet.marker = starting;
         packet.whisperId = audience;
+        if (!audience && withPriority)
+            packet.whisperId = kPrioritySpeech;
         const std::lock_guard lock{sinkMutex};
         if (sink) {
             sink(serializeRtp(packet));
@@ -387,6 +422,8 @@ struct AudioEngine::Impl {
     Audience audience;
     Audience wanted;
     int guardMs = 0;
+    /// Whether what is sent is marked as spoken with priority.
+    bool withPriority = false;
     std::uint16_t sequence = 0;
     std::uint32_t timestamp = 0;
 
@@ -412,6 +449,8 @@ struct AudioEngine::Impl {
     std::atomic<bool> pushToTalk{false};
     std::atomic<bool> whisperHeld{false};
     std::atomic<std::uint32_t> whisperTarget{0};
+    std::atomic<bool> priorityHeld{false};
+    std::atomic<bool> prioritySpeaking{false};
     std::atomic<bool> muted{false};
     std::atomic<bool> deafened{false};
     std::atomic<bool> transmitting{false};
@@ -501,6 +540,7 @@ void AudioEngine::setGate(const VoiceGate::Settings& settings) {
 void AudioEngine::setPushToTalk(bool held) { impl_->pushToTalk = held; }
 void AudioEngine::setWhispering(bool held) { impl_->whisperHeld = held; }
 void AudioEngine::setWhisperTarget(std::uint32_t id) { impl_->whisperTarget = id; }
+void AudioEngine::setPrioritySpeaking(bool held) { impl_->priorityHeld = held; }
 void AudioEngine::setMuted(bool muted) { impl_->muted = muted; }
 void AudioEngine::setDeafened(bool deafened) { impl_->deafened = deafened; }
 void AudioEngine::setMicrophoneGain(float gain) { impl_->microphoneGain = gain; }
@@ -532,6 +572,7 @@ std::size_t AudioEngine::slots() const { return impl_->slots; }
 std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
 bool AudioEngine::transmitting() const { return impl_->transmitting; }
 bool AudioEngine::whispering() const { return impl_->whispering; }
+bool AudioEngine::prioritySpeaking() const { return impl_->prioritySpeaking; }
 float AudioEngine::microphoneDb() const { return impl_->microphoneDb; }
 
 AudioEngine::Traffic AudioEngine::traffic() const {

@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use common::{Client, LOBBY, Signaling, TALK, profile_key, say, start_server_with};
-use openspeak_protocol::{ClientMessage, ErrorCode, Permission, ServerMessage};
+use openspeak_protocol::{ClientMessage, ErrorCode, PRIORITY_SPEECH, Permission, ServerMessage};
 use openspeak_server::store::{Actor, Change, Store};
 use openspeak_server::{password, two_factor};
 use serde_json::{Value, json};
@@ -402,6 +402,18 @@ async fn changed_permissions_take_effect_at_once(kind: Kind) {
         member.run_for(Duration::from_millis(50)).await;
         assert_eq!(say(&mut member, b"two", [&mut guest]).await[0].len(), heard);
     }
+
+    // Speaking with priority needs a permission of its own. Without it, it is heard as usual.
+    member.whisper = Some(PRIORITY_SPEECH);
+    assert_eq!(say(&mut member, b"hear me", [&mut guest]).await[0].len(), 1);
+    assert_eq!(guest.priorities, 0);
+    api.rule(me.clone(), None, "priority_speaker", json!(true)).await;
+    member.run_for(Duration::from_millis(50)).await;
+    assert_eq!(say(&mut member, b"hear me", [&mut guest]).await[0].len(), 1);
+    assert_eq!(guest.priorities, 1);
+    // The mark is no whisper id.
+    let refused = member.set_whisper(PRIORITY_SPEECH, &[guest.id], &[]).await;
+    assert_eq!(refused, Some(ErrorCode::InvalidRequest));
     db.drop().await;
 }
 

@@ -31,6 +31,10 @@ pub struct Route {
     /// In the channel. Whispering is separate.
     pub may_speak: bool,
     pub may_hear: bool,
+    /// Whether voice in the channel that is marked with
+    /// [`openspeak_protocol::PRIORITY_SPEECH`] goes out with priority. Otherwise it is heard as
+    /// usual.
+    pub priority: bool,
     pub whisper: Option<Whisper>,
     /// Whether video of the screen is passed on.
     pub sharing: bool,

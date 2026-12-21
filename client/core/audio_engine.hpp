@@ -42,6 +42,7 @@ public:
     struct Speaker {
         std::uint32_t sessionId = 0;
         bool whispering = false;  ///< Only those the speaker has chosen hear it.
+        bool priority = false;    ///< The others are turned down meanwhile.
         JitterBuffer::Stats stats;
     };
 
@@ -91,6 +92,9 @@ public:
     void setWhispering(bool held);
     /// The id that marks whispered packets; 0 for none. Set by the session.
     void setWhisperTarget(std::uint32_t id);
+    /// While held, everything is transmitted to the channel with priority: those who hear it
+    /// hear the others turned down. Whispering goes first. Only for servers that allow it.
+    void setPrioritySpeaking(bool held);
     void setMuted(bool muted);
     void setDeafened(bool deafened);
     void setMicrophoneGain(float gain);
@@ -108,6 +112,8 @@ public:
     bool transmitting() const;
     /// Transmitting, and that as a whisper.
     bool whispering() const;
+    /// Transmitting, and that with priority.
+    bool prioritySpeaking() const;
     /// Level of the microphone after processing, which is what the voice gate looks at.
     float microphoneDb() const;
     /// People heard within the last moments.

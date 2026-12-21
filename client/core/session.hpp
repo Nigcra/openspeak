@@ -67,6 +67,8 @@ inline constexpr const char* kShareScreen = "share_screen";
 inline constexpr const char* kWebcam = "webcam";
 /// Server-wide it covers single people.
 inline constexpr const char* kSendFiles = "send_files";
+/// Speaking so that the others are turned down for those who hear it.
+inline constexpr const char* kPrioritySpeaker = "priority_speaker";
 inline constexpr const char* kCreateTemporaryChannels = "create_temporary_channels";
 inline constexpr const char* kManageChannels = "manage_channels";
 inline constexpr const char* kMoveUsers = "move_users";
