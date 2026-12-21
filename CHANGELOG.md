@@ -3,6 +3,14 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.23
+
+- **Volumes stay:** How loud you set somebody else is now remembered, also after the connection
+  was lost or the client was restarted.
+- **Mute for me:** Right-click somebody and choose “Mute for me”, and you no longer hear them;
+  everybody else still does. A crossed-out speaker shows next to their name, and this is
+  remembered as well. Only the client changes; servers stay as they are.
+
 ## 0.1.22
 
 - **Speak with priority:** Whoever may speak with priority holds the new megaphone button at the
