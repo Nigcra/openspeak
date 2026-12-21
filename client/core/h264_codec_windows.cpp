@@ -18,11 +18,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <deque>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -39,9 +41,16 @@ constexpr std::uint8_t kSps = 7, kPps = 8, kSei = 6, kDelimiter = 9;
 /// Nobody has a screen like this, but the network may claim so.
 constexpr UINT32 kMaxSide = 8192;
 
+/// With the code of Windows, which tells what went wrong in the log.
+[[noreturn]] void fail(const char* what, HRESULT result) {
+    char code[16];
+    std::snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(result));
+    throw std::runtime_error(std::string{what} + " (" + code + ")");
+}
+
 void check(HRESULT result, const char* what) {
     if (FAILED(result))
-        throw std::runtime_error(what);
+        fail(what, result);
 }
 
 /// Media Foundation, once for the whole process, and COM for the calling thread.
@@ -197,7 +206,9 @@ std::vector<std::uint8_t> sampleBytes(IMFSample* sample) {
 }
 
 /// Room for an output sample, for transforms that do not bring their own.
-ComPtr<IMFSample> outputSample(IMFTransform* transform) {
+/// `atLeast` for encoders that do not say how large their output may become, as Intel's: a key
+/// frame of a screen is often larger than any fixed guess.
+ComPtr<IMFSample> outputSample(IMFTransform* transform, DWORD atLeast = 0) {
     MFT_OUTPUT_STREAM_INFO info{};
     check(transform->GetOutputStreamInfo(0, &info), "no output stream");
     if (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
@@ -205,7 +216,7 @@ ComPtr<IMFSample> outputSample(IMFTransform* transform) {
     ComPtr<IMFSample> sample;
     ComPtr<IMFMediaBuffer> buffer;
     check(MFCreateSample(&sample), "out of memory");
-    check(MFCreateMemoryBuffer(std::max<DWORD>(info.cbSize, 1 << 16), &buffer), "out of memory");
+    check(MFCreateMemoryBuffer(std::max({info.cbSize, atLeast, DWORD{1 << 16}}), &buffer), "out of memory");
     sample->AddBuffer(buffer.Get());
     return sample;
 }
@@ -391,7 +402,7 @@ struct H264Encoder::Impl {
                 return true;
             }
             if (result != MF_E_NO_EVENTS_AVAILABLE)
-                throw std::runtime_error("the encoder failed");
+                fail("the encoder failed", result);
             if (std::chrono::steady_clock::now() >= until)
                 return false;
             std::this_thread::sleep_for(1ms);
@@ -407,7 +418,8 @@ struct H264Encoder::Impl {
 
     /// Returns false if there was nothing.
     bool takeOutput() {
-        auto sample = outputSample(transform.Get());
+        // Never more than the picture itself, as it was put in.
+        auto sample = outputSample(transform.Get(), static_cast<DWORD>(width) * static_cast<DWORD>(height) * 3 / 2);
         MFT_OUTPUT_DATA_BUFFER output{};
         output.pSample = sample.Get();
         DWORD status = 0;
