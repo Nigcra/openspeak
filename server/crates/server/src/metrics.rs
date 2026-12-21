@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use openspeak_media::FORWARD_BUCKETS;
 use serde::Serialize;
 
+use crate::machine::Reading;
 use crate::server::Server;
 
 /// How much the web interface's history keeps.
@@ -42,6 +43,7 @@ struct Totals {
     relay_bytes: u64,
     failed_logins: u64,
     forwarded: [u64; FORWARD_BUCKETS.len() + 1],
+    machine: Reading,
 }
 
 /// One point of the history, about the interval before `time`.
@@ -62,7 +64,20 @@ pub struct Sample {
     /// Files through the relay, in kbit/s.
     pub relay_kbps: f64,
     pub failed_logins: u64,
+    /// Processor of the server, in percent of all cores of the machine.
+    pub cpu_percent: f64,
+    /// Processor of the whole machine, in percent of all cores. None at first.
+    pub machine_cpu_percent: Option<f64>,
+    /// Memory the server holds, in MB.
+    pub memory_mb: f64,
+    pub machine_memory_used_mb: f64,
+    pub machine_memory_total_mb: f64,
+    /// Over the network adapters, in Mbit/s.
+    pub network_in_mbps: f64,
+    pub network_out_mbps: f64,
 }
+
+const MB: f64 = 1_000_000.0;
 
 pub struct History {
     pub interval: Duration,
@@ -81,7 +96,7 @@ impl History {
 
     /// Adds a sample of what happened since the last call.
     pub fn sample(&self, server: &Server) {
-        let now = totals(server);
+        let now = totals(server, server.machine.read(true));
         let counts = server.hub.counts();
         let before = self.last.lock().unwrap_or_else(|e| e.into_inner()).replace(now);
         let Some(before) = before else { return };
@@ -100,6 +115,19 @@ impl History {
             screen_kbps: rate(now.screen_bytes, before.screen_bytes) * 8.0 / 1000.0,
             relay_kbps: rate(now.relay_bytes, before.relay_bytes) * 8.0 / 1000.0,
             failed_logins: now.failed_logins.saturating_sub(before.failed_logins),
+            cpu_percent: (now.machine.cpu_seconds - before.machine.cpu_seconds).max(0.0)
+                / seconds
+                / now.machine.cores.max(1) as f64
+                * 100.0,
+            machine_cpu_percent: now.machine.machine_cpu.map(|share| share * 100.0),
+            memory_mb: now.machine.memory_bytes as f64 / MB,
+            machine_memory_used_mb: now.machine.machine_memory_used as f64 / MB,
+            machine_memory_total_mb: now.machine.machine_memory_total as f64 / MB,
+            network_in_mbps: rate(now.machine.network_received, before.machine.network_received)
+                * 8.0
+                / MB,
+            network_out_mbps: rate(now.machine.network_sent, before.machine.network_sent) * 8.0
+                / MB,
         };
         let mut samples = self.samples.lock().unwrap_or_else(|e| e.into_inner());
         if samples.len() as f64 >= HISTORY.as_secs_f64() / seconds {
@@ -121,7 +149,7 @@ fn percentile(cumulative: &[u64; FORWARD_BUCKETS.len() + 1], share: f64) -> Opti
     Some(FORWARD_BUCKETS[bucket.min(FORWARD_BUCKETS.len() - 1)])
 }
 
-fn totals(server: &Server) -> Totals {
+fn totals(server: &Server, machine: Reading) -> Totals {
     let media = server.hub.media().stats();
     Totals {
         voice_in: media.packets_in.load(Relaxed),
@@ -131,6 +159,7 @@ fn totals(server: &Server) -> Totals {
         relay_bytes: server.hub.relayed_bytes(),
         failed_logins: server.counters.failed_logins.load(Relaxed),
         forwarded: media.forward_histogram(),
+        machine,
     }
 }
 
@@ -219,6 +248,51 @@ pub fn prometheus(server: &Server) -> String {
     );
     add("kicks_total", "counter", "People removed from the server.", &load(&server.counters.kicks));
     add("bans_total", "counter", "Bans given.", &load(&server.counters.bans));
+
+    let machine = server.machine.read(false);
+    add(
+        "process_cpu_seconds_total",
+        "counter",
+        "Processor time used by the server, over all cores.",
+        &machine.cpu_seconds,
+    );
+    add(
+        "process_resident_memory_bytes",
+        "gauge",
+        "Memory held by the server's process.",
+        &machine.memory_bytes,
+    );
+    add("machine_cpu_cores", "gauge", "Logical processor cores of the machine.", &machine.cores);
+    add(
+        "machine_cpu_usage_ratio",
+        "gauge",
+        "Share of all cores of the machine that was busy between the last two samples of the history.",
+        &machine.machine_cpu.unwrap_or(0.0),
+    );
+    add(
+        "machine_memory_used_bytes",
+        "gauge",
+        "Memory in use on the machine.",
+        &machine.machine_memory_used,
+    );
+    add(
+        "machine_memory_total_bytes",
+        "gauge",
+        "Memory of the machine.",
+        &machine.machine_memory_total,
+    );
+    add(
+        "network_received_bytes_total",
+        "counter",
+        "Bytes received by the network adapters; in a container, by the container.",
+        &machine.network_received,
+    );
+    add(
+        "network_sent_bytes_total",
+        "counter",
+        "Bytes sent by the network adapters; in a container, by the container.",
+        &machine.network_sent,
+    );
     let seconds = |micros: u64| micros as f64 / 1e6;
     add(
         "voice_forward_seconds_max",

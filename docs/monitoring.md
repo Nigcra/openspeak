@@ -7,7 +7,10 @@ from. There are two ways to look at it.
 
 The overview shows the load of the last hour: who is connected, voice packets per second, how
 long the server needs to pass voice on, the bandwidth for screens and relayed files, lost voice
-packets and failed logins. The server keeps a sample every ten seconds in memory, for an hour;
+packets and failed logins. Below that come the processor (the server's share and the whole
+machine's), the memory of the server and of the machine, and the traffic of the network adapters.
+Inside Docker, the network is that of the server's container; elsewhere, everything the machine
+sends and receives, without the loopback and the bridges of containers. The server keeps a sample every ten seconds in memory, for an hour;
 after a restart it starts again. Every account that can log in to the web interface sees it.
 
 ## With Prometheus and Grafana
@@ -47,7 +50,7 @@ docker compose --profile monitoring up -d --build
 ```
 
 Grafana is then at <http://127.0.0.1:3000> on the server's machine, as user `admin`, with the
-dashboard "OpenSpeak" on its start page. From another computer, reach it through an SSH tunnel
+dashboard "OpenSpeak" on its start page. It shows every metric of the table below. From another computer, reach it through an SSH tunnel
 (`ssh -L 3000:127.0.0.1:3000 server`) rather than opening the port. Prometheus keeps 30 days.
 
 Both refuse to start while their setting is missing: Prometheus could not read the server
@@ -74,6 +77,10 @@ into any Grafana with a Prometheus data source.
 | `openspeak_failed_logins_total` | Wrong passwords and bot keys |
 | `openspeak_kicks_total`, `openspeak_bans_total` | Moderation |
 | `openspeak_uptime_seconds`, `openspeak_build_info{version}` | Since when, and which version |
+| `openspeak_process_cpu_seconds_total`, `openspeak_process_resident_memory_bytes` | Processor time and memory of the server's process |
+| `openspeak_machine_cpu_cores`, `openspeak_machine_cpu_usage_ratio` | Cores of the machine, and the share of them busy between the last two samples (0 to 1) |
+| `openspeak_machine_memory_used_bytes`, `_total_bytes` | Memory of the machine |
+| `openspeak_network_received_bytes_total`, `_sent_bytes_total` | Network adapters; in Docker, the container's |
 
 ## Alerts
 

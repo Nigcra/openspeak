@@ -120,6 +120,7 @@ pub struct Server {
     pub tls: Option<Arc<crate::tls::Tls>>,
     pub counters: Counters,
     pub history: History,
+    pub machine: crate::machine::Machine,
     password: Option<String>,
     store: Option<Store>,
     /// Held while the hub takes over a new state, so that an older one cannot win.
@@ -202,6 +203,7 @@ impl Server {
             tls: config.tls,
             counters: Counters::default(),
             history: History::new(config.stats_interval),
+            machine: crate::machine::Machine::new(),
             password: config.password,
             server_id: match &config.store {
                 Some(store) => store.server_id().to_owned(),

@@ -5,6 +5,7 @@ mod api;
 mod hub;
 mod icon;
 mod icon_search;
+mod machine;
 mod metrics;
 pub mod password;
 mod refusal;

@@ -313,6 +313,14 @@ test("the overview shows who is there", async ({ page }) => {
   await picture(page, "2-load");
   await connected.getByText("As a table").click();
   await expect(connected.getByRole("row").first()).toHaveText("TimePeopleBots");
+  // Processor, memory and network of the server and its machine.
+  const processor = page.getByRole("figure", { name: "Processor" });
+  await expect(processor.getByRole("listitem")).toHaveText(["Server", "Whole machine"]);
+  await expect(page.getByRole("figure", { name: "Memory of the server" }).getByRole("img"))
+    .toHaveAttribute("aria-label", /^Server: [\d,.]+ MB$/);
+  await expect(page.getByRole("figure", { name: "Network" }).getByRole("listitem"))
+    .toHaveText(["Received", "Sent"]);
+  await expect(page.getByText("Memory of the machine")).toBeVisible();
   await picture(page, "2-overview");
   guest.close();
   await expect(corner).toHaveCount(0);

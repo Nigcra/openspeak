@@ -131,6 +131,15 @@ export interface StatsSample {
   screen_kbps: number;
   relay_kbps: number;
   failed_logins: number;
+  /// Of the server's process, in percent of all cores.
+  cpu_percent: number;
+  /// Of the whole machine; null at first.
+  machine_cpu_percent: number | null;
+  memory_mb: number;
+  machine_memory_used_mb: number;
+  machine_memory_total_mb: number;
+  network_in_mbps: number;
+  network_out_mbps: number;
 }
 export interface Stats {
   /// Seconds between samples.

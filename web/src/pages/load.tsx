@@ -165,6 +165,8 @@ export function Load() {
   const interval = stats.data?.interval ?? 10;
   const lost = Math.round(total((s) => s.voice_lost_per_second * interval));
   const failed = total((s) => s.failed_logins);
+  const latest = samples[samples.length - 1];
+  const gigabytes = (mb: number) => number(mb / 1000, 1);
 
   return (
     <section className="load" aria-label={t("Load during the last hour")}>
@@ -178,6 +180,17 @@ export function Load() {
           <dt>{t("Failed logins")}</dt>
           <dd>{number(failed, 0)}</dd>
         </div>
+        {latest && latest.machine_memory_total_mb > 0 && (
+          <div title={t("In use by all programs on the server's machine.")}>
+            <dt>{t("Memory of the machine")}</dt>
+            <dd>
+              {t("{used} of {total} GB", {
+                used: gigabytes(latest.machine_memory_used_mb),
+                total: gigabytes(latest.machine_memory_total_mb),
+              })}
+            </dd>
+          </div>
+        )}
       </dl>
       <div className="charts">
         <LineChart
@@ -217,6 +230,35 @@ export function Load() {
           series={[
             { label: "Shared screens", color: "var(--series-1)", value: (s) => s.screen_kbps },
             { label: "Files through the relay", color: "var(--series-2)", value: (s) => s.relay_kbps },
+          ]}
+        />
+        <LineChart
+          title="Processor"
+          hint="share of all cores"
+          unit="%"
+          digits={1}
+          samples={samples}
+          series={[
+            { label: "Server", color: "var(--series-1)", value: (s) => s.cpu_percent },
+            { label: "Whole machine", color: "var(--series-2)", value: (s) => s.machine_cpu_percent },
+          ]}
+        />
+        <LineChart
+          title="Memory of the server"
+          unit="MB"
+          digits={0}
+          samples={samples}
+          series={[{ label: "Server", color: "var(--series-1)", value: (s) => s.memory_mb }]}
+        />
+        <LineChart
+          title="Network"
+          hint="of the machine; in Docker, of the container"
+          unit="Mbit/s"
+          digits={2}
+          samples={samples}
+          series={[
+            { label: "Received", color: "var(--series-1)", value: (s) => s.network_in_mbps },
+            { label: "Sent", color: "var(--series-2)", value: (s) => s.network_out_mbps },
           ]}
         />
       </div>

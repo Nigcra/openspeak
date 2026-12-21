@@ -101,6 +101,16 @@ const de = {
   Bandwidth: "Bandbreite",
   "Shared screens": "Geteilte Bildschirme",
   "Files through the relay": "Dateien über das Relay",
+  Processor: "Prozessor",
+  "share of all cores": "Anteil aller Kerne",
+  "Whole machine": "Ganzer Rechner",
+  "Memory of the server": "Arbeitsspeicher des Servers",
+  "Memory of the machine": "Arbeitsspeicher des Rechners",
+  "In use by all programs on the server's machine.":
+    "Von allen Programmen auf dem Rechner des Servers belegt.",
+  "{used} of {total} GB": "{used} von {total} GB",
+  Network: "Netzwerk",
+  "of the machine; in Docker, of the container": "des Rechners; unter Docker des Containers",
   // Bots
   "New bot": "Neuer Bot",
   "Key of {name}": "Schlüssel von {name}",
