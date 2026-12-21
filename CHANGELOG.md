@@ -3,6 +3,16 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.21
+
+- **Processor, memory and network in the web interface:** The overview of the web interface now
+  also shows, for the last hour, how busy the processor is (the server and the whole machine), how
+  much memory the server holds, and how much goes through the network. Memory of the machine is
+  shown above the charts. Only the server changes; clients stay as they are.
+- **Grafana shows everything:** The Grafana dashboard that comes with the server now has panels for
+  processor, memory and network, and shows every number the server measures, also those about
+  shared screens.
+
 ## 0.1.20
 
 - **Hear more people at once:** You now hear up to 12 people talking at the same time instead of 8.

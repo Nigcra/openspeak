@@ -13,6 +13,8 @@ The order puts technical risk first. Each step should leave something usable.
    wins, audit log, bans, permanent and temporary channels, HTTP API.
 5. **Administration** (done): web interface (React) on top of the HTTP API with the load of the
    last hour, Docker image, Prometheus metrics with a Grafana dashboard and example alerts.
+   In 0.1.21: processor, memory and network of the server and its machine, in the web interface
+   and in Grafana; the dashboard shows every metric (done).
 6. **Features**:
    - text messages in channels and between two people (done)
    - subchannels, which take over the permissions of the channel around them (done)
