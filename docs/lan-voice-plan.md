@@ -148,7 +148,8 @@ Der Reihe nach, nach jedem Teil neu messen:
   Adressen (neue ICE-Anfragen) alle fragen. Behebt auch die Flut aus 3.3.
 - c) Mehrere Pakete mit einem Systemaufruf senden (`sendmmsg` unter Linux).
 - d) Erst wenn das alles nicht reicht: die Verbindungen auf mehrere Threads verteilen. Das ist ein
-  großer Umbau und nur nötig, wenn ein Kern für 100 Leute nicht reicht.
+  großer Umbau und nur nötig, wenn ein Kern für 100 Leute nicht reicht. *(Erledigt am 21.12.2026,
+  siehe „Ergebnisse“.)*
 
 Fertig, wenn: die Ziele aus Schritt 2 erreicht sind.
 
@@ -235,3 +236,9 @@ Schritt 1 und 2 können sofort beginnen. 3 und 4 hängen von den Messungen aus 2
 statt 36 % eines Kerns. 60 Leute in einem Channel mit 8 Sprechern gehen jetzt ohne Verlust (vorher
 p99 73 ms), 100 in einem Channel mit 8 Sprechern bleiben zu viel für einen Kern (12,5 % Verlust statt
 37 %). Was jetzt noch hilft, ist Schritt 3d: mehrere Kerne.
+
+**21.12.2026, nach Schritt 3d:** Die Sitzungen sind auf einen Teil je Kern verteilt (höchstens 8).
+100 Leute in einem Channel mit 8 Sprechern gehen jetzt ohne Verlust, p99 9,4 ms bei 1,4 von 4
+Kernen. Im Hauptszenario halbiert sich die Verzögerung (p99 2,3 statt 4,2 ms); die CPU-Summe steigt
+dafür von 30 auf 45 % eines Kerns. **Schritt 3 ist damit abgeschlossen.** Als Nächstes Schritt 4
+(Vorrang) und, wenn gewünscht, eine Messung mit mehr Slots je Hörer (`--slots 12` und `16`).

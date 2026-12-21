@@ -1,11 +1,18 @@
+//! One shard of the media plane: some of the WebRTC sessions, on a core of its own.
+//!
+//! What a session sends is checked by its shard: rate, size, rights, whispering. The shard then
+//! decides who may hear it and passes it to every shard, itself included, and each puts it out
+//! to its own listeners. Every shard knows every route, but who may hear a packet is decided once,
+//! when it is spoken, so that moving to another channel at the same moment leaks nothing.
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use openspeak_protocol::{
-    CAMERA, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId,
+    CAMERA, ChannelId, H264_PAYLOAD_TYPE, MAX_VIEWS, OPUS_PAYLOAD_TYPE, SCREEN_SOUND, SessionId,
     VP9_PAYLOAD_TYPE, WHISPERED,
 };
 use str0m::change::SdpOffer;
@@ -14,14 +21,15 @@ use str0m::net::{Protocol, Receive};
 use str0m::rtp::{RtpPacket, RtpWrite};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
-use tracing::{debug, info, warn};
+use tokio::sync::{mpsc, oneshot};
+use tracing::{debug, info};
 
 use crate::bots::BotSound;
+use crate::dispatch::Directory;
 use crate::outbox::Outbox;
 use crate::slots::{SlotMap, SourceId, Stretches, screen_sound_of, voice_of};
 use crate::view::{View, starts_keyframe};
-use crate::{Command, MediaError, MediaEvent, MediaStats, Route};
+use crate::{MediaError, MediaEvent, MediaStats, Route, Whisper};
 
 /// Upper bound on receive streams a client may negotiate.
 const MAX_SLOTS: usize = 32;
@@ -36,17 +44,87 @@ const MAX_VIDEO_PAYLOAD: usize = 1300;
 const PACKET_OVERHEAD: usize = 50;
 /// Keyframes are expensive, and one is enough for all who need it.
 const KEYFRAME_INTERVAL: Duration = Duration::from_secs(1);
+/// How often a shard asks the others for a keyframe of the same screen.
+const KEYFRAME_ASK_INTERVAL: Duration = Duration::from_millis(250);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Webcams need less than screens; this is their limit unless the screen's is lower.
 const MAX_CAMERA_KBPS: u32 = 2500;
+/// Pieces of work handled in one turn before what they caused is sent.
+const WORK_PER_TURN: usize = 64;
 
-pub struct Engine {
-    socket: UdpSocket,
+/// Changes from the control plane, in the order they were made.
+pub enum ShardCommand {
+    Connect { session: SessionId, sdp: String, reply: oneshot::Sender<Result<String, MediaError>> },
+    SetRoute { session: SessionId, route: Arc<Route> },
+    Disconnect { session: SessionId },
+    BotSound { session: SessionId, payload: Vec<u8> },
+}
+
+/// Everything else a shard is given.
+pub enum Work {
+    /// From a session of this shard.
+    Datagram(Vec<u8>, SocketAddr),
+    Sound(Arc<Sound>),
+    Picture(Arc<Picture>),
+    /// Somebody wants a keyframe of this screen or webcam ([`CAMERA`]).
+    Keyframe(SessionId),
+}
+
+/// Who may hear a packet of sound, decided when it was spoken.
+pub enum Audience {
+    Channel(ChannelId),
+    Whisper(Whisper),
+    /// Those who watch the screen of the sender and want to hear it.
+    Watchers,
+}
+
+/// A packet of voice or of the sound of a screen, checked and ready to be passed on.
+pub struct Sound {
+    from: SessionId,
+    source: SourceId,
+    audience: Audience,
+    /// CSRCs for the listeners.
+    sources: Vec<u32>,
+    stretch: u64,
+    seq: u64,
+    timestamp: u32,
+    marker: bool,
+    payload: Arc<[u8]>,
+    received: Instant,
+    /// Shards that have not yet sent their copies; the last one counts the time it took.
+    pending: AtomicUsize,
+}
+
+/// A packet of a screen or a webcam, checked and ready to be passed on.
+pub struct Picture {
+    /// The session, with [`CAMERA`] for its webcam.
+    sharer: SessionId,
+    channel: ChannelId,
+    payload_type: u8,
+    seq: u64,
+    timestamp: u32,
+    marker: bool,
+    keyframe_start: bool,
+    payload: Arc<[u8]>,
+    received: Instant,
+}
+
+/// How a shard reaches all shards.
+pub struct Peers {
+    pub work: Vec<mpsc::UnboundedSender<Work>>,
+}
+
+pub struct Shard {
+    index: usize,
+    socket: Arc<UdpSocket>,
     advertised: SocketAddr,
     max_screen_kbps: u32,
+    directory: Arc<Directory>,
+    shards: Peers,
     peers: HashMap<SessionId, Peer>,
-    /// Kept apart from `peers`: a route may be set before media connects.
-    routes: HashMap<SessionId, Route>,
+    /// Of every session, not only those of this shard. Kept apart from `peers`: a route may be
+    /// set before media connects.
+    routes: HashMap<SessionId, Arc<Route>>,
     /// Bots that send sound over their WebSocket instead of WebRTC.
     bots: HashMap<SessionId, BotSound>,
     events: mpsc::UnboundedSender<MediaEvent>,
@@ -57,16 +135,17 @@ pub struct Engine {
     dirty: Vec<SessionId>,
     /// Who sent from where, so that a datagram need not be offered to every session.
     by_address: HashMap<SocketAddr, SessionId>,
-    /// When the voice packets passed on in this turn arrived.
-    forwarded: Vec<Instant>,
+    /// Sound passed on in this turn, to count how long it took once it is sent.
+    forwarded: Vec<Arc<Sound>>,
+    /// When this shard last asked for a keyframe of each screen.
+    keyframes_asked: HashMap<SessionId, Instant>,
 }
-
-/// Datagrams handled in one turn of the loop before what they caused is sent.
-const DATAGRAMS_PER_TURN: usize = 64;
 
 struct Peer {
     rtc: Rtc,
-    /// Listed in [`Engine::dirty`].
+    /// The ICE user name of the answer, which new paths of the client ask for.
+    ufrag: Option<String>,
+    /// Listed in [`Shard::dirty`].
     dirty: bool,
     slots: SlotMap,
     slot_mids: Vec<Mid>,
@@ -183,18 +262,37 @@ impl RateLimiter {
     }
 }
 
-impl Engine {
-    pub fn new(
-        socket: UdpSocket,
-        advertised: SocketAddr,
-        max_screen_kbps: u32,
-        events: mpsc::UnboundedSender<MediaEvent>,
-        stats: Arc<MediaStats>,
-    ) -> Self {
-        Self {
+/// What every shard is started with.
+pub struct ShardSetup {
+    pub index: usize,
+    pub socket: Arc<UdpSocket>,
+    pub advertised: SocketAddr,
+    pub max_screen_kbps: u32,
+    pub directory: Arc<Directory>,
+    pub shards: Peers,
+    pub events: mpsc::UnboundedSender<MediaEvent>,
+    pub stats: Arc<MediaStats>,
+}
+
+impl Shard {
+    pub fn new(setup: ShardSetup) -> Self {
+        let ShardSetup {
+            index,
             socket,
             advertised,
             max_screen_kbps,
+            directory,
+            shards,
+            events,
+            stats,
+        } = setup;
+        Self {
+            index,
+            socket,
+            advertised,
+            max_screen_kbps,
+            directory,
+            shards,
             peers: HashMap::new(),
             routes: HashMap::new(),
             bots: HashMap::new(),
@@ -204,11 +302,15 @@ impl Engine {
             dirty: Vec::new(),
             by_address: HashMap::new(),
             forwarded: Vec::new(),
+            keyframes_asked: HashMap::new(),
         }
     }
 
-    pub async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
-        let mut buf = vec![0u8; 2048];
+    pub async fn run(
+        mut self,
+        mut commands: mpsc::UnboundedReceiver<ShardCommand>,
+        mut work: mpsc::UnboundedReceiver<Work>,
+    ) {
         loop {
             let wake_at = self
                 .peers
@@ -225,34 +327,34 @@ impl Engine {
                     Some(command) => self.handle_command(command),
                     None => return,
                 },
-                received = self.socket.recv_from(&mut buf) => match received {
-                    Ok((len, source)) => {
-                        self.handle_datagram(&buf[..len], source);
-                        // Whatever else has arrived, so that each listener is driven and the
-                        // datagrams are sent once for all of it.
-                        for _ in 1..DATAGRAMS_PER_TURN {
-                            match self.socket.try_recv_from(&mut buf) {
-                                Ok((len, source)) => self.handle_datagram(&buf[..len], source),
-                                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
-                                Err(_) => break,
-                            }
+                item = work.recv() => {
+                    let Some(item) = item else { return };
+                    self.handle_work(item);
+                    for _ in 1..WORK_PER_TURN {
+                        match work.try_recv() {
+                            Ok(item) => self.handle_work(item),
+                            Err(_) => break,
                         }
                     }
-                    // Windows reports an ICMP "port unreachable" of an earlier
-                    // send here. It says nothing about the socket itself.
-                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
-                    Err(e) => {
-                        warn!("reading from the media socket failed: {e}");
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                },
+                }
                 () = tokio::time::sleep_until(wake_at.into()) => self.handle_timeouts(),
             }
             self.drive_dirty();
             self.outbox.send(&self.socket).await;
-            for received in self.forwarded.drain(..) {
-                self.stats.forwarded(received.elapsed().as_micros() as u64);
+            for sound in self.forwarded.drain(..) {
+                if sound.pending.fetch_sub(1, Relaxed) == 1 {
+                    self.stats.forwarded(sound.received.elapsed().as_micros() as u64);
+                }
             }
+        }
+    }
+
+    fn handle_work(&mut self, item: Work) {
+        match item {
+            Work::Datagram(data, source) => self.handle_datagram(&data, source),
+            Work::Sound(sound) => self.play(sound),
+            Work::Picture(picture) => self.show(&picture),
+            Work::Keyframe(sharer) => self.request_keyframe(sharer, Instant::now()),
         }
     }
 
@@ -275,22 +377,26 @@ impl Engine {
         }
     }
 
-    fn handle_command(&mut self, command: Command) {
+    fn handle_command(&mut self, command: ShardCommand) {
         match command {
-            Command::Connect { session, sdp, reply } => {
+            ShardCommand::Connect { session, sdp, reply } => {
                 let result = self.connect(session, &sdp);
                 let accepted = result.is_ok();
+                if !self.peers.contains_key(&session) {
+                    // Given to this shard for nothing.
+                    self.directory.remove_session(session, None, &[]);
+                }
                 let _ = reply.send(result);
                 if accepted {
                     self.drive(session, Instant::now());
                 }
             }
-            Command::SetRoute { session, route } => {
+            ShardCommand::SetRoute { session, route } => {
                 let watching = route.watching.clone();
                 let limit = self.screen_kbps_of(&route);
                 let before = self.routes.insert(session, route);
                 let old_limit = before.as_ref().map(|r| self.screen_kbps_of(r));
-                let before = before.map(|r| r.watching).unwrap_or_default();
+                let before = before.map(|r| r.watching.clone()).unwrap_or_default();
                 if old_limit != Some(limit)
                     && let Some(peer) = self.peers.get_mut(&session)
                 {
@@ -301,13 +407,14 @@ impl Engine {
                     if let Some(peer) = self.peers.get_mut(&session) {
                         peer.forget_views(&watching);
                     }
-                    // Each new one has to begin with a keyframe.
+                    // Each new one has to begin with a keyframe. Every shard hears of the
+                    // route; the one with the sharer asks for it.
                     for sharer in watching.iter().filter(|s| !before.contains(s)) {
                         self.request_keyframe(*sharer, Instant::now());
                     }
                 }
             }
-            Command::BotSound { session, payload } => {
+            ShardCommand::BotSound { session, payload } => {
                 self.stats.packets_in.fetch_add(1, Relaxed);
                 let now = Instant::now();
                 if !self.bots.entry(session).or_default().push(payload, now) {
@@ -315,11 +422,12 @@ impl Engine {
                 }
                 self.play_bots(now);
             }
-            Command::Disconnect { session } => {
-                self.by_address.retain(|_, s| *s != session);
+            ShardCommand::Disconnect { session } => {
                 self.routes.remove(&session);
                 self.bots.remove(&session);
-                if let Some(mut peer) = self.peers.remove(&session) {
+                self.keyframes_asked.remove(&session);
+                self.keyframes_asked.remove(&(session | CAMERA));
+                if let Some(mut peer) = self.remove_peer(session) {
                     // Best effort goodbye; the client also sees the WebSocket close.
                     if peer.rtc.close().is_ok() {
                         let _ = drive_peer(&mut peer, &mut self.outbox, Instant::now());
@@ -358,7 +466,12 @@ impl Engine {
         let mut rtc = config.build(now);
         let candidate = Candidate::host(self.advertised, "udp").map_err(|e| invalid(&e))?;
         rtc.add_local_candidate(candidate);
-        let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| invalid(&e))?;
+        let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| invalid(&e))?.to_sdp_string();
+        let ufrag =
+            answer.lines().find_map(|l| l.trim().strip_prefix("a=ice-ufrag:")).map(str::to_owned);
+        if let Some(ufrag) = &ufrag {
+            self.directory.add_ufrag(self.index, ufrag.clone());
+        }
 
         let limit =
             self.routes.get(&session).map_or(self.max_screen_kbps, |r| self.screen_kbps_of(r));
@@ -366,6 +479,7 @@ impl Engine {
             session,
             Peer {
                 rtc,
+                ufrag,
                 dirty: false,
                 slots: SlotMap::default(),
                 slot_mids: Vec::new(),
@@ -387,7 +501,7 @@ impl Engine {
                 sound_stretches: Stretches::default(),
             },
         );
-        Ok(answer.to_sdp_string())
+        Ok(answer)
     }
 
     fn handle_datagram(&mut self, data: &[u8], source: SocketAddr) {
@@ -409,6 +523,7 @@ impl Engine {
                     return;
                 };
                 self.by_address.insert(source, session);
+                self.directory.add_address(self.index, source);
                 session
             }
         };
@@ -449,16 +564,16 @@ impl Engine {
         for (screen_sound, camera, packet) in packets {
             if is_video(*packet.header.payload_type) {
                 let source = if camera { session | CAMERA } else { session };
-                self.forward_video(source, &packet, now);
+                self.forward_video(source, packet, now);
             } else if screen_sound {
-                self.forward_screen_sound(session, &packet, now);
+                self.forward_screen_sound(session, packet, now);
             } else {
-                self.forward(session, &packet, now);
+                self.forward(session, packet, now);
             }
         }
     }
 
-    fn forward(&mut self, speaker: SessionId, packet: &RtpPacket, received: Instant) {
+    fn forward(&mut self, speaker: SessionId, packet: RtpPacket, received: Instant) {
         self.stats.packets_in.fetch_add(1, Relaxed);
         let Some(peer) = self.peers.get_mut(&speaker) else { return };
         if *packet.header.payload_type != OPUS_PAYLOAD_TYPE
@@ -478,7 +593,7 @@ impl Engine {
             seq: *packet.seq_no,
             timestamp: header.timestamp,
             marker: header.marker,
-            payload: &packet.payload,
+            payload: packet.payload,
         };
         self.deliver(speaker, voice, received);
     }
@@ -499,51 +614,47 @@ impl Engine {
                     seq: packet.seq,
                     timestamp: packet.timestamp,
                     marker: false,
-                    payload: &packet.payload,
+                    payload: packet.payload.into(),
                 };
                 self.deliver(bot, voice, now);
             }
         }
     }
 
-    /// Passes voice on to everybody who may hear it.
-    fn deliver(&mut self, speaker: SessionId, voice: Voice<'_>, received: Instant) {
+    /// Decides who may hear voice, then lets every shard pass it on.
+    fn deliver(&mut self, speaker: SessionId, voice: Voice, received: Instant) {
         let Voice { whisper_id, stretch, seq, timestamp, marker, payload } = voice;
         let Some(from) = self.routes.get(&speaker) else { return };
         // A whisper that is unknown or not allowed is heard by nobody.
-        let whisper = match whisper_id {
+        let audience = match whisper_id {
             Some(id) => match from.whisper.as_ref().filter(|w| w.id == id) {
-                Some(whisper) => Some(whisper),
+                Some(whisper) => Audience::Whisper(whisper.clone()),
                 None => return,
             },
-            None if from.may_speak => None,
+            None if from.may_speak => Audience::Channel(from.channel),
             None => return,
         };
-        let sources = [speaker, WHISPERED];
-        let sources = if whisper.is_some() { &sources[..] } else { &sources[..1] };
-        let listeners: Vec<_> = self
-            .routes
-            .iter()
-            .filter(|&(&listener, r)| {
-                listener != speaker
-                    && r.may_hear
-                    && match whisper {
-                        Some(w) => {
-                            w.sessions.contains(&listener) || w.channels.contains(&r.channel)
-                        }
-                        None => r.channel == from.channel,
-                    }
-            })
-            .map(|(&listener, _)| listener)
-            .collect();
-        let voice = Voice { whisper_id, stretch, seq, timestamp, marker, payload };
-        self.send_audio(&listeners, voice_of(speaker), &voice, sources, received);
-        // Counted once its copies have been sent, at the end of the turn.
-        self.forwarded.push(received);
+        let sources = match audience {
+            Audience::Whisper(_) => vec![speaker, WHISPERED],
+            _ => vec![speaker],
+        };
+        self.spread(Sound {
+            from: speaker,
+            source: voice_of(speaker),
+            audience,
+            sources,
+            stretch,
+            seq,
+            timestamp,
+            marker,
+            payload,
+            received,
+            pending: AtomicUsize::new(0),
+        });
     }
 
     /// The sound of a shared screen, for those who watch it and want to hear it.
-    fn forward_screen_sound(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
+    fn forward_screen_sound(&mut self, sharer: SessionId, packet: RtpPacket, received: Instant) {
         let size = packet.payload.len();
         self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
         let Some(peer) = self.peers.get_mut(&sharer) else { return };
@@ -560,48 +671,61 @@ impl Engine {
             return;
         }
         let Some(stretch) = peer.sound_stretches.enter(None, *packet.seq_no) else { return };
-        let listeners: Vec<_> = self
-            .routes
-            .iter()
-            .filter(|&(&l, r)| l != sharer && r.hear_screens && r.watching.contains(&sharer))
-            .map(|(&l, _)| l)
-            .collect();
-        let voice = Voice {
-            whisper_id: None,
+        self.spread(Sound {
+            from: sharer,
+            source: screen_sound_of(sharer),
+            audience: Audience::Watchers,
+            sources: vec![sharer, SCREEN_SOUND],
             stretch,
             seq: *packet.seq_no,
             timestamp: packet.header.timestamp,
             marker: packet.header.marker,
-            payload: &packet.payload,
-        };
-        let sent = self.send_audio(
-            &listeners,
-            screen_sound_of(sharer),
-            &voice,
-            &[sharer, SCREEN_SOUND],
+            payload: packet.payload,
             received,
-        );
-        self.stats.screen_bytes_out.fetch_add((size * sent) as u64, Relaxed);
+            pending: AtomicUsize::new(0),
+        });
     }
 
-    /// Sends a packet of sound to each of `listeners` that is connected, in a slot of
-    /// their own for `source`. Returns to how many.
-    fn send_audio(
-        &mut self,
-        listeners: &[SessionId],
-        source: SourceId,
-        voice: &Voice<'_>,
-        sources: &[u32],
-        received: Instant,
-    ) -> usize {
-        let Voice { stretch, seq, timestamp, marker, payload, .. } = *voice;
+    /// Gives sound to every shard, this one first.
+    fn spread(&mut self, mut sound: Sound) {
+        *sound.pending.get_mut() = self.shards.work.len();
+        let sound = Arc::new(sound);
+        for (i, shard) in self.shards.work.iter().enumerate() {
+            if i != self.index {
+                let _ = shard.send(Work::Sound(sound.clone()));
+            }
+        }
+        self.play(sound);
+    }
+
+    /// Puts sound out to the listeners of this shard that may hear it.
+    fn play(&mut self, sound: Arc<Sound>) {
+        let screen = matches!(sound.audience, Audience::Watchers);
         let mut sent = 0;
-        for listener in listeners {
-            let Some(peer) = self.peers.get_mut(listener) else { continue };
-            if !peer.connected {
+        for (&listener, peer) in &mut self.peers {
+            if listener == sound.from || !peer.connected {
                 continue;
             }
-            let Some(out) = peer.slots.rewrite(source, stretch, seq, timestamp, received) else {
+            let Some(route) = self.routes.get(&listener) else { continue };
+            let hears = match &sound.audience {
+                Audience::Channel(channel) => route.may_hear && route.channel == *channel,
+                Audience::Whisper(w) => {
+                    route.may_hear
+                        && (w.sessions.contains(&listener) || w.channels.contains(&route.channel))
+                }
+                Audience::Watchers => route.hear_screens && route.watching.contains(&sound.from),
+            };
+            if !hears {
+                continue;
+            }
+            let rewritten = peer.slots.rewrite(
+                sound.source,
+                sound.stretch,
+                sound.seq,
+                sound.timestamp,
+                sound.received,
+            );
+            let Some(out) = rewritten else {
                 self.stats.packets_no_slot.fetch_add(1, Relaxed);
                 continue;
             };
@@ -614,24 +738,29 @@ impl Engine {
                     OPUS_PAYLOAD_TYPE.into(),
                     out.seq.into(),
                     out.timestamp,
-                    received,
-                    payload.to_vec(),
+                    sound.received,
+                    sound.payload.clone(),
                 )
-                .marker(marker || out.restarted)
-                .csrc(sources),
+                .marker(sound.marker || out.restarted)
+                .csrc(&sound.sources),
             );
             self.stats.packets_out.fetch_add(1, Relaxed);
             sent += 1;
             if !peer.dirty {
                 peer.dirty = true;
-                self.dirty.push(*listener);
+                self.dirty.push(listener);
             }
         }
-        sent
+        if screen {
+            self.stats.screen_bytes_out.fetch_add((sound.payload.len() * sent) as u64, Relaxed);
+        } else {
+            // Counted once its copies have been sent, at the end of the turn.
+            self.forwarded.push(sound);
+        }
     }
 
     /// `sharer` is the session, or with [`CAMERA`] its webcam.
-    fn forward_video(&mut self, sharer: SessionId, packet: &RtpPacket, received: Instant) {
+    fn forward_video(&mut self, sharer: SessionId, packet: RtpPacket, received: Instant) {
         let size = packet.payload.len();
         self.stats.screen_bytes_in.fetch_add(size as u64, Relaxed);
         let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
@@ -644,15 +773,37 @@ impl Engine {
             self.stats.screen_packets_rejected.fetch_add(1, Relaxed);
             return;
         }
-        let shown = |r: &&Route| if camera { r.camera } else { r.sharing };
+        let shown = |r: &&Arc<Route>| if camera { r.camera } else { r.sharing };
         let Some(from) = self.routes.get(&owner).filter(shown) else { return };
-
         let payload_type = *packet.header.payload_type;
-        let keyframe_start = starts_keyframe(payload_type, &packet.payload);
+        let picture = Arc::new(Picture {
+            sharer,
+            channel: from.channel,
+            payload_type,
+            seq: *packet.seq_no,
+            timestamp: packet.header.timestamp,
+            marker: packet.header.marker,
+            keyframe_start: starts_keyframe(payload_type, &packet.payload),
+            payload: packet.payload,
+            received,
+        });
+        for (i, shard) in self.shards.work.iter().enumerate() {
+            if i != self.index {
+                let _ = shard.send(Work::Picture(picture.clone()));
+            }
+        }
+        self.show(&picture);
+    }
+
+    /// Puts a picture out to the viewers of this shard.
+    fn show(&mut self, picture: &Picture) {
+        let sharer = picture.sharer;
+        let owner = sharer & !CAMERA;
+        let size = picture.payload.len();
         let mut waiting = false;
         for (&viewer, peer) in &mut self.peers {
             let Some(route) = self.routes.get(&viewer).filter(|r| {
-                viewer != owner && r.watching.contains(&sharer) && r.channel == from.channel
+                viewer != owner && r.watching.contains(&sharer) && r.channel == picture.channel
             }) else {
                 continue;
             };
@@ -660,7 +811,7 @@ impl Engine {
                 continue;
             }
             let Some(view) = peer.view_for(sharer, &route.watching) else { continue };
-            let seq = view.rewrite(sharer, *packet.seq_no, keyframe_start);
+            let seq = view.rewrite(sharer, picture.seq, picture.keyframe_start);
             waiting |= view.waiting();
             let Some(seq) = seq else { continue };
             let Some(mid) = peer.views.iter().find(|v| v.sharer == Some(sharer)).map(|v| v.mid)
@@ -671,13 +822,13 @@ impl Engine {
             let Some(stream) = api.stream_tx_by_mid(mid, None) else { continue };
             stream.write_rtp(
                 RtpWrite::new(
-                    payload_type.into(),
+                    picture.payload_type.into(),
                     seq.into(),
-                    packet.header.timestamp,
-                    received,
-                    packet.payload.clone(),
+                    picture.timestamp,
+                    picture.received,
+                    picture.payload.clone(),
                 )
-                .marker(packet.header.marker)
+                .marker(picture.marker)
                 .nackable(true)
                 .csrc(&[sharer]),
             );
@@ -688,12 +839,30 @@ impl Engine {
             }
         }
         if waiting {
-            self.request_keyframe(sharer, received);
+            self.ask_for_keyframe(sharer, picture.received);
         }
     }
 
-    /// Does nothing if one was requested recently. Whoever still needs one asks again with
-    /// the next packet.
+    /// Gets a keyframe requested by whichever shard has the sharer, not too often.
+    fn ask_for_keyframe(&mut self, sharer: SessionId, now: Instant) {
+        if self.peers.contains_key(&(sharer & !CAMERA)) {
+            self.request_keyframe(sharer, now);
+            return;
+        }
+        let recently = |at: &Instant| now.saturating_duration_since(*at) < KEYFRAME_ASK_INTERVAL;
+        if self.keyframes_asked.get(&sharer).is_some_and(recently) {
+            return;
+        }
+        self.keyframes_asked.insert(sharer, now);
+        for (i, shard) in self.shards.work.iter().enumerate() {
+            if i != self.index {
+                let _ = shard.send(Work::Keyframe(sharer));
+            }
+        }
+    }
+
+    /// Does nothing if one was requested recently, or if the sharer is not in this shard.
+    /// Whoever still needs one asks again with the next packet.
     fn request_keyframe(&mut self, sharer: SessionId, now: Instant) {
         let (owner, camera) = (sharer & !CAMERA, sharer & CAMERA != 0);
         let Some(peer) = self.peers.get_mut(&owner) else { return };
@@ -716,9 +885,20 @@ impl Engine {
         }
     }
 
+    /// Takes a session out of this shard and the directory.
+    fn remove_peer(&mut self, session: SessionId) -> Option<Peer> {
+        let peer = self.peers.remove(&session)?;
+        let addresses: Vec<_> =
+            self.by_address.iter().filter(|(_, s)| **s == session).map(|(a, _)| *a).collect();
+        for address in &addresses {
+            self.by_address.remove(address);
+        }
+        self.directory.remove_session(session, peer.ufrag.as_deref(), &addresses);
+        Some(peer)
+    }
+
     fn lose(&mut self, session: SessionId) {
-        self.by_address.retain(|_, s| *s != session);
-        if self.peers.remove(&session).is_some() {
+        if self.remove_peer(session).is_some() {
             info!(session, "media connection lost");
             let _ = self.events.send(MediaEvent::Lost(session));
         }
@@ -737,14 +917,13 @@ fn is_video(payload_type: u8) -> bool {
 }
 
 /// A packet of voice, from a client or a bot.
-#[derive(Clone, Copy)]
-struct Voice<'a> {
+struct Voice {
     whisper_id: Option<u32>,
     stretch: u64,
     seq: u64,
     timestamp: u32,
     marker: bool,
-    payload: &'a [u8],
+    payload: Arc<[u8]>,
 }
 
 struct Lost;

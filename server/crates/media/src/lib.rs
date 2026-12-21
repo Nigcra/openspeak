@@ -1,6 +1,7 @@
-//! The media plane. A single task owns the UDP socket and every WebRTC session;
-//! the control plane talks to it through [`MediaHandle`]. It handles what has arrived, then
-//! sends what that caused in one go.
+//! The media plane. The control plane talks to it through [`MediaHandle`]. One task reads the
+//! UDP socket and hands each datagram to the shard of its session; there is a shard for each
+//! core, up to [`MAX_SHARDS`]. A shard handles what has arrived, then sends what that caused in
+//! one go.
 //!
 //! Audio and video are forwarded without decoding. A packet only ever reaches sessions whose
 //! [`Route`] is in the speaker's channel, or those it is whispered to. A session
@@ -10,6 +11,7 @@
 //! than the voice, and then the wrong people would hear it.
 
 mod bots;
+mod dispatch;
 mod engine;
 mod outbox;
 mod slots;
@@ -121,6 +123,9 @@ enum Command {
     BotSound { session: SessionId, payload: Vec<u8> },
 }
 
+/// More shards than this help little: each passes every packet of sound on to all others.
+pub const MAX_SHARDS: usize = 8;
+
 #[derive(Clone)]
 pub struct MediaHandle {
     commands: mpsc::UnboundedSender<Command>,
@@ -136,12 +141,44 @@ impl MediaHandle {
         advertised: SocketAddr,
         max_screen_kbps: u32,
     ) -> (Self, mpsc::UnboundedReceiver<MediaEvent>) {
+        let shards =
+            std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, MAX_SHARDS);
+        Self::start_shards(socket, advertised, max_screen_kbps, shards)
+    }
+
+    fn start_shards(
+        socket: UdpSocket,
+        advertised: SocketAddr,
+        max_screen_kbps: u32,
+        shards: usize,
+    ) -> (Self, mpsc::UnboundedReceiver<MediaEvent>) {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = mpsc::unbounded_channel();
         let stats = Arc::new(MediaStats::default());
-        let engine =
-            engine::Engine::new(socket, advertised, max_screen_kbps, event_tx, stats.clone());
-        tokio::spawn(engine.run(command_rx));
+        let socket = Arc::new(socket);
+        let directory = Arc::new(dispatch::Directory::new(shards));
+        let channels: Vec<_> =
+            (0..shards).map(|_| (mpsc::unbounded_channel(), mpsc::unbounded_channel())).collect();
+        let work: Vec<_> = channels.iter().map(|(_, (work, _))| work.clone()).collect();
+        let mut inboxes = Vec::with_capacity(shards);
+        for (index, ((command_tx, command_rx), (work_tx, work_rx))) in
+            channels.into_iter().enumerate()
+        {
+            let shard = engine::Shard::new(engine::ShardSetup {
+                index,
+                socket: socket.clone(),
+                advertised,
+                max_screen_kbps,
+                directory: directory.clone(),
+                shards: engine::Peers { work: work.clone() },
+                events: event_tx.clone(),
+                stats: stats.clone(),
+            });
+            tokio::spawn(shard.run(command_rx, work_rx));
+            inboxes.push(dispatch::ShardInbox { commands: command_tx, work: work_tx });
+        }
+        let dispatcher = dispatch::Dispatcher { socket, directory, shards: inboxes };
+        tokio::spawn(dispatcher.run(command_rx));
         (Self { commands, stats }, events)
     }
 

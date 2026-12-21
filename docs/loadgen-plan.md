@@ -261,6 +261,32 @@ abgearbeitet, bis zu 64 Datagramme pro Durchgang gelesen, alles Ausgehende unter
 - RAM stieg während der Läufe von 49 auf 80 MiB, im ersten Lauf ohne Änderung ebenso (47 → 64 MiB).
   Ob das wächst oder sich einpendelt, zeigt erst der Dauerlauf H.
 
+### 21.12.2026, nach Schritt 3d (mehrere Kerne), Debian-Testserver
+
+Probeweise eingesetzter Build: Ein Task liest den UDP-Socket und gibt jedes Datagramm an den Teil
+(„Shard“) weiter, dem die Sitzung gehört; je Kern ein Teil, hier 4. Der Teil des Sprechers prüft das
+Paket und legt fest, wer es hören darf; jeder Teil schickt es dann an seine eigenen Hörer. Je Szenario
+2 Minuten, danach lief wieder 0.1.19.
+
+| Szenario | Clients | 3a–c Median / p99 | 3d Median / p99 | 3a–c CPU | 3d CPU | fehlt 3d |
+|---|---|---|---|---|---|---|
+| B LAN-Party | 100 | 1,3 / 4,2 ms | 0,7 / 2,3 ms | 30 % | 45 % | 0 % |
+| C Gruppenwechsel | 100 | 1,2 / 4,1 ms | 0,7 / 2,3 ms | 30 % | 47 % | 0 % |
+| D2 12 gleichzeitig | 100 | 1,8 / 4,8 ms | 0,8 / 2,8 ms | 30 % | 48 % | 29,8 % (Slots) |
+| E1 Ansage | 100 | 2,8 / 5,3 ms | 1,6 / 3,3 ms | 22 % | 31 % | 0 % |
+| E2 alle in einem, 8 Sprecher | 60 | 3,7 / 12,4 ms | 1,5 / 5,4 ms | 67 % | 93 % | 0 % |
+| **E2 alle in einem, 8 Sprecher** | **100** | 73 / 114 ms, 12,5 % fehlen | **2,3 / 9,4 ms** | 141 % | **142 %** | **0 %**, niemand raus |
+
+- **100 Leute in einem Channel mit 8 Sprechern gehen jetzt ohne Verlust** (47 500 Kopien/s). Ein
+  zweiter Lauf ergab dasselbe (2,0 / 9,9 ms, 151 % CPU). Damit sind die Ziele aus Schritt 2 erreicht.
+- Die Verzögerung ist überall etwa halb so groß, weil die Teile gleichzeitig arbeiten.
+- Die CPU-Summe steigt um gut ein Drittel: Jedes Paket geht an alle Teile, und das Weiterreichen
+  zwischen den Threads kostet. Auf einem Rechner mit mehreren Kernen ist das gut angelegt.
+- Kein Leck, keine falsche Quelle, keine doppelten Pakete; UDP-Fehler im Kernel 0. Gegenprobe lokal:
+  Mit absichtlich eingebautem Fehler (jeder hört jeden Channel) meldete der Generator 38 873
+  Pakete aus der falschen Gruppe.
+- RAM blieb bei 49–61 MiB.
+
 Nebenbei gefunden: Die Regel in `.gitattributes`, die Migrationen mit LF auscheckt, erfasste die
 Unterordner `sqlite/` und `postgres/` nicht. Unter Windows bekamen sie CRLF, und ein dort gebauter
 Server hätte andere Prüfsummen als das Linux-Image, sodass jeder die Datenbank des anderen ablehnt.
