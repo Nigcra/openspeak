@@ -15,9 +15,9 @@ shows the part about its new version under “What is new?”.
   graphics card, the processor may manage fewer pictures per second at that size.
 - **Still pictures become sharp:** A screen that does not change, such as a page of text, now
   becomes clearly sharper within about a second when the processor encodes it.
-- **Intel graphics:** Encoders that leave the room for their output to OpenSpeak, as Intel's do, now
-  get enough of it for a whole picture. Before, sharing with Intel graphics failed at once and fell
-  back to the processor. If it still fails, the log now says why.
+- **Intel graphics:** Sharing a screen with Intel graphics failed at once and fell back to the
+  processor. Its encoder now gets enough room for a whole picture, which is the likely cause. If it
+  still fails, the log now says why.
 
 ## 0.1.17
 
