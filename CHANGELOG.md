@@ -3,6 +3,16 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.22
+
+- **Speak with priority:** Whoever may speak with priority holds the new megaphone button at the
+  bottom, or a key of their own chosen in Settings → “Keys that work in every program”. While they
+  do, everyone in the channel hears them, and all other voices and the sound of shared screens are
+  turned down. Whispers stay as loud as they were. Even when everybody talks at once, the
+  announcement gets through. In the web interface, the new permission “Speak with priority” can be
+  given per channel; the groups Admin and Moderator have it from the update on. Server and client
+  both need 0.1.22.
+
 ## 0.1.21
 
 - **Processor, memory and network in the web interface:** The overview of the web interface now

@@ -19,6 +19,7 @@ The order puts technical risk first. Each step should leave something usable.
    - text messages in channels and between two people (done)
    - subchannels, which take over the permissions of the channel around them (done)
    - whispering to chosen people and channels (done)
+   - speaking with priority, which turns the others down, with a key of its own (done, 0.1.22)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)
