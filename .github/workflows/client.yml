@@ -70,7 +70,7 @@ jobs:
           workspaces: server
       - name: Build the server for the tests
         working-directory: server
-        run: cargo build --release --locked
+        run: cargo build --release --locked --package openspeak-server
       - name: Create the folder for libraries
         shell: bash
         run: mkdir -p .tools/vcpkg-cache

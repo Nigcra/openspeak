@@ -10,7 +10,7 @@ FROM rust:1.100-slim-trixie AS server
 WORKDIR /src
 COPY server server
 COPY --from=web /src/web/dist web/dist
-RUN cd server && cargo build --release --locked
+RUN cd server && cargo build --release --locked --package openspeak-server
 # Where the database file goes, owned by the user that runs the server.
 RUN mkdir /data
 

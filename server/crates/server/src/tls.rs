@@ -95,6 +95,12 @@ impl Identity {
     }
 }
 
+/// The fingerprint of the key in a DER certificate, as [`Identity::fingerprint`] gives it. For
+/// tools that check a server the way clients do. `None` if it cannot be read.
+pub fn fingerprint_of(certificate: &[u8]) -> Option<String> {
+    public_key_in(certificate).map(|key| URL_SAFE_NO_PAD.encode(digest(&SHA256, key)))
+}
+
 /// Where a DER element at `at` has its content, and where it ends.
 fn element(der: &[u8], at: usize) -> Option<(usize, usize)> {
     let first = *der.get(at + 1)?;

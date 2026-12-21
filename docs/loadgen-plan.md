@@ -1,8 +1,9 @@
 # Plan: Lastgenerator mit 100 Clients für den Debian-Testserver
 
 Stand: 21.12.2026, Version 0.1.18 (der Testserver läuft noch mit 0.1.17). Gehört zu Schritt 2 und 6
-in [lan-voice-plan.md](lan-voice-plan.md). Es ist noch nichts gebaut. Die Angaben über Server,
-Protokoll und Testserver sind geprüft; was die Messung ergibt, ist offen.
+in [lan-voice-plan.md](lan-voice-plan.md). Schritt 1–3 sind gebaut
+([server/crates/loadgen](../server/crates/loadgen)) und gegen einen lokalen Server erprobt; auf dem
+Testserver ist noch nichts gelaufen (siehe „Ergebnisse“).
 
 ## Ziel
 
@@ -162,3 +163,50 @@ Schritt 1–3 brauchen den Testserver nicht.
   hat seine eigene), zeigt aber die Grenze je Adresse (siehe Abschnitt 5).
 - Die VM und der Testserver hängen am selben Netz; ein echtes LAN mit vielen Switches und WLAN ist
   das nicht.
+
+## Benutzung
+
+```
+cd server
+cargo build --release -p openspeak-loadgen
+
+# Ausprobieren, mit einem Server im selben Prozess:
+target/release/openspeak-loadgen --local --clients 20 --seconds 15s
+
+# Gegen den Testserver (nach Abschnitt 5):
+target/release/openspeak-loadgen --server 10.10.80.224:9870 --key <Fingerabdruck> \
+    --clients 100 --seconds 5m --metrics-token <Token> \
+    --ssh "-i ~/.ssh/openspeak_debian root@10.10.80.224" --out lauf.json
+```
+
+`--scenario` wählt aus (`a,b,c` …, `all` = A bis F); G braucht zusätzlich `--allow-restart`, H läuft
+`--duration` lang (Standard 8h). `--slots` ändert die Empfangs-Slots, `--seed` den Zufall.
+
+Abweichend vom Plan: D ist zweigeteilt. **D1** hat 2 offene Mikrofone und 10 normale Sprecher, **D2**
+12 Dauersprecher. Bei D2 fehlt jedem Hörer genau ein Drittel, das macht die Slot-Grenze direkt
+sichtbar.
+
+Zwei Tests in `cargo test` lassen 8 bzw. 4 Clients gegen einen Server im selben Prozess laufen. Ein
+absichtlich eingebauter Fehler im Server (Sprache an alle Channels) wurde von ihnen gemeldet.
+
+## Ergebnisse
+
+### 21.12.2026, lokal auf der VM (Windows, Server und Generator im selben Prozess)
+
+Nur zur Probe des Generators: Server und Clients teilen sich die CPU. Die Zahlen sagen nichts über
+den Testserver.
+
+| Szenario (100 Clients, je 20 s) | Verzögerung Median / p99 | fehlt | Weiterleitung p99 (Server) | Fehler |
+|---|---|---|---|---|
+| B LAN-Party (20 + 8 × 10) | 0,5 / 1,3 ms | 0 % | ≤ 1 ms | keine |
+| C Gruppenwechsel | 0,4 / 1,1 ms | 0 % | ≤ 1 ms | keine |
+| E1 alle in einem Channel, 1 Sprecher | 1,3 / 2,6 ms | 0 % | ≤ 5 ms | keine |
+| E2 alle in einem Channel, 8 Sprecher | 5,0 / 14,4 ms | 0 % | ≤ 5 ms | keine |
+| F Kommen und Gehen | 0,4 / 1,3 ms | 0 % | ≤ 1 ms | keine |
+
+Mit 20 Clients: D2 (12 gleichzeitig) 29,8 % fehlen, genau die Pakete, die der Server als „ohne Slot“
+zählt. Anmeldung von 100 Clients: 2,8 s.
+
+Erste Bestätigung von 3.1 im LAN-Plan: Im Grenzfall E2 braucht der Server für die 99 Kopien eines
+Pakets 2–5 ms, also 20–50 µs je Kopie. Ob das auf dem Testserver auch so ist, zeigt der erste Lauf
+dort.
