@@ -1,0 +1,164 @@
+# Plan: Lastgenerator mit 100 Clients für den Debian-Testserver
+
+Stand: 21.12.2026, Version 0.1.18 (der Testserver läuft noch mit 0.1.17). Gehört zu Schritt 2 und 6
+in [lan-voice-plan.md](lan-voice-plan.md). Es ist noch nichts gebaut. Die Angaben über Server,
+Protokoll und Testserver sind geprüft; was die Messung ergibt, ist offen.
+
+## Ziel
+
+100 künstliche Clients melden sich am Testserver `10.10.80.224` an, verteilen sich auf Gruppen wie
+auf einer LAN-Party, reden, wechseln die Gruppe, gehen und kommen wieder. Gemessen wird:
+
+1. **Läuft es?** Hört jeder genau die, die er hören soll, und niemanden sonst?
+2. **Wie schnell?** Verzögerung durch den Server (Median, p95, p99, Maximum).
+3. **Was geht verloren?** Pakete, und warum: Netz, fehlender Slot oder Server zu langsam.
+4. **Was kostet es?** CPU und RAM des Servers.
+
+## 1. Was es schon gibt
+
+- **Ein vollständiger Client in Rust** steckt in den Server-Tests
+  ([tests/common/mod.rs](../server/crates/server/tests/common/mod.rs)): Anmeldung mit Profil,
+  WebSocket, ICE, DTLS, SRTP über str0m, `join`, `speak`, Empfang. Der Lastgenerator baut darauf auf.
+- **Messwerte im Server:** `/metrics` zählt Pakete rein und raus, verworfene, solche ohne Slot, und
+  misst die Zeit für die Weiterleitung als Histogramm.
+- **Temporäre Channels:** Normale Benutzer dürfen sie anlegen (`create_temporary_channels`), sie
+  verschwinden, wenn sie leer sind. Der Lastgenerator legt seine Gruppen so an und hinterlässt nichts.
+
+## 2. Aufbau
+
+Neues Crate `server/crates/loadgen`, Programm `openspeak-loadgen`. Ein Prozess mit einer Tokio-Laufzeit;
+jeder künstliche Client ist eine eigene Aufgabe mit eigener WebSocket-Verbindung, eigenem UDP-Socket
+und eigener str0m-Verbindung. Nichts davon kürzt ab: Der Server sieht 100 Clients, die sich genau wie
+echte verhalten.
+
+```
+openspeak-loadgen --server 10.10.80.224:9870 --key KEJZF7qI… \
+                  --clients 100 --scenario lan-party --duration 10m \
+                  --metrics-token … --out ergebnisse.json
+```
+
+**Die Client-Teile** aus den Tests werden in ein Modul des neuen Crates übernommen. Die Tests selbst
+bleiben unverändert, damit dieser Plan sie nicht gefährdet. Neu dazu kommt:
+
+- **TLS mit festem Fingerabdruck:** Der Testserver hat ein eigenes Zertifikat. Der Lastgenerator
+  prüft den Schlüssel gegen `--key`, wie der echte Client.
+- **8 Empfangs-Slots**, wie der echte Client sie aushandelt.
+- **Feste Namen `lg-001` … `lg-100`** mit Profilen aus dem Namen. Bei jedem Lauf sind es dieselben
+  Profile, die Datenbank wächst also nicht mit jedem Lauf.
+
+**Messung in jedem Paket.** Ein Sprecher schickt alle 20 ms ein Paket. Darin steckt ein gültiges
+Opus-Paket mit Stille. Im Füllbereich, den Opus erlaubt und den Decoder überspringen, stehen:
+Kennung des Laufs, Nummer des Sprechers, laufende Nummer, Sendezeit. Ein echter Client, der in so
+einen Channel gerät, hört also Stille und kein Rauschen. Da Sender und Hörer im selben Prozess
+laufen, gilt für beide dieselbe Uhr; es braucht keinen Uhrenabgleich.
+
+**Was jeder Hörer prüft:**
+
+| Prüfung | Fehler, den sie findet |
+|---|---|
+| Absender (erstes CSRC) gleich Sprecher im Paket | Slot falsch umgeschrieben |
+| Sprecher ist in meiner Gruppe | Sprache läuft in andere Gruppen über |
+| Nach meinem Wechsel nichts mehr aus der alten Gruppe (nach 200 ms Schonfrist) | Route zu spät umgestellt |
+| Lücken in den Nummern eines Sprechers | Verlust |
+| Sprecher redet, kommt aber nie an, und `no_slot` steigt | Slots voll (erwartet bei mehr als 8) |
+| Doppelte Pakete | Fehler im Umschreiben |
+
+**Was der Generator selbst misst:** wie pünktlich er sendet. Läuft er unter Windows, sind Timer
+ungenau; da die Sendezeit erst beim tatsächlichen Senden gestempelt wird, verfälscht das die
+Verzögerung nicht. Die Abweichung steht trotzdem im Bericht.
+
+**Vom Server liest er** vor und nach jedem Abschnitt:
+
+- `/metrics` (Pakete, `no_slot`, verworfen, Histogramm der Weiterleitung). Braucht
+  `OPENSPEAK_METRICS_TOKEN`, weil Anfragen durch Docker nicht als „vom selben Rechner“ gelten.
+- Über SSH alle 5 s: CPU und RAM des Containers (`docker stats`) und die UDP-Fehler des Kernels
+  (`RcvbufErrors`, `SndbufErrors` aus `/proc/net/snmp` im Netz des Containers). Letztere zeigen, ob
+  Pakete schon vor dem Server verloren gehen.
+
+## 3. Szenarien
+
+Jedes Szenario läuft 5–10 Minuten, alle hintereinander in einem Lauf (`--scenario all`). Redende
+Clients sprechen wie Menschen: 1–6 s am Stück, dann 2–10 s Pause, zufällig, aber mit festem Startwert,
+damit sich Läufe vergleichen lassen.
+
+| # | Name | Aufbau | Was es zeigen soll |
+|---|---|---|---|
+| A | Leerlauf | 100 in der Lobby, niemand redet | Grundlast, Anmeldung von 100 auf einmal |
+| B | **LAN-Party** (Hauptszenario) | 1 Gruppe mit 20, 8 Gruppen mit 10; im großen reden bis zu 8, in den kleinen je bis zu 3 | Normalbetrieb |
+| C | Gruppenwechsel | wie B, dazu wechselt alle 5 s jemand die Gruppe; ab und zu ziehen 10 auf einmal um („nächste Runde“) | Routen, Slots nach Wechsel, kein Überlaufen von Sprache |
+| D | Volle Slots | 20 in einer Gruppe, 12 reden gleichzeitig, 2 davon ohne Pause (offenes Mikrofon) | Wie viele bleiben ungehört; werden Slots nach Pausen frei |
+| E | Ansage | alle 100 in einer Gruppe, 1 Sprecher, danach 8 | Grenzfall für die Weiterleitung |
+| F | Kommen und Gehen | wie B, jede Minute trennen sich 10 % und melden sich nach 1–30 s neu an | Aufräumen, Wiederverbinden, Speicher |
+| G | Server-Neustart | wie B, dann `docker compose restart` über SSH | Kommen alle von selbst wieder, wie lange dauert es |
+| H | Dauerlauf | B + C + F gemischt, 8 Stunden (`--duration 8h`) | Speicher, Stabilität |
+
+G startet den Testserver neu und läuft nur mit `--allow-restart`.
+
+Der Server erlaubt jedem Client höchstens 5 Channel-Wechsel in 30 s; das Anlegen eines temporären
+Channels zählt mit. Die Szenarien bleiben weit darunter (jeder einzelne Client wechselt in C etwa
+einmal pro Minute). Eine Ablehnung `too_many_channel_changes` zählt als Fehler des Generators, nicht
+des Servers.
+
+## 4. Bericht
+
+Am Ende eine Tabelle auf der Konsole und eine JSON-Datei, je Szenario:
+
+- Verzögerung durch den Server: Median, p95, p99, Maximum
+- Verlust in %, aufgeteilt in: Netz/Server, kein Slot
+- Fehler aus den Prüfungen oben (soll 0 sein, außer „kein Slot“ in D)
+- Server: CPU (Mittel und Spitze), RAM am Anfang und Ende, Weiterleitungszeit p99 aus `/metrics`
+- Kernel: UDP-Fehler
+- Generator: Pünktlichkeit des Sendens
+
+Die Ergebnisse kommen in [lan-voice-plan.md](lan-voice-plan.md) unter „Ergebnisse“.
+
+**Bestanden** (Vorschlag), für B und C: p99 unter 5 ms, Verlust unter 0,1 %, keine Fehler, Server
+unter 25 % eines Kerns, keine UDP-Fehler im Kernel. E darf langsamer sein, aber nichts verlieren.
+H: RAM am Ende höchstens 10 % über dem nach der ersten Stunde.
+
+## 5. Was am Testserver nötig ist
+
+Der Testserver (4 Kerne, 3,8 GB RAM) läuft mit 0.1.17 und Standardwerten. Vor dem ersten Lauf, mit
+deinem OK:
+
+1. Auf **0.1.18** aktualisieren (vorher Sicherung von db, wal und shm, wie bisher).
+2. In `.env`: `OPENSPEAK_MAX_USERS=140` und ein `OPENSPEAK_METRICS_TOKEN`. Warum 140: Standard ist
+   64, und eine einzelne Adresse bekommt nur drei Viertel der Plätze
+   ([flooding.rs](../server/crates/server/tests/flooding.rs), `one_address_does_not_take_the_last_places`).
+   Alle 100 künstlichen Clients kommen von der VM, also braucht es mindestens 134 Plätze.
+3. UDP-Puffer des Systems sind klein (`rmem_max` 212992 Byte). Für die ersten Läufe **so lassen**:
+   Wir wollen sehen, ob es damit schon Verluste gibt. Erst wenn ja, vergrößern (Schritt 1.2 im
+   LAN-Plan) und neu messen.
+
+Der Generator läuft auf der VM, nicht auf dem Testserver, damit er nicht mit dem Server um die CPU
+kämpft. Verkehr im Hauptszenario: etwa 15 000 Pakete/s vom Server zur VM, rund 20 Mbit/s.
+
+Wer während eines Laufs mit einem echten Client auf dem Testserver ist, sieht 100 `lg-…`-Benutzer
+und hört in deren Gruppen Stille. Läufe deshalb vorher ankündigen, falls jemand anderes den
+Testserver nutzt.
+
+## 6. Schritte
+
+1. **Crate und Client:** Client-Teile aus den Tests übernehmen, TLS mit Fingerabdruck, Paket mit
+   Messdaten. Prüfung: 2 künstliche Clients gegen einen lokalen Server hören einander, Verzögerung
+   wird gemessen.
+2. **Szenario-Steuerung und Prüfungen:** Gruppen anlegen, wechseln, reden nach Muster, alle
+   Prüfungen aus Abschnitt 2. Prüfung: Lauf mit 20 Clients gegen einen lokalen Server ohne Fehler;
+   ein absichtlich eingebauter Fehler (Hörer in falscher Gruppe) wird gemeldet.
+3. **Messwerte vom Server und Bericht:** `/metrics`, SSH-Abfragen, JSON und Tabelle.
+4. **Erster Lauf auf dem Testserver** (nach deinem OK für Abschnitt 5): A bis F mit 30, dann 60, dann
+   100 Clients. Ergebnisse eintragen.
+5. **Je nach Ergebnis:** Korrekturen aus Schritt 3 und 4 des LAN-Plans, dann neu messen.
+6. **G und H:** Neustart-Test und 8-Stunden-Lauf.
+
+Schritt 1–3 brauchen den Testserver nicht.
+
+## 7. Grenzen
+
+- Es wird kein echtes Audio aufgenommen oder abgespielt. Mikrofon, Soundkarte, Echo-Unterdrückung und
+  der Jitter-Buffer des echten Clients sind nicht Teil der Messung; dafür gibt es Schritt 5 im
+  LAN-Plan und [network_test.cpp](../client/tests/network_test.cpp).
+- Alle 100 Clients kommen von einer Adresse. Das ist auch auf einer echten LAN-Party nicht so (jeder
+  hat seine eigene), zeigt aber die Grenze je Adresse (siehe Abschnitt 5).
+- Die VM und der Testserver hängen am selben Netz; ein echtes LAN mit vielen Switches und WLAN ist
+  das nicht.
