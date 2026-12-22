@@ -29,6 +29,7 @@ const elsewhere = [
   "the limit for everyone is the server's",
   "the profile is not valid",
   "you have accepted this file too often, wait a moment",
+  "you have connected again, maybe on another computer",
   "the server is full",
   "this account needs a code from an authenticator app; connect with a profile instead",
   "this file is not offered any more",

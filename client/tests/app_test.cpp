@@ -1526,6 +1526,23 @@ private Q_SLOTS:
         QVERIFY(trustedCertificate(wrong).isEmpty());
     }
 
+    void theNewerConnectionStays() {
+        // The same person on two computers.
+        const auto profile = Profile::create("test");
+        Window first, second;
+        first.setProfile(profile);
+        second.setProfile(profile);
+        first.login(port_, QStringLiteral("Anna"));
+        QTRY_COMPARE_WITH_TIMEOUT(first.connection().state(), Connection::State::Online, 10000);
+        second.login(port_, QStringLiteral("Anna"));
+        QTRY_COMPARE_WITH_TIMEOUT(second.connection().state(), Connection::State::Online, 10000);
+        QTRY_COMPARE(first.connection().state(), Connection::State::Offline);
+        QVERIFY2(first.error().contains(QStringLiteral("connected again")), qPrintable(first.error()));
+        QTest::qWait(1500);  // It does not come back by itself.
+        QCOMPARE(first.connection().state(), Connection::State::Offline);
+        QCOMPARE(second.connection().state(), Connection::State::Online);
+    }
+
     void brokenEncryptionIsTriedAgain() {
         Window w;
         w.login(port_, QStringLiteral("Anna"));

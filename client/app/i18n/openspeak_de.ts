@@ -517,6 +517,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Der Server ist voll.</translation>
     </message>
     <message>
+        <source>You have connected again with this name, maybe on another computer. That ended this connection.</source>
+        <translation>Du hast dich mit diesem Namen noch einmal verbunden, vielleicht an einem anderen Computer. Deshalb wurde diese Verbindung beendet.</translation>
+    </message>
+    <message>
         <source>You were removed from the server.</source>
         <translation>Du wurdest vom Server entfernt.</translation>
     </message>

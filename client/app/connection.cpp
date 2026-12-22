@@ -1482,6 +1482,9 @@ QString Connection::describe(const std::string& code, const std::string& message
         return tr("The server is full.");
     if (code == "unsupported_version")
         return tr("Server and client versions do not fit together.");
+    // Not by a moderator, see REPLACED in the server's hub.rs.
+    if (code == "kicked" && reason == QStringLiteral("you have connected again, maybe on another computer"))
+        return tr("You have connected again with this name, maybe on another computer. That ended this connection.");
     if (code == "kicked")
         return reason.isEmpty() ? tr("You were removed from the server.")
                                 : tr("You were removed from the server: %1").arg(reason);
