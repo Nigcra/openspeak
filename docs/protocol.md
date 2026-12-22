@@ -138,6 +138,12 @@ the user stays where they are), `kicked`, `banned`,
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
 their own. Their `message` is the reason given by the moderator and may be empty.
 
+Whoever logs in while still connected, with the same account (without a database: the same profile)
+and the same nickname, replaces the older connection: the server may not have noticed yet that the line
+broke. With another nickname, both stay.
+The older one gets `kicked`, so that two computers with one profile do not replace each other for
+ever. Bots are refused with `nickname_in_use` instead, as they connect again by themselves.
+
 With `unsupported_version` and `profile_required`, `error` also carries `client`: the oldest
 OpenSpeak client that speaks this server's protocol, like `"0.1.1"`. A client reads it even when
 `v` is not its own, so it can say "this server needs OpenSpeak 0.1.1 or newer" and offer an update,

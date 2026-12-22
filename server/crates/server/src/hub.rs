@@ -49,6 +49,10 @@ const TOO_MANY_CHANNEL_CHANGES: Refusal = refuse(
     ErrorCode::TooManyChannelChanges,
     "you are changing channels too quickly, wait a moment",
 );
+/// `Kicked`, as clients do not connect again after it. Two computers with the same profile would
+/// otherwise throw each other out for ever.
+const REPLACED: Refusal =
+    refuse(ErrorCode::Kicked, "you have connected again, maybe on another computer");
 const UNKNOWN_CHANNEL: Refusal = refuse(ErrorCode::UnknownChannel, "no such channel");
 const UNKNOWN_USER: Refusal = refuse(ErrorCode::NotFound, "this user is not connected any more");
 const UNKNOWN_OFFER: Refusal = refuse(ErrorCode::NotFound, "this file is not offered any more");
@@ -232,16 +236,21 @@ impl Hub {
         {
             return Err(reason);
         }
-        self.admit(&state, nickname, account_id, ip)
+        let former = state.former(nickname, account_id, None);
+        self.admit(&state, nickname, account_id, ip, former)
     }
 
+    /// The session `former` ends if this one begins, and is not in the way.
     fn admit(
         &self,
         state: &State,
         nickname: &str,
         account_id: Option<AccountId>,
         ip: IpAddr,
+        former: Option<SessionId>,
     ) -> Result<(), Refusal> {
+        let others = || state.sessions.values().filter(|s| Some(s.user.session_id) != former);
+        let count = others().count();
         let account = account_id.and_then(|id| state.access.accounts.get(&id));
         if !valid_name(nickname) {
             return Err(refuse(
@@ -250,18 +259,15 @@ impl Hub {
             ));
         }
         let max_users = state.max_users(self.max_users);
-        if state.sessions.len() >= max_users {
+        if count >= max_users {
             return Err(refuse(ErrorCode::ServerFull, "the server is full"));
         }
         // Accounts with a password or a key were made by somebody in charge. This computer is
         // not limited, as for logins.
         let known = account.is_some_and(|a| !a.profile());
-        if !known
-            && state.sessions.len() >= max_users - max_users / 4
-            && !ip.to_canonical().is_loopback()
-        {
+        if !known && count >= max_users - max_users / 4 && !ip.to_canonical().is_loopback() {
             let address = ip_key(ip);
-            let same = state.sessions.values().filter(|s| ip_key(s.ip) == address).count();
+            let same = others().filter(|s| ip_key(s.ip) == address).count();
             if same >= CROWD {
                 return Err(refuse(
                     ErrorCode::ServerFull,
@@ -270,14 +276,15 @@ impl Hub {
             }
         }
         let folded = nickname.to_lowercase();
-        if state.sessions.values().any(|s| s.user.nickname.to_lowercase() == folded) {
+        if others().any(|s| s.user.nickname.to_lowercase() == folded) {
             return Err(refuse(ErrorCode::NicknameInUse, "this nickname is already in use"));
         }
         Ok(())
     }
 
     /// Admits somebody whose password or key has been checked, and queues their `Welcome`.
-    /// With an account, its name replaces `nickname`.
+    /// With an account, its name replaces `nickname`. Whoever is still connected, as the server has
+    /// not noticed yet that their line broke, is so only once afterwards.
     pub fn login(
         &self,
         nickname: &str,
@@ -298,7 +305,22 @@ impl Hub {
         if let Some(reason) = unwelcome(&state.access, account_id, Some(ip)) {
             return Err(reason);
         }
-        self.admit(&state, &nickname, account_id, ip)?;
+        let former = state.former(&nickname, account_id, fingerprint.as_deref());
+        self.admit(&state, &nickname, account_id, ip, former)?;
+        // Connecting again does not help against a moderator.
+        let mut silenced = false;
+        if let Some(old) = former {
+            if let Some(session) = state.sessions.get(&old) {
+                silenced = session.user.silenced;
+                let _ = session.outbox.try_send(ServerMessage::Error {
+                    code: REPLACED.code,
+                    message: REPLACED.message.into_owned(),
+                    client: None,
+                });
+            }
+            // Unlike for somebody thrown out, files on their way go on.
+            self.drop_session(&mut state, old);
+        }
         state.last_session += 1;
         let id = state.last_session;
         let user = User {
@@ -313,7 +335,7 @@ impl Hub {
             camera: false,
             away: false,
             bot,
-            silenced: false,
+            silenced,
             admin,
             badges,
         };
@@ -1314,6 +1336,26 @@ impl Hub {
 }
 
 impl State {
+    /// The session of the same person from before, if they log in again with the same name. With
+    /// another one they may be there several times, such as on two computers. Never a bot: those
+    /// connect again by themselves, and two with one key would throw each other out for ever.
+    fn former(
+        &self,
+        nickname: &str,
+        account_id: Option<AccountId>,
+        fingerprint: Option<&str>,
+    ) -> Option<SessionId> {
+        let folded = nickname.trim().to_lowercase();
+        let same = |user: &User| {
+            let person = match account_id {
+                Some(_) => user.account_id == account_id && !user.bot,
+                None => fingerprint.is_some() && user.fingerprint.as_deref() == fingerprint,
+            };
+            person && user.nickname.to_lowercase() == folded
+        };
+        self.sessions.values().map(|s| &s.user).find(|user| same(user)).map(|user| user.session_id)
+    }
+
     fn default_channel(&self) -> ChannelId {
         *self.access.channels.keys().next().expect("checked whenever access is set")
     }

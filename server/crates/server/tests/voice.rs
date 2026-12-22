@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Client, LOBBY, Signaling, TALK, say, start_server};
+use common::{Client, LOBBY, Signaling, TALK, profile_key, say, start_server, start_server_config};
 use openspeak_protocol::{ClientMessage, ErrorCode, ServerMessage};
 
 #[tokio::test]
@@ -152,6 +152,35 @@ async fn logins_are_checked() {
     assert_eq!(first.error().await, ErrorCode::MediaFailed);
     first.send(&ClientMessage::Join { channel_id: 99 }).await;
     assert_eq!(first.error().await, ErrorCode::UnknownChannel);
+}
+
+#[tokio::test]
+async fn whoever_connects_again_replaces_the_old_connection() {
+    // One place only, which the old connection still takes.
+    let server = start_server_config(None, None, |c| c.max_users = 1).await;
+    let mut old = Signaling::open(server).await;
+    let ServerMessage::Welcome { session_id: old_id, .. } = old.login("Mick", None).await else {
+        panic!("not let in");
+    };
+    let mut new = Signaling::open(server).await;
+    match new.login("Mick", None).await {
+        ServerMessage::Welcome { session_id, users, .. } => {
+            assert_ne!(session_id, old_id);
+            assert_eq!(users.len(), 1, "{users:?}");
+        }
+        other => panic!("not let in: {other:?}"),
+    }
+    // Final for its client, or both would go on for ever.
+    assert_eq!(old.error().await, ErrorCode::Kicked);
+    assert_eq!(old.recv().await, None, "the connection must be closed");
+    // Another profile with that name does not.
+    let mut other = Signaling::open(server).await;
+    match other.profile_login("Mick", None, &profile_key("somebody else")).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::ServerFull),
+        other => panic!("{other:?}"),
+    }
+    new.send(&ClientMessage::Ping { id: 1 }).await;
+    new.recv_until(|m| matches!(m, ServerMessage::Pong { .. }).then_some(())).await;
 }
 
 #[tokio::test]

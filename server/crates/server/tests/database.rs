@@ -1130,6 +1130,9 @@ async fn bots_log_in_with_keys(kind: Kind) {
     assert_eq!(error_code(old.bot_login(&key).await), ErrorCode::AuthenticationFailed);
     let mut new = Signaling::open(server).await;
     assert!(matches!(new.bot_login(new_key).await, ServerMessage::Welcome { .. }));
+    // Unlike people, bots do not replace each other: they connect again by themselves.
+    let mut second = Signaling::open(server).await;
+    assert_eq!(error_code(second.bot_login(new_key).await), ErrorCode::NicknameInUse);
     api.ok("PATCH", &format!("/accounts/{id}"), json!({ "disabled": true })).await;
     let mut disabled = Signaling::open(server).await;
     assert_eq!(error_code(disabled.bot_login(new_key).await), ErrorCode::Banned);
@@ -1659,6 +1662,16 @@ async fn the_web_interface_moderates_who_is_connected(kind: Kind) {
     };
     assert_eq!(ben.ws.recv_until(silenced).await, (anna.id, true));
     assert_eq!(anna.ws.recv_until(silenced).await, (anna.id, true));
+    // Connecting again while still there replaces the old connection, and does not help against it.
+    let mut again = Client::connect(server, "Anna").await;
+    assert_eq!(anna.ws.error().await, ErrorCode::Kicked);
+    let left = |m| match m {
+        ServerMessage::UserLeft { session_id } => Some(session_id),
+        _ => None,
+    };
+    assert_eq!(ben.ws.recv_until(left).await, anna.id);
+    std::mem::swap(&mut anna, &mut again);
+    drop(again);
     let [heard] = say(&mut anna, b"psst", [&mut ben]).await;
     assert!(heard.is_empty(), "{heard:?}");
     api.ok("PUT", &format!("/sessions/{}/mute", anna.id), json!({ "muted": false })).await;
@@ -2039,6 +2052,7 @@ async fn groups_and_profiles_have_screen_limits_of_their_own(kind: Kind) {
     api.ok("PATCH", "/server", json!({ "max_screen_kbps": 20000 })).await;
     let mut again = Signaling::open(server).await;
     let welcome = again.profile_login("Pia 2", None, &profile_key("Pia")).await;
+    // With another name she is there twice, as with two computers.
     assert!(matches!(welcome, ServerMessage::Welcome { max_screen_kbps: 8000, .. }), "{welcome:?}");
     drop(again);
     // A deleted group takes its limit with it.
