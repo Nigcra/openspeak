@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 use crate::access::{Access, Rate, fingerprint, ip_key, ip_network};
-use crate::hub::{Hub, allow, unwelcome};
+use crate::hub::{self, Hub, allow, unwelcome};
 use crate::icon_search::IconSearch;
 use crate::metrics::{Counters, History};
 use crate::password;
@@ -718,6 +718,26 @@ impl Server {
         self.moderate(actor, change).await?;
         info!(session = id, ?actor, muted, "muted by a moderator");
         self.hub.silence(id, muted)
+    }
+
+    /// Moves somebody to another channel. Recorded unless it is the own person.
+    pub async fn move_as(
+        &self,
+        actor: Actor,
+        id: SessionId,
+        channel_id: ChannelId,
+    ) -> Result<(), Refusal> {
+        let by = match actor {
+            Actor::Account(account) => Some(account),
+            Actor::Console | Actor::Guest => None,
+        };
+        if let Some(moved) = self.hub.check_move(by, id, channel_id)? {
+            let hub::Move { name, account_id, from, to, from_place, to_place } = moved;
+            let change = Change::Move { name, account_id, from, to, from_place, to_place };
+            self.moderate(actor, change).await?;
+            info!(session = id, ?actor, channel_id, "moved");
+        }
+        self.hub.move_user(by, id, channel_id)
     }
 
     pub fn actor_of(&self, session: SessionId) -> Result<Actor, Refusal> {
