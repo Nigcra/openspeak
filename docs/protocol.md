@@ -29,6 +29,10 @@ the user confirms that it is the same server.
 Clients before 0.1.6 that connect without TLS from another computer get only `error` with
 `unsupported_version` and `client` set to `0.1.6`, and the connection closes.
 
+Browsers name the site a page is from in `Origin`. If it is there and is not the address the
+request goes to (`Host`), the server refuses it with status 403, so that no other site can connect
+through somebody's browser. Clients and bots leave it out.
+
 1. The server sends `challenge` with `nonce` and `server_id`, and `bound` if clients should say which
    server they see, see [Profiles](#profiles).
 2. The client sends `hello` within 10 seconds. Anything else first is an error.

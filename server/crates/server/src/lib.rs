@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State, WebSocketUpgrade};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, LOCATION};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, LOCATION, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
@@ -99,12 +99,29 @@ async fn require_encryption(request: Request, next: Next) -> Response {
     (StatusCode::PERMANENT_REDIRECT, [(LOCATION, format!("https://{host}{path}"))]).into_response()
 }
 
+/// Whether the page of another site sent this. Browsers let every page connect a WebSocket to
+/// anywhere and leave it to the server to look at `Origin`, which clients and bots do not send.
+fn foreign(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(ORIGIN) else { return false };
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok());
+    let Some((origin, host)) = origin.to_str().ok().zip(host) else { return true };
+    // Browsers leave out the usual ports, a proxy in front may not. Which of the two schemes it
+    // was does not matter: the proxy may encrypt, and either way the page is from here.
+    ![("https://", ":443"), ("http://", ":80")].into_iter().any(|(scheme, port)| {
+        let host = host.strip_suffix(port).unwrap_or(host);
+        origin.strip_prefix(scheme).is_some_and(|site| site.eq_ignore_ascii_case(host))
+    })
+}
+
 async fn upgrade(
     ws: WebSocketUpgrade,
     ClientIp(ip): ClientIp,
     State(server): State<Arc<Server>>,
     request: Request,
 ) -> Response {
+    if foreign(request.headers()) {
+        return (StatusCode::FORBIDDEN, "not from the page of another site\n").into_response();
+    }
     let plain = plain(&request);
     let encrypted = !matches!(request.extensions().get(), Some(tls::Encrypted(false)));
     ws.max_message_size(MAX_MESSAGE_BYTES).max_frame_size(MAX_MESSAGE_BYTES).on_upgrade(
