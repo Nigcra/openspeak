@@ -1,6 +1,6 @@
 use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
@@ -75,9 +75,13 @@ struct Args {
     afk_channel: String,
     /// Makes the server private: password required to connect without an account. Without
     /// one (the default, also when empty) anyone who reaches the server can join as a guest.
-    /// Once it was changed in the web interface, only that counts
+    /// Once it was changed in the web interface, only that counts. Others on this machine may see
+    /// what is given here, so better use OPENSPEAK_PASSWORD or --password-file
     #[arg(long, env = "OPENSPEAK_PASSWORD", hide_env_values = true)]
     password: Option<String>,
+    /// A file with that password in one line, instead of --password
+    #[arg(long, env = "OPENSPEAK_PASSWORD_FILE")]
+    password_file: Option<PathBuf>,
     /// How many may be connected at once. With a database, only the first start uses it;
     /// afterwards it is changed in the web interface
     #[arg(long, env = "OPENSPEAK_MAX_USERS", default_value_t = 64)]
@@ -113,9 +117,13 @@ struct Args {
     #[arg(long, env = "OPENSPEAK_BACKUP_KEEP", default_value_t = 7)]
     backup_keep: usize,
     /// Lets Prometheus read /metrics from other machines, sent as "Authorization: Bearer
-    /// <token>". Without it, /metrics only answers on this machine
+    /// <token>". Without it, /metrics only answers on this machine. Others on this machine may see
+    /// what is given here, so better use OPENSPEAK_METRICS_TOKEN or --metrics-token-file
     #[arg(long, env = "OPENSPEAK_METRICS_TOKEN", hide_env_values = true)]
     metrics_token: Option<String>,
+    /// A file with that token in one line, instead of --metrics-token
+    #[arg(long, env = "OPENSPEAK_METRICS_TOKEN_FILE")]
+    metrics_token_file: Option<PathBuf>,
     /// Seconds between samples of the load shown in the web interface. Only for tests
     #[arg(long, default_value_t = 10.0, hide = true)]
     stats_interval: f64,
@@ -216,7 +224,8 @@ async fn first_admin(
     println!(
         "\n{line}\n First start: created the account \"{name}\" in the group Admin\n \
          Password: {secret}\n Log in at {scheme}://{host}:{}/ and change it there.{warning}\n \
-         This password is shown only now. A new one: openspeak-server account password {name}\n\
+         This password is shown only now, but it stays valid, also where a log keeps this.\n \
+         A new one: openspeak-server account password {name}\n\
          {line}\n",
         listen.port()
     );
@@ -308,6 +317,29 @@ fn ask_password() -> anyhow::Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
+/// A password or token, given as `--<option>` or in the file of `--<option>-file`.
+fn secret(
+    option: &str,
+    text: Option<String>,
+    file: Option<&Path>,
+) -> anyhow::Result<Option<String>> {
+    // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
+    let text = text.filter(|t| !t.is_empty());
+    let Some(file) = file else { return Ok(text) };
+    ensure!(text.is_none(), "use either --{option} or --{option}-file, not both");
+    let content = std::fs::read_to_string(file)
+        .with_context(|| format!("cannot read the --{option}-file {}", file.display()))?;
+    // Some editors on Windows put a mark at the start.
+    let content = content.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']);
+    // An empty file is a mistake. Without a password, anyone could join.
+    ensure!(
+        !content.is_empty() && !content.contains(['\r', '\n']),
+        "the --{option}-file {} has to consist of one line",
+        file.display()
+    );
+    Ok(Some(content.to_owned()))
+}
+
 /// Ctrl+C, or SIGTERM from a service manager or `docker stop`.
 async fn stop_requested() -> std::io::Result<()> {
     #[cfg(unix)]
@@ -332,8 +364,6 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     let mut args = Args::parse();
-    // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
-    args.password = args.password.filter(|p| !p.is_empty());
     args.public_hosts.retain(|h| !h.trim().is_empty());
     let trusted_proxies: Vec<IpAddr> = args.trusted_proxy.iter().copied().flatten().collect();
     let behind_proxy = args.no_tls || !trusted_proxies.is_empty();
@@ -373,6 +403,9 @@ async fn main() -> anyhow::Result<()> {
         }
         None => {}
     }
+    let password = secret("password", args.password, args.password_file.as_deref())?;
+    let metrics_token =
+        secret("metrics-token", args.metrics_token, args.metrics_token_file.as_deref())?;
     if let Some(store) = &store {
         first_admin(store, &args.admin_name, &args.listen, !args.no_tls).await?;
     }
@@ -415,13 +448,13 @@ async fn main() -> anyhow::Result<()> {
         name: args.name,
         channels: args.channels,
         afk_channel,
-        password: args.password,
+        password,
         max_users: args.max_users,
         max_screen_kbps: args.max_screen_kbps,
         store,
         trusted_proxies: trusted_proxies.clone(),
         files,
-        metrics_token: args.metrics_token.filter(|t| !t.is_empty()),
+        metrics_token,
         // Also turns NaN into 0.1, which from_secs_f64 would not take.
         stats_interval: Duration::from_secs_f64(args.stats_interval.max(0.1).clamp(0.1, 3600.0)),
         tls: tls.clone(),
