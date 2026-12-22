@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QPushButton>
 #include <QTimer>
 
@@ -70,6 +71,7 @@ class SettingsDialog : public QDialog {
 
 public:
     SettingsDialog(const Settings& settings, Audio& audio, QWidget* parent = nullptr);
+    ~SettingsDialog() override;
 
     /// What came of a check for updates that was asked for here.
     void showUpdateStatus(const QString& text);
@@ -87,6 +89,11 @@ Q_SIGNALS:
 private:
     void collect();
     void updateMode();
+    void toggleTest();
+    /// Follows the microphone test, many times a second.
+    void updateTest();
+    /// What was wrong with the recording, or empty.
+    QString testVerdict() const;
 
     Settings settings_;
     Audio& audio_;
@@ -135,6 +142,10 @@ private:
     QLabel* fingerprint_;
     QPushButton* exportProfile_;
     QTimer meterTimer_;
+    QPushButton* test_;
+    QLabel* testText_;
+    AudioEngine::MicrophoneTest testStep_ = AudioEngine::MicrophoneTest::Off;
+    QElapsedTimer testSince_;  ///< The current step.
 };
 
 }  // namespace openspeak::app

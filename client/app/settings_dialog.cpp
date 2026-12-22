@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 #include "app/camera_capture.hpp"
 #include "app/icons.hpp"
@@ -184,6 +185,20 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     deviceForm->addRow(tr("Volume"), microphoneVolume_);
     deviceForm->addRow(tr("Speaker"), speaker_);
     deviceForm->addRow(tr("Volume"), speakerVolume_);
+    test_ = new QPushButton;
+    test_->setObjectName("microphoneTest");
+    test_->setAutoDefault(false);
+    connect(test_, &QPushButton::clicked, this, &SettingsDialog::toggleTest);
+    testText_ = new QLabel;
+    testText_->setObjectName("microphoneTestText");
+    testText_->setWordWrap(true);
+    // Room for the longer texts, so that nothing jumps.
+    testText_->setMinimumHeight(testText_->fontMetrics().lineSpacing() * 3);
+    testText_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto* testRow = new QHBoxLayout;
+    testRow->addWidget(test_);
+    testRow->addWidget(testText_, 1);
+    deviceForm->addRow(testRow);
 
     mode_ = new QComboBox;
     mode_->addItem(tr("When I speak"), static_cast<int>(TransmitMode::VoiceActivation));
@@ -510,9 +525,71 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     layout->addLayout(bottom);
 
     connect(&meterTimer_, &QTimer::timeout, this,
-            [this] { meter_->setLevel(audio_.engine().microphoneDb()); });
+            [this] {
+                meter_->setLevel(audio_.engine().microphoneDb());
+                updateTest();
+            });
     meterTimer_.start(40);
     updateMode();
+    test_->setText(tr("Test microphone"));
+    testText_->setText(tr("Records you for %1 seconds and plays it to you. The others do not hear it.")
+                           .arg(AudioEngine::kTestSeconds));
+}
+
+SettingsDialog::~SettingsDialog() { audio_.engine().stopMicrophoneTest(); }
+
+void SettingsDialog::toggleTest() {
+    auto& engine = audio_.engine();
+    if (testStep_ == AudioEngine::MicrophoneTest::Off) {
+        testSince_.start();
+        engine.startMicrophoneTest();
+    } else {
+        engine.stopMicrophoneTest();
+        testSince_.invalidate();  // Ended by hand, so there is nothing to say about it.
+    }
+    updateTest();
+}
+
+void SettingsDialog::updateTest() {
+    using Test = AudioEngine::MicrophoneTest;
+    auto& engine = audio_.engine();
+    const auto step = engine.microphoneTest();
+    const auto before = std::exchange(testStep_, step);
+    if (step == Test::Off && before == Test::Off)
+        return;
+    if (step != before && step != Test::Off)
+        testSince_.start();
+    test_->setText(step == Test::Off ? tr("Test microphone") : tr("Stop"));
+    if (step == Test::Off) {
+        const auto verdict = testSince_.isValid() ? testVerdict() : QString{};
+        testText_->setText(verdict.isEmpty() ? tr("Did that sound good? If not, try another microphone or other "
+                                                  "settings under “Voice quality”.")
+                                             : verdict);
+        return;
+    }
+    // Without a device nothing moves on by itself.
+    constexpr int kStepMs = AudioEngine::kTestSeconds * 1000;
+    if (testSince_.elapsed() > kStepMs + 2000) {
+        engine.stopMicrophoneTest();
+        testStep_ = Test::Off;
+        test_->setText(tr("Test microphone"));
+        testText_->setText(step == Test::Recording ? tr("Nothing comes from the microphone. Choose another one, or check "
+                                                        "the privacy settings of your system.")
+                                                   : tr("The speaker does not play anything. Choose another one."));
+        return;
+    }
+    const auto left = std::max<qint64>(1, (kStepMs - testSince_.elapsed() + 999) / 1000);
+    testText_->setText(step == Test::Recording ? tr("Say something… %1").arg(left) : tr("This is how the others hear you."));
+}
+
+QString SettingsDialog::testVerdict() const {
+    const float loudest = audio_.engine().microphoneTestDb();
+    if (loudest < -65)
+        return tr("The microphone was silent. Is it turned off, or is it the wrong one?");
+    if (settings_.gate.mode == TransmitMode::VoiceActivation && loudest < settings_.gate.thresholdDb)
+        return tr("You were too quiet to be transmitted. Move the marker under “Sensitivity” to the left, or turn "
+                  "the microphone up.");
+    return {};
 }
 
 void SettingsDialog::collect() {

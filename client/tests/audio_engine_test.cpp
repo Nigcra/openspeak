@@ -169,6 +169,76 @@ TEST_CASE("talking is noticed while the microphone is off") {
     CHECK_FALSE(hear(0.5f, 4));
 }
 
+TEST_CASE("the microphone test plays what was said, and transmits none of it") {
+    using Test = AudioEngine::MicrophoneTest;
+    AudioEngine engine{unprocessed()};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::Continuous});
+    speakFor(engine, 10);
+    CHECK_FALSE(recorder.take().empty());
+
+    // Also with the microphone and the sound off.
+    engine.setMuted(true);
+    engine.setDeafened(true);
+    recorder.take();
+    engine.setMuted(false);
+    engine.setDeafened(false);
+    engine.startMicrophoneTest();
+    CHECK(engine.microphoneTest() == Test::Recording);
+    std::vector<float> out(kBlock);
+    for (int i = 0; i < 50 * AudioEngine::kTestSeconds && engine.microphoneTest() == Test::Recording; ++i) {
+        // First, as the recording is played as soon as it is complete.
+        engine.render(out);
+        CHECK(std::ranges::max(out) == 0.0f);
+        engine.capture(tone(0.5f));
+        engine.capture(tone(0.5f));
+        std::this_thread::sleep_for(3ms);
+        if (i == 5)
+            // A faded and a silent frame may end what was said before.
+            CHECK(recorder.take().size() <= 2);
+    }
+    std::this_thread::sleep_for(100ms);
+    REQUIRE(engine.microphoneTest() == Test::Playing);
+    CHECK_FALSE(engine.transmitting());
+    // Neither does the channel hear it from the speaker.
+    float loudest = 0;
+    int blocks = 0;
+    for (; engine.microphoneTest() == Test::Playing && blocks < 1000; ++blocks) {
+        engine.render(out);
+        loudest = std::max(loudest, std::ranges::max(out));
+        if (blocks % 50 == 0)
+            speakFor(engine, 2);
+    }
+    CHECK(blocks == 100 * AudioEngine::kTestSeconds);
+    CHECK(loudest > 0.4f);
+    CHECK(recorder.take().empty());
+    // A moment later the channel hears us again.
+    speakFor(engine, 10);
+    CHECK(recorder.take().empty());
+    speakFor(engine, 30);
+    CHECK_FALSE(recorder.take().empty());
+}
+
+TEST_CASE("a microphone test that is stopped leaves nothing to hear") {
+    using Test = AudioEngine::MicrophoneTest;
+    AudioEngine engine{unprocessed()};
+    std::vector<float> out(kBlock);
+    engine.startMicrophoneTest();
+    speakFor(engine, 100 * AudioEngine::kTestSeconds + 10);
+    std::this_thread::sleep_for(100ms);
+    REQUIRE(engine.microphoneTest() == Test::Playing);
+    engine.stopMicrophoneTest();
+    CHECK(engine.microphoneTest() == Test::Off);
+    engine.render(out);
+    CHECK(std::ranges::max(out) == 0.0f);
+    // Another sound is not the end of a test.
+    engine.startMicrophoneTest();
+    engine.play(tone(0.5f), 1);
+    engine.render(out);
+    engine.render(out);
+    CHECK(engine.microphoneTest() == Test::Recording);
+}
+
 TEST_CASE("nothing whispered reaches the channel") {
     AudioEngine engine{unprocessed()};
     Recorder recorder{engine};

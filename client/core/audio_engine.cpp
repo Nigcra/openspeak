@@ -270,6 +270,7 @@ struct AudioEngine::Impl {
         std::vector<float> samples;
         float volume = 1;
         std::size_t at = 0;
+        bool test = false;  ///< What the microphone test recorded.
     };
 
     void mixSounds(std::span<float> out, std::size_t channels) {
@@ -283,7 +284,42 @@ struct AudioEngine::Impl {
                     out[i + c] += sample;
             }
         }
-        std::erase_if(sounds, [](const Sound& s) { return s.at >= s.samples.size(); });
+        std::erase_if(sounds, [this](const Sound& s) {
+            if (s.at < s.samples.size())
+                return false;
+            if (s.test)
+                test = MicrophoneTest::Off;
+            return true;
+        });
+    }
+
+    /// Keeps a frame for the microphone test, and plays everything once there is enough.
+    void record(std::span<const float> frame, float level) {
+        const std::lock_guard lock{testMutex};
+        if (test != MicrophoneTest::Recording)
+            return;
+        testDb = std::max(testDb.load(), level);
+        recording.insert(recording.end(), frame.begin(), frame.end());
+        if (recording.size() < static_cast<std::size_t>(kSampleRate) * kTestSeconds)
+            return;
+        // Soft at both ends, so that nothing clicks.
+        constexpr std::size_t fade = kSampleRate / 100;
+        for (std::size_t i = 0; i < fade; ++i) {
+            const float volume = static_cast<float>(i) / fade;
+            recording[i] *= volume;
+            recording[recording.size() - 1 - i] *= volume;
+        }
+        const std::lock_guard soundsLock{soundsMutex};
+        sounds.push_back({std::exchange(recording, {}), 1, 0, true});
+        test = MicrophoneTest::Playing;
+    }
+
+    void stopTest() {
+        const std::lock_guard lock{testMutex};
+        const std::lock_guard soundsLock{soundsMutex};
+        std::erase_if(sounds, [](const Sound& s) { return s.test; });
+        recording = {};
+        test = MicrophoneTest::Off;
     }
 
     /// A packet for `streams[stream]`, on the network thread.
@@ -342,13 +378,19 @@ struct AudioEngine::Impl {
         const float level = levelDb(energy, frame.size());
         microphoneDb = level;
 
+        const bool testing = test != MicrophoneTest::Off;
+        if (testing)
+            record(frame, level);
         chooseAudience();
+        // What was said for the test, or played by it, may still be on its way from the sound card.
+        if (std::exchange(wasTesting, testing) && !testing)
+            guardMs = std::max(guardMs, kWhisperGuardMs);
         // Whispering goes first; it may still be ending.
         const bool priority = priorityHeld && !audience && !wanted;
         if (audience || priority || guardMs > 0)
             gate.close();
         const bool silenced =
-            muted || deafened || audience != wanted || audience == kNobody || guardMs > 0;
+            testing || muted || deafened || audience != wanted || audience == kNobody || guardMs > 0;
         const bool open =
             (audience || priority || gate.update(level, config.frameMs, settings, pushToTalk)) && !silenced;
         guardMs = std::max(0, guardMs - config.frameMs);
@@ -381,7 +423,7 @@ struct AudioEngine::Impl {
         const bool tries = settings.mode == TransmitMode::PushToTalk
                                ? pushToTalk || whisperHeld || priorityHeld
                                : level >= settings.thresholdDb;
-        if (!muted && !deafened)
+        if (wasTesting || (!muted && !deafened))
             unheardMs = 0;
         else if (tries)
             unheardMs = std::min(unheardMs + config.frameMs, 2.0 * kUnheardMs);
@@ -441,6 +483,7 @@ struct AudioEngine::Impl {
     Audience audience;
     Audience wanted;
     int guardMs = 0;
+    bool wasTesting = false;
     static constexpr double kUnheardMs = 500;
     double unheardMs = 0;
     /// Whether what is sent is marked as spoken with priority.
@@ -462,6 +505,10 @@ struct AudioEngine::Impl {
     std::mutex reportMutex;
     std::optional<double> sentLoss;
     double reportedAt = 0;
+    std::mutex testMutex;  // Locked before `soundsMutex` if both are.
+    std::vector<float> recording;
+    std::atomic<float> testDb{-120};
+    std::atomic<MicrophoneTest> test{MicrophoneTest::Off};
     std::mutex soundsMutex;
     std::vector<Sound> sounds;
     PacketSink sink;
@@ -544,6 +591,18 @@ void AudioEngine::play(std::vector<float> sound, float volume) {
     if (impl_->sounds.size() < 4)
         impl_->sounds.push_back({std::move(sound), volume});
 }
+
+void AudioEngine::startMicrophoneTest() {
+    impl_->stopTest();
+    const std::lock_guard lock{impl_->testMutex};
+    impl_->recording.reserve(static_cast<std::size_t>(kSampleRate) * (kTestSeconds + 1));
+    impl_->testDb = -120;
+    impl_->test = MicrophoneTest::Recording;
+}
+
+void AudioEngine::stopMicrophoneTest() { impl_->stopTest(); }
+AudioEngine::MicrophoneTest AudioEngine::microphoneTest() const { return impl_->test; }
+float AudioEngine::microphoneTestDb() const { return impl_->testDb; }
 
 void AudioEngine::setSink(PacketSink sink) {
     const std::lock_guard lock{impl_->sinkMutex};

@@ -1896,6 +1896,46 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Profil und Updates</translation>
     </message>
     <message>
+        <source>Test microphone</source>
+        <translation>Mikrofon testen</translation>
+    </message>
+    <message>
+        <source>Records you for %1 seconds and plays it to you. The others do not hear it.</source>
+        <translation>Nimmt dich %1 Sekunden auf und spielt es dir vor. Die anderen hören nichts davon.</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Stopp</translation>
+    </message>
+    <message>
+        <source>Did that sound good? If not, try another microphone or other settings under “Voice quality”.</source>
+        <translation>Klang das gut? Wenn nicht, versuche ein anderes Mikrofon oder andere Einstellungen unter „Sprachqualität“.</translation>
+    </message>
+    <message>
+        <source>Nothing comes from the microphone. Choose another one, or check the privacy settings of your system.</source>
+        <translation>Vom Mikrofon kommt nichts an. Wähle ein anderes oder prüfe die Datenschutz-Einstellungen deines Systems.</translation>
+    </message>
+    <message>
+        <source>The speaker does not play anything. Choose another one.</source>
+        <translation>Der Lautsprecher spielt nichts ab. Wähle einen anderen.</translation>
+    </message>
+    <message>
+        <source>Say something… %1</source>
+        <translation>Sag etwas … %1</translation>
+    </message>
+    <message>
+        <source>This is how the others hear you.</source>
+        <translation>So hören dich die anderen.</translation>
+    </message>
+    <message>
+        <source>The microphone was silent. Is it turned off, or is it the wrong one?</source>
+        <translation>Das Mikrofon war still. Ist es ausgeschaltet oder das falsche?</translation>
+    </message>
+    <message>
+        <source>You were too quiet to be transmitted. Move the marker under “Sensitivity” to the left, or turn the microphone up.</source>
+        <translation>Du warst zu leise, um übertragen zu werden. Schiebe den Regler bei „Empfindlichkeit“ nach links oder stelle das Mikrofon lauter.</translation>
+    </message>
+    <message>
         <source>While you are connected, your fingerprint on that server is shown here. Admins find you by it.</source>
         <translation>Solange du verbunden bist, steht hier dein Fingerabdruck auf diesem Server. Daran finden dich Admins.</translation>
     </message>

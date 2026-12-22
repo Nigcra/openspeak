@@ -3314,6 +3314,62 @@ private Q_SLOTS:
         QVERIFY(opened);
     }
 
+    void microphoneIsTested() {
+        using Test = AudioEngine::MicrophoneTest;
+        Window w;
+        auto& engine = w.audio().engine();
+        SettingsDialog dialog{w.settings(), w.audio(), &w};
+        dialog.setAttribute(Qt::WA_DontShowOnScreen);
+        dialog.show();
+        auto* button = dialog.findChild<QPushButton*>(QStringLiteral("microphoneTest"));
+        auto* text = dialog.findChild<QLabel*>(QStringLiteral("microphoneTestText"));
+        QVERIFY(button && text);
+        const auto idle = button->text();
+        picture(dialog, QStringLiteral("settings-microphone"));
+
+        // No sound card is used here, so the test speaks and listens itself, faster than in life.
+        const auto run = [&](float volume) {
+            button->click();
+            QCOMPARE(engine.microphoneTest(), Test::Recording);
+            QVERIFY(button->text() != idle);
+            std::vector<float> block(960);
+            double phase = 0;
+            QElapsedTimer time;
+            time.start();
+            while (engine.microphoneTest() == Test::Recording && time.elapsed() < 6000) {
+                for (float& sample : block)
+                    sample = volume * static_cast<float>(std::sin(phase += 2 * std::numbers::pi * 440 / 48000));
+                engine.capture(block);
+                QTest::qWait(1);
+            }
+            QCOMPARE(engine.microphoneTest(), Test::Playing);
+            QTest::qWait(60);
+            while (engine.microphoneTest() == Test::Playing && time.elapsed() < 12000)
+                engine.render(block);
+            QCOMPARE(engine.microphoneTest(), Test::Off);
+            QTRY_COMPARE(button->text(), idle);
+        };
+        auto settings = w.settings();
+        settings.processing = {false, false, false};
+        w.audio().apply(settings);
+        run(0.5f);
+        QVERIFY2(text->text().contains(QStringLiteral("sound good")), qPrintable(text->text()));
+        run(0.0f);
+        QVERIFY2(text->text().contains(QStringLiteral("silent")), qPrintable(text->text()));
+        run(0.003f);
+        QVERIFY2(text->text().contains(QStringLiteral("too quiet")), qPrintable(text->text()));
+        // By hand, and by closing the window.
+        button->click();
+        button->click();
+        QCOMPARE(engine.microphoneTest(), Test::Off);
+        {
+            SettingsDialog other{w.settings(), w.audio(), &w};
+            other.findChild<QPushButton*>(QStringLiteral("microphoneTest"))->click();
+            QCOMPARE(engine.microphoneTest(), Test::Recording);
+        }
+        QCOMPARE(engine.microphoneTest(), Test::Off);
+    }
+
     void settingsKeepWhatChangedMeanwhile() {
         Window w;
         const SavedServer added{QStringLiteral("New"), {QStringLiteral("new.example.org"), true, {}}, true, {}};

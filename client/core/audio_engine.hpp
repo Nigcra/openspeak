@@ -83,6 +83,16 @@ public:
     /// off for them, at `volume` times the output volume.
     void play(std::vector<float> sound, float volume);
 
+    /// Lets people hear themselves: records the microphone for `kTestSeconds`, as others would
+    /// get it, and then plays that once. Until it is over nothing is transmitted.
+    enum class MicrophoneTest { Off, Recording, Playing };
+    static constexpr int kTestSeconds = 5;
+    void startMicrophoneTest();
+    void stopMicrophoneTest();
+    MicrophoneTest microphoneTest() const;
+    /// The loudest moment of the last recording, measured like `microphoneDb`.
+    float microphoneTestDb() const;
+
     void setSink(PacketSink sink);
     void setProcessing(const VoiceProcessor::Settings& settings);
     void setGate(const VoiceGate::Settings& settings);
