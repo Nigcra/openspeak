@@ -35,6 +35,7 @@ struct Transfer {
     QString peerName;
     QString name;
     QString path;  ///< Where it is read from, or saved to.
+    QString part;  ///< Where it is written until it is complete, next to `path`; made for it alone.
     bool sending = false;
     std::uint64_t size = 0;
     std::uint64_t bytes = 0;
@@ -249,6 +250,9 @@ Q_SIGNALS:
     /// The server's certificate is not trusted yet; closed() comes first. The user may compare
     /// `fingerprint` with what the server shows, and trust it with trustAndRetry().
     void certificateUnknown(const QString& fingerprint);
+    /// Instead of the key we trust, the server has a certificate of an authority; closed() comes
+    /// first. trustAndRetry() with kPublicCertificate accepts it.
+    void certificateNowPublic();
     /// The server says it is one we know, but from other places than this one; closed() comes
     /// first. If the user knows better, acceptServerAndRetry() goes on.
     void serverKnownElsewhere(const QString& serverId, const QStringList& hosts);
@@ -321,7 +325,14 @@ private:
     void startWaiting();
     int running(bool sending) const;
     /// Removes what a receiver had written so far.
-    static void discard(const Transfer& t);
+    static void discard(Transfer& t);
+    /// Makes an empty file or folder for what arrives, or returns false.
+    static bool reserve(Transfer& t);
+    /// `path`, or one like it if another transfer is going to write there.
+    QString freePath(const QString& path) const;
+    /// The session this person has now, also after connecting again. Numbers of sessions may
+    /// belong to somebody else later, so moderation must not rely on them alone.
+    std::optional<std::uint32_t> sessionOf(const User& user) const;
     /// Somebody else's transfers that wait for us, by transfer.
     std::map<std::uint64_t, FilePeer> waitingPeers_;
     /// Offers we have accepted but not yet asked the server for, oldest first.

@@ -169,6 +169,26 @@ TEST_CASE("a folder arrives with everything in it, as it was") {
     CHECK(fs::is_regular_file(target / "leer.txt"));
 }
 
+TEST_CASE("a folder with very many files arrives") {
+    // The list of them does not fit into one message of the connection.
+    TempFolder from, to;
+    write(from.path / "one.txt", "x");
+    std::vector<FileTransfer::Item> items;
+    for (int i = 0; i < 6000; ++i)
+        items.push_back({text(u8"Müll/") + std::string(60, 'a') + std::to_string(i), from.path / "one.txt", 1});
+    std::size_t placed = 0;
+    // All into the same few files, as creating thousands takes long.
+    Pair pair{{items, {}}, total(items), {{}, [&](const std::string& path) {
+                  CHECK(path == items[placed].path);
+                  return to.path / std::to_string(placed++ % 3);
+              }}, total(items)};
+    const auto result = pair.run();
+    REQUIRE(result);
+    CHECK(result->first == "");
+    CHECK(result->second == "");
+    CHECK(placed == items.size());
+}
+
 TEST_CASE("a lone file arrives where the receiver wants it") {
     TempFolder from, to;
     write(from.path / "daten.bin", pattern(2 * 1024 * 1024 + 5, 3));

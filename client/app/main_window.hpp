@@ -92,6 +92,7 @@ private:
     /// Asks once whether to trust a certificate the server made for itself.
     void askToTrust(const QString& fingerprint);
     /// Asks whether a server may be one that is known from other addresses.
+    void askAboutPublicCertificate();
     void askAboutKnownServer(const QString& serverId, const QStringList& hosts);
     /// Whether a key from a link may replace the one trusted so far; trusts it if so.
     bool askToTrustLink(const ServerAddress& address);

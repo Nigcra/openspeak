@@ -148,7 +148,8 @@ enum class CloseReason {
     Unreachable,
     /// No secure connection. `code` says why if it is the certificate: "unknown_certificate"
     /// before we trust one, "certificate_changed" for another key than the one we trust, and
-    /// "certificate_not_public" for one of the server's own where an authority signed it before.
+    /// "certificate_not_public" for one of the server's own where an authority signed it before,
+    /// and "certificate_now_public" the other way round.
     /// "server_elsewhere" if it says it is a server we know from another place, see
     /// Session::Config::knownServers.
     Untrusted,

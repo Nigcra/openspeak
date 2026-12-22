@@ -2,6 +2,7 @@
 
 pub mod access;
 mod api;
+pub mod backups;
 mod hub;
 mod icon;
 mod icon_search;

@@ -72,6 +72,42 @@ pub struct Backup {
     pub rules: Vec<BackupRule>,
     pub bans: Vec<BackupBan>,
     pub audit_log: Vec<BackupAudit>,
+    /// All permissions the server knew, which tells those nobody has from those that came later.
+    /// Missing in backups from before 0.1.24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<String>>,
+}
+
+/// Permissions that came later, and the one whose rules they started with, as in the
+/// migrations.
+const LATER_PERMISSIONS: [(Permission, Permission); 2] = [
+    (Permission::Webcam, Permission::ShareScreen),
+    (Permission::PrioritySpeaker, Permission::Kick),
+];
+
+impl Backup {
+    /// Rules for permissions that did not exist when the backup was made. A restore replaces
+    /// all rules, and without these, nobody would have the new permissions.
+    fn missing_rules(&self) -> Vec<BackupRule> {
+        let mut missing = Vec::new();
+        for (new, like) in LATER_PERMISSIONS {
+            let (new, like) = (new.name(), like.name());
+            let known = match &self.permissions {
+                Some(known) => known.contains(&new),
+                // An older backup does not say it, but if it was ever used, it was there.
+                None => {
+                    self.rules.iter().any(|r| r.permission == new)
+                        || self.audit_log.iter().any(|e| e.details["permission"] == new.as_str())
+                }
+            };
+            if known {
+                continue;
+            }
+            let same = self.rules.iter().filter(|r| r.permission == like);
+            missing.extend(same.map(|r| BackupRule { permission: new.clone(), ..r.clone() }));
+        }
+        missing
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -389,7 +425,7 @@ impl Changes {
 
 /// Writes a file only the user the server runs as can read: it holds password hashes and
 /// the key of the certificate. On Windows, files have the rights of their folder.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -502,6 +538,18 @@ impl Store {
         anyhow::bail!("this server is built without PostgreSQL; use sqlite://… instead")
     }
 
+    /// Where a backup of this database goes: next to an SQLite file, otherwise where the server
+    /// was started.
+    pub fn folder(&self) -> &std::path::Path {
+        &self.folder
+    }
+
+    /// Whether [`Self::open`] would find an SQLite file, instead of creating an empty one. True
+    /// for other databases, which it never creates.
+    pub fn exists(url: &str) -> bool {
+        SqliteConnectOptions::from_str(url).map_or(true, |o| o.get_filename().exists())
+    }
+
     pub async fn load(&self) -> Result<Access, sqlx::Error> {
         match &self.db {
             #[cfg(feature = "postgres")]
@@ -612,19 +660,23 @@ impl Store {
             tracing::error!("cannot keep the state before the restore in {}: {e}", path.display());
             refuse(ErrorCode::Unavailable, "cannot keep the state before the restore")
         })?;
+        let mut backup = backup.clone();
         // A backup from before servers had certificates keeps the one there is.
-        let merged;
-        let backup = if backup.settings.contains_key(crate::tls::KEY) {
-            backup
-        } else {
-            let mut with = backup.clone();
-            for (name, value) in before.settings.iter().filter(|(name, _)| name.starts_with("tls."))
-            {
-                with.settings.insert(name.clone(), value.clone());
-            }
-            merged = with;
-            &merged
-        };
+        if !backup.settings.contains_key(crate::tls::KEY) {
+            let kept = before.settings.iter().filter(|(name, _)| name.starts_with("tls."));
+            backup.settings.extend(kept.map(|(name, value)| (name.clone(), value.clone())));
+        }
+        let missing = backup.missing_rules();
+        if !missing.is_empty() {
+            let mut names: Vec<_> = missing.iter().map(|r| r.permission.as_str()).collect();
+            names.dedup();
+            tracing::info!(
+                "the backup is from before these permissions, which get their usual rules: {}",
+                names.join(", ")
+            );
+            backup.rules.extend(missing);
+        }
+        let backup = &backup;
         let change = Change::Restore { saved_as: name.clone() };
         let restored = self.restore_now(actor, backup, &change).await;
         let access = match restored {
@@ -1154,14 +1206,6 @@ fn target(change: &Change, access: &Access) -> String {
 
 fn account_name(access: &Access, id: AccountId) -> String {
     access.accounts.get(&id).map(|a| a.name.clone()).unwrap_or_default()
-}
-
-/// The name of a permission in the protocol and the database.
-fn word(permission: &Permission) -> String {
-    match serde_json::to_value(permission) {
-        Ok(Value::String(word)) => word,
-        _ => unreachable!("permissions serialize as strings"),
-    }
 }
 
 impl Change {

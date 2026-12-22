@@ -32,6 +32,11 @@ const std::string kDamaged = "damaged";
 const std::string kFailed = "failed ";
 /// Texts of the sender: the list of files first, the checksum at the end.
 const std::string kManifest = "manifest ";
+/// Before that, all but the end of a list that is too long for one message. Older receivers do not
+/// know it and refuse the rest of the list.
+const std::string kManifestPart = "manifest-part ";
+constexpr std::size_t kManifestPiece = 48 * 1024;
+constexpr std::size_t kMaxManifest = 64 * 1024 * 1024;
 const std::string kChecksum = "sha256 ";
 /// The kind of data channel of clients that send these. Older ones send the bare file.
 const std::string kProtocol = "openspeak-file/2";
@@ -256,25 +261,46 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
         }
         emit(&Events::connected, through);
         if (direction == Direction::Send) {
-            json list = json::array();
-            for (const auto& item : files.items)
-                list.push_back({{"path", item.path}, {"size", item.size}});
-            sendText(kManifest + json{{"files", list}}.dump());
+            if (!sendManifest()) {
+                finish("the list of files could not be sent");
+                return;
+            }
             pump();
         }
     }
 
-    void sendText(const std::string& text) {
+    bool sendManifest() {
+        std::string text;
+        try {
+            json list = json::array();
+            for (const auto& item : files.items)
+                list.push_back({{"path", item.path}, {"size", item.size}});
+            // Only ASCII, so that it can be cut anywhere.
+            text = json{{"files", std::move(list)}}.dump(-1, ' ', true);
+        } catch (const std::exception&) {
+            return false;  // A name that is no text.
+        }
+        std::size_t at = 0;
+        for (; text.size() - at > kManifestPiece; at += kManifestPiece)
+            if (!sendText(kManifestPart + text.substr(at, kManifestPiece)))
+                return false;
+        return sendText(kManifest + text.substr(at));
+    }
+
+    /// False if it cannot be sent, which mostly means that the connection ends.
+    bool sendText(const std::string& text) {
         std::shared_ptr<rtc::DataChannel> channel;
         {
             const std::lock_guard lock{mutex};
             channel = dc;
         }
         try {
-            if (channel)
-                channel->send(text);
+            if (!channel)
+                return false;
+            channel->send(text);
+            return true;
         } catch (const std::exception&) {
-            // The end of the connection is noticed elsewhere.
+            return false;
         }
     }
 
@@ -293,8 +319,23 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
         }
         if (text.starts_with(kManifest))
             manifest(text.substr(kManifest.size()));
+        else if (text.starts_with(kManifestPart))
+            manifestPart(text.substr(kManifestPart.size()));
         else if (text.starts_with(kChecksum))
             verify(text.substr(kChecksum.size()));
+    }
+
+    void manifestPart(const std::string& text) {
+        {
+            const std::lock_guard lock{mutex};
+            if (finished || !checked || !written.empty())
+                return;
+            if (listed.size() + text.size() <= kMaxManifest) {
+                listed += text;
+                return;
+            }
+        }
+        finish("the list of files is too long");
     }
 
     /// Where every file goes, before any of them arrives.
@@ -305,7 +346,7 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
             if (finished || !checked || !written.empty())
                 return;
             try {
-                const auto list = json::parse(text).at("files");
+                const auto list = json::parse(std::exchange(listed, {}) + text).at("files");
                 if (list.empty() || list.size() > kMaxItems)
                     throw std::runtime_error{"too many files"};
                 std::uint64_t total = 0;
@@ -337,12 +378,17 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     /// Creates the files that are next and empty, which no data will open. Called with the lock held.
     std::string openEmpty() {
         while (!out.is_open() && current < sizes.size() && sizes[current] == 0) {
-            if (!create(written[current]))
+            if (!create(written[current]) || !close())
                 return "the file cannot be written";
-            out.close();
             ++current;
         }
         return {};
+    }
+
+    /// The last of it is only written now, which fails if the disk is full.
+    bool close() {
+        out.close();
+        return !out.fail();
     }
 
     bool create(const std::filesystem::path& file) {
@@ -472,7 +518,8 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                     at += piece;
                     left -= piece;
                     if (left == 0) {
-                        out.close();
+                        if (!close() && error.empty())
+                            error = "the file cannot be written";
                         ++current;
                         if (error.empty())
                             error = openEmpty();
@@ -629,6 +676,7 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     std::uint64_t left = 0;
     /// Where the receiver writes, and how much goes into each.
     std::vector<std::filesystem::path> written;
+    std::string listed;  ///< The list of files so far, if it comes in parts.
     std::vector<std::uint64_t> sizes;
     std::mutex eventsMutex;
     Events events;

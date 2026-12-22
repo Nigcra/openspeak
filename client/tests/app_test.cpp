@@ -886,6 +886,44 @@ private Q_SLOTS:
         transfer(false, folder.filePath(QStringLiteral("direkt.bin")));
         picture(b, QStringLiteral("26-files"));
         transfer(true, folder.filePath(QStringLiteral("relay.bin")));
+        // A file somebody else calls like the unfinished one stays, and an old one is replaced.
+        {
+            QFile foreign{folder.filePath(QStringLiteral("alt.bin.part"))};
+            QVERIFY(foreign.open(QIODevice::WriteOnly));
+            foreign.write("mine");
+            QFile old{folder.filePath(QStringLiteral("alt.bin"))};
+            QVERIFY(old.open(QIODevice::WriteOnly));
+            old.write("old");
+        }
+        offered = 0;
+        a.connection().setRelayOnly(false);
+        b.connection().setRelayOnly(false);
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_VERIFY(offered);
+        const auto first = offered;
+        offered = 0;
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_VERIFY(offered);
+        // Two with the same target at the same time do not get in each other's way.
+        const auto same = folder.filePath(QStringLiteral("alt.bin"));
+        b.connection().acceptFile(first, same);
+        b.connection().acceptFile(offered, same);
+        const auto both = [&] {
+            const auto& all = b.connection().transfers();
+            return all.size() >= 2 && all[all.size() - 1].status == Transfer::Status::Done &&
+                   all[all.size() - 2].status == Transfer::Status::Done;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(both(), 30000);
+        for (const auto* name : {"alt.bin", "alt (2).bin"}) {
+            QFile file{folder.filePath(QString::fromLatin1(name))};
+            QVERIFY2(file.open(QIODevice::ReadOnly), name);
+            QVERIFY(file.readAll() == content);
+        }
+        QFile foreign{same + QStringLiteral(".part")};
+        QVERIFY(foreign.open(QIODevice::ReadOnly));
+        QCOMPARE(foreign.readAll(), QByteArray{"mine"});
+        foreign.close();
+        QCOMPARE(QDir{folder.path()}.entryList({QStringLiteral("*.part")}).size(), 1);
         QVERIFY(b.findChild<QWidget*>(QStringLiteral("transfers"))->isVisible());
         b.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
         QVERIFY(b.connection().transfers().empty());
@@ -1015,6 +1053,24 @@ private Q_SLOTS:
 #endif
     }
 
+    void authoritiesDoNotReplaceTrustedKeys() {
+        Window w;
+        w.login(port_, QStringLiteral("Anna"));
+        auto& connection = w.connection();
+        QSignalSpy closed{&connection, &Connection::closed};
+        QString shown;
+        QTimer::singleShot(0, this, [&] {
+            if (auto* box = w.findChild<QMessageBox*>(QStringLiteral("publicCertificateBox"))) {
+                shown = box->text();
+                box->button(QMessageBox::Cancel)->click();
+            }
+        });
+        connection.closeForTest({CloseReason::Untrusted, "certificate_now_public", {}, {}, std::string(43, 'A')});
+        QVERIFY(shown.contains(QStringLiteral("authority")));
+        QCOMPARE(closed.size(), 1);
+        QVERIFY(connection.state() == Connection::State::Offline);
+    }
+
     void updatesAreOffered() {
         if (!updatesSupported())
             QSKIP("only the Windows client updates itself");
@@ -1086,10 +1142,26 @@ private Q_SLOTS:
         w.get<QPushButton>("updateNow")->click();
         w.installOnQuit();
         QCOMPARE(installers, 1);
-        QFile::remove(started);
+
+        // Changed while it waited, it is not started, and fetched again when asked for.
+        {
+            QFile changed{started};
+            QVERIFY(changed.open(QIODevice::WriteOnly));
+            changed.write(QByteArray(installer.size(), 'y'));
+        }
+        w.get<QPushButton>("updateNow")->click();
+        QCOMPARE(installers, 1);
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("was changed")));
+        w.get<QPushButton>("updateNow")->click();
+        QTRY_COMPARE(installers, 2);
 
         // An installer that cannot be started stays offered.
-        w.setInstaller([](const QString&, bool) { return false; });
+        w.setInstaller([&](const QString& path, bool) {
+            // Nobody can replace it at this moment.
+            QFile locked{path};
+            [&] { QVERIFY(!locked.open(QIODevice::ReadWrite)); }();
+            return false;
+        });
         w.get<QPushButton>("updateNow")->click();
         QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("could not be installed")));
         QVERIFY(bar->isVisible());
@@ -2797,6 +2869,21 @@ private Q_SLOTS:
         picture(guest, QStringLiteral("16-subchannels"));
         chef.connection().move(who(chef, "Gast"), 2);
         QTRY_VERIFY(!anna.tree().contains(QStringLiteral("Schach/Talk")));
+
+        // After the server has started again, the number of a session belongs to somebody else, who
+        // must not be the one moderated. The right one is found under another number.
+        auto stranger = who(chef, "Gast");
+        stranger.fingerprint = "0000-0000-0000-0000";
+        QCOMPARE(who(chef, "Gast").channelId, 2u);
+        chef.connection().move(stranger, 1);
+        QTest::qWait(300);
+        QCOMPARE(who(chef, "Gast").channelId, 2u);
+        auto renumbered = who(chef, "Gast");
+        renumbered.sessionId += 1000;
+        chef.connection().move(renumbered, 1);
+        QTRY_COMPARE(who(chef, "Gast").channelId, 1u);
+        chef.connection().move(who(chef, "Gast"), 2);
+        QTRY_COMPARE(who(chef, "Gast").channelId, 2u);
 
         // A channel only some may enter, and one where only some may speak.
         std::uint32_t games = 0;

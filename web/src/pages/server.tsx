@@ -3,11 +3,12 @@
 
 import { type DragEvent, type ReactNode, useState } from "react";
 import { ApiError, type Channel, type Me, type Status, call, download, forgetLogin, useData } from "../api";
-import { subtree } from "../channels";
+import { nested, subtree } from "../channels";
 import { t } from "../i18n";
-import { Badges, Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { Badges, Dialog, ErrorNote, Field, Loaded, Page, textOf, useAction, useDialog } from "../ui";
 import { Durations } from "./accounts";
-import { ChannelIcon, IconDialog } from "./channel_icon";
+import { channelDialogs } from "./channel_dialogs";
+import { ChannelIcon } from "./channel_icon";
 
 type Person = Status["users"][number];
 type Place = Status["channels"][number];
@@ -35,54 +36,7 @@ export function Server({ me }: { me: Me }) {
 
   const manageable = (id: number) => stored.data?.find((c) => c.id === id)?.manageable ?? false;
 
-  const createIn = (parent: Place | null) =>
-    show(
-      <Dialog
-        title={parent ? t("New subchannel in {name}", { name: parent.name }) : t("New channel")}
-        action={t("Create")}
-        onClose={close}
-        onSubmit={async (form) => {
-          await call("POST", "/channels", { name: textOf(form, "name").trim(), parent_id: parent?.id ?? null });
-          reload();
-        }}
-      >
-        <NameField />
-      </Dialog>,
-    );
-
-  const rename = (channel: Place) =>
-    show(
-      <Dialog
-        title={t("Rename {name}", { name: channel.name })}
-        action={t("Rename")}
-        onClose={close}
-        onSubmit={async (form) => {
-          await call("PATCH", `/channels/${channel.id}`, { name: textOf(form, "name").trim() });
-          reload();
-        }}
-      >
-        <NameField value={channel.name} />
-      </Dialog>,
-    );
-
-  const chooseIcon = (channel: Place) =>
-    show(<IconDialog of={channel} path={`/channels/${channel.id}/icon`} onClose={close} onSaved={reload} />);
-
-  const remove = (channel: Place) =>
-    show(
-      <Dialog
-        title={t("Delete the channel {name}?", { name: channel.name })}
-        action={t("Delete")}
-        danger
-        onClose={close}
-        onSubmit={async () => {
-          await call("DELETE", `/channels/${channel.id}`);
-          reload();
-        }}
-      >
-        <p>{t("People in it are moved to the first channel. Its permissions are lost.")}</p>
-      </Dialog>,
-    );
+  const { create, rename, chooseIcon, remove } = channelDialogs(show, close, reload);
 
   const moveChannel = (channels: Place[], channel: Place, parent: number | null) => {
     if (subtree(channels, channel.id).includes(parent ?? -1) || channel.parent_id === parent) return;
@@ -109,7 +63,7 @@ export function Server({ me }: { me: Me }) {
         <Field label={t("Into")}>
           {(a) => (
             <select {...a} name="channel" defaultValue={person.channel_id} autoFocus>
-              {ordered(channels).map(({ channel, depth }) => (
+              {nested(channels).map(({ channel, depth }) => (
                 <option key={channel.id} value={channel.id}>
                   {" ".repeat(depth) + channel.name}
                 </option>
@@ -191,7 +145,7 @@ export function Server({ me }: { me: Me }) {
       title={t("Server")}
       action={
         may("manage_channels") && (
-          <button className="primary" onClick={() => createIn(null)}>
+          <button className="primary" onClick={() => create()}>
             {t("New channel")}
           </button>
         )
@@ -228,10 +182,12 @@ export function Server({ me }: { me: Me }) {
                   <span className="tag">{people.length || ""}</span>
                   {changeable && (
                     <Menu label={t("Actions for {name}", { name: channel.name })}>
-                      <button onClick={() => createIn(channel)}>{t("New subchannel")}</button>
+                      <button onClick={() => create(channel)}>{t("New subchannel")}</button>
                       <button onClick={() => rename(channel)}>{t("Rename")}</button>
                       <button onClick={() => chooseIcon(channel)}>{t("Icon")}</button>
-                      <button className="danger" onClick={() => remove(channel)}>{t("Delete")}</button>
+                      {channel !== channels[0] && (
+                        <button className="danger" onClick={() => remove(channels, channel)}>{t("Delete")}</button>
+                      )}
                     </Menu>
                   )}
                 </div>
@@ -297,19 +253,6 @@ export function Server({ me }: { me: Me }) {
       </Loaded>
     </Page>
   );
-}
-
-/// Channels in the order of the tree, for choosing one.
-function ordered(channels: Place[]) {
-  const placed: { channel: Place; depth: number }[] = [];
-  const add = (parent: number | null, depth: number) => {
-    for (const channel of channels.filter((c) => c.parent_id === parent)) {
-      placed.push({ channel, depth });
-      add(channel.id, depth + 1);
-    }
-  };
-  add(null, 0);
-  return placed;
 }
 
 /// A button that opens a short list of actions.

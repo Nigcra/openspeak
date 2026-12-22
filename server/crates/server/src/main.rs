@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use clap::{Parser, Subcommand};
 use openspeak_server::access::Access;
+use openspeak_server::backups::{self, Daily};
 use openspeak_server::store::{self, Actor, Change, Store};
 use openspeak_server::tls::{Acceptor, Identity, Tls, close_silent};
 use openspeak_server::{Config, FileRelay, app, detect_ip, new_bot_key, password};
@@ -93,6 +94,13 @@ struct Args {
     /// then tells where users come from; without this, banning one guest bans them all
     #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY")]
     trusted_proxy: Option<IpAddr>,
+    /// Where a backup is kept every day, which holds all secrets of the server
+    /// [default: the folder "backups" next to the SQLite file]
+    #[arg(long, env = "OPENSPEAK_BACKUP_FOLDER")]
+    backup_folder: Option<PathBuf>,
+    /// How many daily backups stay; older ones are deleted. 0 for no daily backups
+    #[arg(long, env = "OPENSPEAK_BACKUP_KEEP", default_value_t = 7)]
+    backup_keep: usize,
     /// Lets Prometheus read /metrics from other machines, sent as "Authorization: Bearer
     /// <token>". Without it, /metrics only answers on this machine
     #[arg(long, env = "OPENSPEAK_METRICS_TOKEN", hide_env_values = true)]
@@ -108,6 +116,9 @@ enum Command {
     /// A running server takes over the changes
     #[command(subcommand)]
     Account(AccountCommand),
+    /// Write a backup of everything in the database into a file, also while the server runs. An
+    /// older file of that name is replaced. Restore it on the "Server" page
+    Backup { file: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -303,14 +314,31 @@ async fn main() -> anyhow::Result<()> {
     // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
     args.password = args.password.filter(|p| !p.is_empty());
     let afk_channel = Some(args.afk_channel.clone()).filter(|name| !name.is_empty());
+    if matches!(args.command, Some(Command::Backup { .. })) {
+        ensure!(!args.no_database, "a backup needs a database, not --no-database");
+        ensure!(
+            Store::exists(&args.database_url),
+            "there is no database at {}; --database-url says where it is",
+            args.database_url
+        );
+    }
     let store = if args.no_database {
         None
     } else {
         Some(Store::open(&args.database_url, &args.channels, afk_channel.as_deref()).await?)
     };
-    if let Some(Command::Account(command)) = args.command {
-        let store = store.context("accounts need a database, not --no-database")?;
-        return manage_accounts(&store, command).await;
+    match args.command {
+        Some(Command::Account(command)) => {
+            let store = store.context("accounts need a database, not --no-database")?;
+            return manage_accounts(&store, command).await;
+        }
+        Some(Command::Backup { file }) => {
+            let store = store.context("a backup needs a database, not --no-database")?;
+            backups::write(&file, &store.backup().await?)?;
+            println!("Wrote {}. It holds all secrets of the server.", file.display());
+            return Ok(());
+        }
+        None => {}
     }
     if let Some(store) = &store {
         first_admin(store, &args.admin_name, &args.listen, !args.no_tls).await?;
@@ -365,6 +393,10 @@ async fn main() -> anyhow::Result<()> {
         stats_interval: Duration::from_secs_f64(args.stats_interval.max(0.1).clamp(0.1, 3600.0)),
         tls: tls.clone(),
     };
+    if let Some(store) = config.store.clone().filter(|_| args.backup_keep > 0) {
+        let folder = args.backup_folder.unwrap_or_else(|| store.folder().join("backups"));
+        tokio::spawn(Daily { folder, keep: args.backup_keep }.run(store));
+    }
     // Renews the server's own certificate in time, also when it runs for years.
     if let (Some(tls), Some(store)) = (tls.clone().filter(|tls| tls.own), config.store.clone()) {
         tokio::spawn(async move {

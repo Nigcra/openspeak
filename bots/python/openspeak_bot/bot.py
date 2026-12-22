@@ -16,7 +16,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from .player import Player
 
@@ -29,6 +29,10 @@ INTERVAL = 1.0
 # After these, connecting again would only be refused again.
 FINAL_ERRORS = {"authentication_failed", "banned", "kicked", "unsupported_version",
                 "certificate_changed"}
+# As in the voice client, for addresses and links without a port.
+DEFAULT_PORT = 9870
+# The server sends all channels and people at once, which is long on a large one.
+MAX_MESSAGE = 8 * 1024 * 1024
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -135,9 +139,16 @@ class Message:
 Handler = Callable[..., Awaitable[None]]
 
 
+def _with_port(address: str) -> str:
+    host, slash, path = address.partition("/")
+    if urlsplit("//" + host).port is None:
+        host = f"{host}:{DEFAULT_PORT}"
+    return host + slash + path
+
+
 class Bot:
     """Connects to `address` (`host:port`, a link such as `openspeak://host:port#key`, or a
-    `wss://` URL) with the bot's `key`.
+    `wss://` URL) with the bot's `key`. Without a port it is 9870, or 443 in a `wss://` URL.
 
     Servers encrypt with a certificate they made for themselves, unless an authority signed
     theirs. For such a certificate, give the key the server shows as `fingerprint`, or use a link
@@ -160,9 +171,9 @@ class Bot:
             link = urlsplit(address)
             fingerprint = fingerprint or link.fragment or None
             plain = "tls=0" in link.query.split("&")
-            address = ("ws://" if plain else "wss://") + link.netloc
+            address = ("ws://" if plain else "wss://") + _with_port(link.netloc)
         elif "://" not in address:
-            address = ("wss://" if tls else "ws://") + address
+            address = ("wss://" if tls else "ws://") + _with_port(address)
         self.url = address.rstrip("/") + ("" if address.endswith("/ws") else "/ws")
         host = urlsplit(self.url).hostname or ""
         if self.url.startswith("ws://") and host not in LOCAL_HOSTS:
@@ -322,7 +333,8 @@ class Bot:
                 if error.code in FINAL_ERRORS:
                     raise
                 log.warning("refused: %s", error)
-            except (OSError, ConnectionClosed, asyncio.TimeoutError) as error:
+            # InvalidHandshake: a proxy in front of the server answers while that starts again.
+            except (OSError, ConnectionClosed, InvalidHandshake, asyncio.TimeoutError) as error:
                 log.warning("connection lost: %s", error)
             if self._stopping:
                 break
@@ -337,7 +349,7 @@ class Bot:
             await self._connection.close()
 
     async def _session(self) -> None:
-        async with connect(self.url, ssl=self._ssl, max_size=64 * 1024, open_timeout=10) as connection:
+        async with connect(self.url, ssl=self._ssl, max_size=MAX_MESSAGE, open_timeout=10) as connection:
             if self.fingerprint:
                 certificate = connection.transport.get_extra_info("ssl_object").getpeercert(True)
                 if key_fingerprint(certificate) != self.fingerprint:

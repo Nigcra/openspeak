@@ -50,8 +50,8 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 [CustomMessages]
 en.Firewall=Allowing OpenSpeak through the Windows Firewall...
 de.Firewall=OpenSpeak in der Windows-Firewall freigeben...
-en.DeleteSettings=Also delete your OpenSpeak settings and saved servers?
-de.DeleteSettings=Auch deine OpenSpeak-Einstellungen und gespeicherten Server löschen?
+en.DeleteSettings=Also delete your OpenSpeak settings, saved servers and profiles?%n%nServers know you by your profile. Without it, you lose your name and your rights there, and only an exported profile brings them back.
+de.DeleteSettings=Auch deine OpenSpeak-Einstellungen, gespeicherten Server und Profile löschen?%n%nServer erkennen dich an deinem Profil. Ohne es verlierst du dort deinen Namen und deine Rechte, und nur ein exportiertes Profil bringt sie zurück.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -103,10 +103,12 @@ begin
   Result := (PageID = wpSelectTasks) and (WizardForm.PrevAppDir <> '');
 end;
 
-// Settings stay for a later installation, unless the person wants them gone.
+// Settings stay for a later installation, unless the person wants them gone. With the rights of
+// somebody else, this sees the settings of that account: usually none, so nothing is asked.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
+  if (CurUninstallStep = usPostUninstall) and not UninstallSilent
+    and RegKeyExists(HKEY_CURRENT_USER, 'Software\OpenSpeak') then
     if MsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\OpenSpeak');
 end;

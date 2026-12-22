@@ -14,9 +14,11 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "core/log.hpp"
 
@@ -601,7 +603,7 @@ void Connection::acceptFile(std::uint32_t offerId, const QString& path) {
     const auto user = server_.users.find(transfer.peer);
     transfer.peerName = user != server_.users.end() ? QString::fromStdString(user->second.nickname) : QString{};
     transfer.name = QString::fromStdString(offer->second.name);
-    transfer.path = path;
+    transfer.path = freePath(path);
     transfer.size = offer->second.size;
     transfer.folder = offer->second.folder;
     transfer.status = Transfer::Status::Waiting;
@@ -699,14 +701,51 @@ void Connection::onFilePeer(const FilePeer& peer) {
     begin(t->id, peer);
 }
 
-void Connection::discard(const Transfer& t) {
-    if (t.sending)
+void Connection::discard(Transfer& t) {
+    // Only what this transfer made itself.
+    if (t.part.isEmpty())
         return;
-    const auto part = t.path + QStringLiteral(".part");
     if (t.folder)
-        QDir{part}.removeRecursively();
+        QDir{t.part}.removeRecursively();
     else
-        QFile::remove(part);
+        QFile::remove(t.part);
+    t.part.clear();
+}
+
+bool Connection::reserve(Transfer& t) {
+    discard(t);
+    QDir{}.mkpath(QFileInfo{t.path}.path());
+    for (int n = 1; n < 1000; ++n) {
+        const auto part = t.path + (n == 1 ? QStringLiteral(".part") : QStringLiteral(".%1.part").arg(n));
+        QFile file{part};
+        if (t.folder ? QDir{}.mkdir(part) : file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            t.part = part;
+            return true;
+        }
+        if (!QFileInfo::exists(part))
+            return false;  // Not taken, so nothing can be written here.
+    }
+    return false;
+}
+
+QString Connection::freePath(const QString& path) const {
+    const auto taken = [&](const QString& wanted) {
+        return std::ranges::any_of(transfers_, [&](const Transfer& t) {
+            return !t.sending &&
+                   (t.status == Transfer::Status::Waiting || t.status == Transfer::Status::Connecting ||
+                    t.status == Transfer::Status::Running) &&
+                   QDir::cleanPath(t.path).compare(QDir::cleanPath(wanted), Qt::CaseInsensitive) == 0;
+        });
+    };
+    if (!taken(path))
+        return path;
+    const QFileInfo info{path};
+    const auto end = info.suffix().isEmpty() ? QString{} : u'.' + info.suffix();
+    for (int n = 2;; ++n) {
+        const auto other = info.dir().filePath(info.completeBaseName() + QStringLiteral(" (%1)").arg(n) + end);
+        if (!taken(other) && !QFileInfo::exists(other))
+            return other;
+    }
 }
 
 void Connection::begin(std::uint64_t id, FilePeer peer) {
@@ -761,7 +800,8 @@ void Connection::begin(std::uint64_t id, FilePeer peer) {
             files.items = own->second.items;
     } else {
         // Into a folder next to the target, which takes its place at the end.
-        const auto part = t->path + QStringLiteral(".part");
+        // If nothing can be written there, the transfer finds out as well, and tells the sender.
+        const auto part = reserve(*t) ? t->part : t->path + QStringLiteral(".part");
         const bool folder = t->folder;
         files.place = [part, folder](const std::string& path) -> std::filesystem::path {
             if (!folder)
@@ -774,7 +814,6 @@ void Connection::begin(std::uint64_t id, FilePeer peer) {
             }
             return inside.isEmpty() ? std::filesystem::path{} : std::filesystem::path{(part + inside).toStdWString()};
         };
-        discard(*t);
     }
     try {
         running_[id] = std::make_unique<FileTransfer>(
@@ -786,6 +825,7 @@ void Connection::begin(std::uint64_t id, FilePeer peer) {
         log::error("file transfer " + std::to_string(id) + " could not start: " + e.what());
         t->status = Transfer::Status::Failed;
         t->error = QString::fromUtf8(e.what());
+        discard(*t);
     }
     Q_EMIT transfersChanged();
 }
@@ -822,22 +862,24 @@ void Connection::onTransferEnded(std::uint64_t id, const std::string& error) {
     auto* t = transfer(id);
     if (!t)
         return;
-    const auto part = t->path + QStringLiteral(".part");
     if (!t->sending && error.empty()) {
         // The person agreed to replace an existing file when choosing the name. A folder gets a
         // name of its own instead, see Chat::save().
         bool saved = false;
         if (t->folder) {
-            saved = !QFileInfo::exists(t->path) && QDir{}.rename(part, t->path);
+            saved = !QFileInfo::exists(t->path) && QDir{}.rename(t->part, t->path);
         } else {
-            QFile::remove(t->path);
-            saved = QFile::rename(part, t->path);
+            // In one step, so that the file there before is only gone once the new one is there.
+            std::error_code failed;
+            std::filesystem::rename(t->part.toStdWString(), t->path.toStdWString(), failed);
+            saved = !failed;
         }
         if (!saved) {
+            // Everything has arrived, so it stays under the other name.
             t->status = Transfer::Status::Failed;
-            t->error = QStringLiteral("the file cannot be saved there");
-            discard(*t);
+            t->error = QStringLiteral("the file cannot be saved there, it is in %1").arg(QFileInfo{t->part}.fileName());
         }
+        t->part.clear();
     } else {
         discard(*t);
     }
@@ -915,24 +957,47 @@ void Connection::deleteChannel(std::uint32_t channelId) {
         session_->deleteChannel(channelId);
 }
 
+std::optional<std::uint32_t> Connection::sessionOf(const User& user) const {
+    const auto same = [&](const User& other) {
+        if (!user.fingerprint.empty() || !other.fingerprint.empty())
+            return user.fingerprint == other.fingerprint;
+        return user.accountId == other.accountId && (user.accountId || user.nickname == other.nickname);
+    };
+    if (const auto it = server_.users.find(user.sessionId); it != server_.users.end() && same(it->second))
+        return user.sessionId;
+    // One profile can be there twice, on servers without a database. Then the name decides, and
+    // nobody is better than the wrong one.
+    std::vector<std::uint32_t> found;
+    for (const auto& [id, other] : server_.users)
+        if (same(other)) {
+            if (other.nickname == user.nickname)
+                return id;
+            found.push_back(id);
+        }
+    if (found.size() == 1)
+        return found.front();
+    log::info("somebody to be moderated has left in the meantime");
+    return std::nullopt;
+}
+
 void Connection::move(const User& user, std::uint32_t channelId) {
-    if (session_)
-        session_->moveUser(user.sessionId, channelId);
+    if (const auto id = sessionOf(user); session_ && id)
+        session_->moveUser(*id, channelId);
 }
 
 void Connection::muteUser(const User& user, bool muted) {
-    if (session_)
-        session_->muteUser(user.sessionId, muted);
+    if (const auto id = sessionOf(user); session_ && id)
+        session_->muteUser(*id, muted);
 }
 
 void Connection::kick(const User& user, const QString& reason) {
-    if (session_)
-        session_->kick(user.sessionId, reason.toStdString());
+    if (const auto id = sessionOf(user); session_ && id)
+        session_->kick(*id, reason.toStdString());
 }
 
 void Connection::ban(const User& user, const QString& reason, std::optional<std::uint32_t> minutes) {
-    if (session_)
-        session_->ban(user.sessionId, reason.toStdString(), minutes);
+    if (const auto id = sessionOf(user); session_ && id)
+        session_->ban(*id, reason.toStdString(), minutes);
 }
 
 void Connection::setMuted(bool muted) {
@@ -1189,6 +1254,8 @@ void Connection::onClosed(const Closed& closed) {
     if (closed.reason == CloseReason::Untrusted && closed.code == "unknown_certificate" &&
         !closed.fingerprint.empty())
         Q_EMIT certificateUnknown(QString::fromStdString(closed.fingerprint));
+    if (closed.reason == CloseReason::Untrusted && closed.code == "certificate_now_public")
+        Q_EMIT certificateNowPublic();
     if (closed.reason == CloseReason::Untrusted && closed.code == "server_elsewhere") {
         QStringList hosts;
         for (const auto& place : config_.knownServers[closed.serverId])
@@ -1226,6 +1293,9 @@ QString Connection::explain(const Closed& closed) const {
             return tr("Warning: this server used to have a certificate of an authority, and now "
                       "has one it made itself. Somebody may be trying to listen in. Connect only "
                       "with a new link from whoever runs the server.");
+        if (closed.code == "certificate_now_public")
+            return tr("Warning: this server used to have the key you trust, and now has a certificate of an "
+                      "authority with another key.");
         if (closed.code == "server_elsewhere")
             return tr("Warning: this server claims to be another one that you know. It may be trying to log in "
                       "there as you.");
@@ -1252,6 +1322,8 @@ QString Connection::describe(const std::string& code, const std::string& message
         return tr("Too many failed attempts. Wait a minute.");
     if (code == "too_many_messages")
         return tr("You are writing too quickly. Your last message was not sent.");
+    if (code == "flooding")
+        return tr("The server disconnected you because far too much came from you in a short time.");
     if (code == "too_many_channel_changes")
         return tr("You are changing channels too quickly. Wait a moment.");
     if (code == "invalid_nickname")

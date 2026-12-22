@@ -215,6 +215,12 @@ the keys of authenticator apps and the key of the certificate, so keep it where 
 - Everybody is disconnected for a moment and connects again; web logins end.
 - The file also moves a server to another machine.
 
+The server also makes one by itself every day, as `openspeak-auto-<date>.json` in the folder
+`backups` next to the SQLite file, and keeps the last 7. They only help against mistakes, not
+when the disk breaks: copy them elsewhere now and then, or put them on another one with
+`--backup-folder <folder>`. `--backup-keep <number>` keeps more or fewer, 0 turns them off.
+`openspeak-server backup <file>` writes one at any time, also while the server runs.
+
 With Docker, [compose.yaml](compose.yaml) runs the server with its file in a volume. The comment at its top says which settings it needs; `docker compose logs server`
 shows the first password.
 

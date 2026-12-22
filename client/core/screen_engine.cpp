@@ -35,6 +35,10 @@ constexpr double kPace = 2.5;
 constexpr int kMinKbps = 300;
 /// More than this waiting to be decoded cannot be caught up with.
 constexpr std::size_t kMaxBacklog = 45;
+/// Pictures the graphics card may fail to decode one after the other before the processor does it.
+constexpr int kCardTries = 3;
+/// Without pictures for this long, a decoder and its memory on the graphics card are given back.
+constexpr auto kDecoderIdle = 30s;
 /// Whoever cannot keep up with showing pictures still gets to see one this often.
 constexpr auto kShowAtLeast = 100ms;
 
@@ -263,12 +267,37 @@ struct ScreenEngine::Impl {
         std::map<std::size_t, VideoDecoder> decoders;
         std::map<std::size_t, std::unique_ptr<H264Decoder>> h264Decoders;
         std::map<std::uint32_t, Clock::time_point> shown;
+        std::map<std::size_t, Clock::time_point> used;  // For each stream with a decoder.
+        int cardFailures = 0;
+        // For screens nobody here watches any more. If one goes on, it does with a key frame.
+        // Called with the lock held.
+        const auto freeIdle = [&] {
+            const auto now = Clock::now();
+            std::erase_if(used, [&](const auto& stream) {
+                const auto view = stream.first;
+                if (now - stream.second < kDecoderIdle ||
+                    std::ranges::any_of(backlog, [view](const Arrived& a) { return a.view == view; }))
+                    return false;
+                decoders.erase(view);
+                h264Decoders.erase(view);
+                if (view < assemblers.size())
+                    assemblers[view].restart();
+                return true;
+            });
+        };
         while (!stop.stop_requested()) {
             Arrived arrivedFrame;
             {
                 std::unique_lock lock{viewMutex};
-                if (!arrived.wait(lock, stop, [this] { return !backlog.empty(); }))
-                    return;
+                const auto ready = [this] { return !backlog.empty(); };
+                if (used.empty() ? !arrived.wait(lock, stop, ready)
+                                 : !arrived.wait_for(lock, stop, kDecoderIdle / 3, ready)) {
+                    if (stop.stop_requested())
+                        return;
+                    freeIdle();
+                    continue;
+                }
+                freeIdle();
                 arrivedFrame = std::move(backlog.front());
                 backlog.pop_front();
                 if (std::exchange(resetDecoders, false)) {
@@ -277,6 +306,8 @@ struct ScreenEngine::Impl {
                 }
             }
             auto& [view, frame] = arrivedFrame;
+            used[view] = Clock::now();
+            const bool onCard = frame.codec == VideoCodec::H264 && decodeOnCard && !decodeOnCardFailed && hasCardViewer();
             std::optional<VideoFrame> picture;
             std::shared_ptr<const GpuFrame> card;
             bool broken = false;
@@ -305,6 +336,15 @@ struct ScreenEngine::Impl {
                 }
             } catch (const std::exception&) {
                 broken = true;  // Treated like broken data.
+            }
+            if (!broken) {
+                if (onCard)
+                    cardFailures = 0;
+            } else if (onCard && ++cardFailures >= kCardTries) {
+                // After a new driver or a reset of the card, for example.
+                cardFailures = 0;
+                decodeOnCardFailed = true;
+                log::warning("screens: the graphics card keeps failing to decode, the processor does it from now on");
             }
             if (broken || (!picture && !card)) {
                 decoders.erase(view);
@@ -402,7 +442,8 @@ struct ScreenEngine::Impl {
     Viewer viewer;
     CardViewer cardViewer;
     std::atomic<bool> decodeOnCard{false};
-    bool decodeOnCardFailed = false, cardTold = false;  ///< Only for the thread that decodes.
+    std::atomic<bool> decodeOnCardFailed{false};  ///< Until the setting is changed.
+    bool cardTold = false;  ///< Only for the thread that decodes.
     std::map<std::uint32_t, VideoCodec> codecs;
     std::atomic<std::uint64_t> framesSeen{0};
 
@@ -534,6 +575,7 @@ void ScreenEngine::setCardViewer(CardViewer viewer) {
 void ScreenEngine::setDecodeOnCard(bool onCard) {
     if (impl_->decodeOnCard.exchange(onCard) == onCard)
         return;
+    impl_->decodeOnCardFailed = false;
     const std::lock_guard lock{impl_->viewMutex};
     // From the next key frame on, which those who watch ask for when a decoder starts anew.
     impl_->resetDecoders = true;

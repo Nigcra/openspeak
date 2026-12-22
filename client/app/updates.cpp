@@ -137,6 +137,24 @@ bool updatesForbidden() {
     return false;
 }
 
+std::shared_ptr<void> lockInstaller(const QString& path, const QByteArray& sha256) {
+    auto file = std::make_shared<QFile>(path);
+#ifdef Q_OS_WIN
+    // Others may only read, which starting it needs. QFile alone would let them write.
+    const HANDLE handle = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return {};
+    const std::shared_ptr<void> lock{handle, CloseHandle};
+#else
+    const std::shared_ptr<void> lock = file;
+#endif
+    QCryptographicHash hash{QCryptographicHash::Sha256};
+    if (!file->open(QIODevice::ReadOnly) || !hash.addData(file.get()) || hash.result() != sha256)
+        return {};
+    return lock;
+}
+
 QString signerOf(const QString& path) {
 #ifdef Q_OS_WIN
     const auto wide = QDir::toNativeSeparators(path).toStdWString();

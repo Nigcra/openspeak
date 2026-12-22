@@ -361,17 +361,12 @@ impl Server {
             ));
         }
         let Some(store) = &self.store else { return Ok(None) };
+        // Whoever does not get in leaves no new account or name behind.
+        self.hub.may_enter(nickname, known, ip)?;
         if known.is_none() && !allow_address(&self.new_profiles, ip, PROFILE_RATE) {
             return Err(refuse(
                 ErrorCode::TooManyAttempts,
                 "too many new profiles from this address, try again later",
-            ));
-        }
-        // Checked here as well, so that no such name is stored.
-        if !valid_name(nickname) {
-            return Err(refuse(
-                ErrorCode::InvalidNickname,
-                "nicknames have 1 to 32 printable characters",
             ));
         }
         let _updating = self.updating.lock().await;

@@ -2,16 +2,21 @@
 //! public address, so that they can connect directly. If that fails, TURN relays their packets,
 //! which stay encrypted between the two clients: the server cannot read them and keeps nothing.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ops::RangeInclusive;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use openspeak_protocol::IceServer;
+use aws_lc_rs::hmac;
+use base64::Engine;
+use openspeak_protocol::{AccountId, IceServer, SessionId};
 use tokio::net::UdpSocket;
-use turn::auth::{LongTermAuthHandler, generate_long_term_credentials};
+use tokio::sync::mpsc;
+use turn::allocation::AllocationInfo;
+use turn::auth::{AuthHandler, generate_auth_key_algorithm};
 use turn::relay::RelayAddressGenerator;
 use turn::server::Server;
 use turn::server::config::{ConnConfig, ServerConfig};
@@ -23,9 +28,25 @@ type Result<T> = std::result::Result<T, turn::Error>;
 /// but not a direct connection.
 const CREDENTIALS_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// The same credentials are handed out again while they are valid for at least this long.
+const CREDENTIALS_SPARE: Duration = Duration::from_secs(5 * 60 * 60);
+/// Relays of one person at a time. Clients send and receive up to 10 files each at once, and
+/// each needs one; the rest is for those that are tried again. There are only 100 for everybody.
+const MAX_RELAYS: usize = 24;
+/// How often it is looked up which relays there really are.
+const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Whom a relay belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Holder {
+    Account(AccountId),
+    /// Without a database there are no accounts.
+    Session(SessionId),
+}
+
 pub struct Relay {
-    _server: Server,
-    secret: String,
+    server: Arc<Server>,
+    credentials: Arc<Credentials>,
     address: SocketAddr,
     relaying: bool,
     relayed: Arc<AtomicU64>,
@@ -39,9 +60,8 @@ impl Relay {
         advertised: SocketAddr,
         ports: Option<RangeInclusive<u16>>,
     ) -> anyhow::Result<Self> {
-        let mut random = [0; 32];
-        getrandom::fill(&mut random)?;
-        let secret: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let credentials = Arc::new(Credentials::new()?);
+        let (closed, closing) = mpsc::channel(64);
         let relaying = ports.is_some();
         let relayed = Arc::new(AtomicU64::new(0));
         let generator = Ports {
@@ -57,12 +77,14 @@ impl Relay {
                 relay_addr_generator: Box::new(generator),
             }],
             realm: "openspeak".into(),
-            auth_handler: Arc::new(LongTermAuthHandler::new(secret.clone())),
+            auth_handler: credentials.clone(),
             channel_bind_timeout: Duration::ZERO,
-            alloc_close_notify: None,
+            alloc_close_notify: Some(closed),
         })
         .await?;
-        Ok(Self { _server: server, secret, address: advertised, relaying, relayed })
+        let server = Arc::new(server);
+        tokio::spawn(watch(Arc::downgrade(&server), credentials.clone(), closing));
+        Ok(Self { server, credentials, address: advertised, relaying, relayed })
     }
 
     /// Bytes sent on by the relay since the start, of encrypted files.
@@ -70,14 +92,186 @@ impl Relay {
         self.relayed.load(Ordering::Relaxed)
     }
 
-    /// What a client needs to connect to another one, with new credentials for the relay.
-    pub fn ice(&self) -> Vec<IceServer> {
-        let credentials = self
-            .relaying
-            .then(|| generate_long_term_credentials(&self.secret, CREDENTIALS_LIFETIME).ok())
-            .flatten();
+    /// What a client needs to connect to another one, with credentials for the relay.
+    pub fn ice(&self, holder: Holder) -> Vec<IceServer> {
+        let credentials = self.relaying.then(|| self.credentials.issue(holder));
         let (username, credential) = credentials.unzip();
         vec![IceServer { address: self.address.to_string(), username, credential }]
+    }
+
+    /// Somebody has left: no new relays, but those there are go on, as clients keep their
+    /// transfers while they connect again.
+    pub fn ended(&self, holder: Holder) {
+        if let Some(held) = self.credentials.lock().get_mut(&holder) {
+            held.ended = true;
+        }
+    }
+
+    /// Ends the relays of somebody who was thrown out.
+    pub fn revoke(&self, holder: Holder) {
+        let Some(held) = self.credentials.lock().remove(&holder) else { return };
+        let server = self.server.clone();
+        tokio::spawn(async move {
+            for (username, _) in held.usernames {
+                let _ = server.delete_allocations_by_username(username).await;
+            }
+        });
+    }
+}
+
+/// Who may use the relay, and with how many relays.
+struct Credentials {
+    key: hmac::Key,
+    holders: Mutex<HashMap<Holder, Held>>,
+}
+
+#[derive(Default)]
+struct Held {
+    /// With the time until when they are valid, in seconds since 1970. The newest one last.
+    usernames: Vec<(String, u64)>,
+    /// Addresses that have a relay, or asked for one at that time.
+    sources: HashMap<SocketAddr, Instant>,
+    ended: bool,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+impl Credentials {
+    fn new() -> anyhow::Result<Self> {
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret)?;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+        Ok(Self { key, holders: Mutex::default() })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<Holder, Held>> {
+        self.holders.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn password(&self, username: &str) -> String {
+        let tag = hmac::sign(&self.key, username.as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(tag)
+    }
+
+    fn issue(&self, holder: Holder) -> (String, String) {
+        let mut holders = self.lock();
+        let held = holders.entry(holder).or_default();
+        held.ended = false;
+        let now = now();
+        held.usernames.retain(|(_, until)| *until > now);
+        let username = match held.usernames.last() {
+            Some((name, until)) if *until > now + CREDENTIALS_SPARE.as_secs() => name.clone(),
+            _ => {
+                // Random, as the name alone already counts as a try, before the password is
+                // checked.
+                let mut random = [0; 16];
+                getrandom::fill(&mut random).expect("the system has random numbers");
+                let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
+                held.usernames.push((name.clone(), now + CREDENTIALS_LIFETIME.as_secs()));
+                name
+            }
+        };
+        let password = self.password(&username);
+        (username, password)
+    }
+
+    /// Whether `source` may have a relay, which then counts.
+    fn allow(&self, username: &str, source: SocketAddr) -> bool {
+        let now = now();
+        let mut holders = self.lock();
+        let held = holders
+            .values_mut()
+            .find(|h| h.usernames.iter().any(|(name, until)| name == username && *until > now));
+        let Some(held) = held else { return false };
+        let known = held.sources.contains_key(&source);
+        if !known && (held.ended || held.sources.len() >= MAX_RELAYS) {
+            return false;
+        }
+        held.sources.insert(source, Instant::now());
+        true
+    }
+
+    fn closed(&self, relay: &AllocationInfo) {
+        for held in self.lock().values_mut() {
+            if held.usernames.iter().any(|(name, _)| *name == relay.username) {
+                held.sources.remove(&relay.five_tuple.src_addr);
+            }
+        }
+    }
+
+    /// Forgets addresses that did not get a relay, and people who have none and are gone.
+    /// Returns the names of relays that belong to nobody any more.
+    fn compare(&self, relays: &[(String, SocketAddr)]) -> Vec<String> {
+        let now = now();
+        let mut holders = self.lock();
+        for held in holders.values_mut() {
+            held.sources.retain(|source, since| {
+                since.elapsed() < CHECK_INTERVAL || relays.iter().any(|(_, s)| s == source)
+            });
+            held.usernames.retain(|(name, until)| {
+                // Running transfers may outlive the time in which new ones can start.
+                *until > now || relays.iter().any(|(used, _)| used == name)
+            });
+        }
+        holders.retain(|_, h| !h.sources.is_empty() || !h.ended && !h.usernames.is_empty());
+        let known =
+            |name: &String| holders.values().any(|h| h.usernames.iter().any(|(n, _)| n == name));
+        relays.iter().map(|(name, _)| name).filter(|name| !known(name)).cloned().collect()
+    }
+}
+
+impl AuthHandler for Credentials {
+    fn password_algorithms(&self) -> Vec<u16> {
+        vec![2, 1]
+    }
+
+    fn auth_handle_algorithm(
+        &self,
+        username: &str,
+        realm: &str,
+        source: SocketAddr,
+        algorithm: u16,
+    ) -> Result<Vec<u8>> {
+        if !self.allow(username, source) {
+            return Err(turn::Error::Other("no relay for this user".into()));
+        }
+        generate_auth_key_algorithm(username, realm, &self.password(username), algorithm)
+    }
+
+    fn auth_handle(&self, username: &str, realm: &str, source: SocketAddr) -> Result<Vec<u8>> {
+        self.auth_handle_algorithm(username, realm, source, 1)
+    }
+}
+
+/// Keeps the count of everybody's relays right until the server ends.
+async fn watch(
+    server: std::sync::Weak<Server>,
+    credentials: Arc<Credentials>,
+    mut closing: mpsc::Receiver<AllocationInfo>,
+) {
+    let mut every = tokio::time::interval(CHECK_INTERVAL);
+    loop {
+        tokio::select! {
+            relay = closing.recv() => match relay {
+                Some(relay) => credentials.closed(&relay),
+                None => return,
+            },
+            _ = every.tick() => {
+                // On its own, as closing relays waits for this loop to hear of it.
+                let (server, credentials) = (server.clone(), credentials.clone());
+                tokio::spawn(async move {
+                    let Some(server) = server.upgrade() else { return };
+                    let Ok(relays) = server.get_allocations_info(None).await else { return };
+                    let relays: Vec<_> =
+                        relays.into_values().map(|r| (r.username, r.five_tuple.src_addr)).collect();
+                    for username in credentials.compare(&relays) {
+                        let _ = server.delete_allocations_by_username(username).await;
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -221,6 +415,85 @@ mod tests {
             ports: Some(39880..=39889),
             relayed: Arc::default(),
         }
+    }
+
+    fn source(port: u16) -> SocketAddr {
+        SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)
+    }
+
+    #[test]
+    fn nobody_takes_all_relays() {
+        let credentials = Credentials::new().unwrap();
+        let (anna, _) = credentials.issue(Holder::Account(1));
+        let (ben, _) = credentials.issue(Holder::Account(2));
+        let most = MAX_RELAYS as u16;
+        for port in 0..most {
+            assert!(credentials.allow(&anna, source(port)));
+        }
+        assert!(!credentials.allow(&anna, source(most)));
+        // More credentials are no way around it, nor is connecting again.
+        assert_eq!(credentials.issue(Holder::Account(1)).0, anna);
+        // One that is there may go on, and others are not affected.
+        assert!(credentials.allow(&anna, source(0)));
+        assert!(credentials.allow(&ben, source(most)));
+        assert!(!credentials.allow("made up", source(1)));
+
+        // Nothing new after leaving, until they are back.
+        credentials.lock().get_mut(&Holder::Account(2)).unwrap().ended = true;
+        assert!(!credentials.allow(&ben, source(1)));
+        assert!(credentials.allow(&ben, source(most)));
+        credentials.issue(Holder::Account(2));
+        assert!(credentials.allow(&ben, source(1)));
+
+        // Relays of somebody unknown are to be closed.
+        let relays = [(ben, source(most)), ("gone".to_owned(), source(5))];
+        assert_eq!(credentials.compare(&relays), ["gone"]);
+    }
+
+    #[tokio::test]
+    async fn whoever_is_thrown_out_loses_the_relay() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let relay = Relay::start(socket, address, Some(39890..=39899)).await.unwrap();
+        let holder = Holder::Account(1);
+        let allocate = async |relay: &Relay| {
+            let ice = relay.ice(holder).remove(0);
+            let client = turn::client::Client::new(turn::client::ClientConfig {
+                stun_serv_addr: String::new(),
+                turn_serv_addr: ice.address,
+                username: ice.username.unwrap(),
+                password: ice.credential.unwrap(),
+                realm: String::new(),
+                software: String::new(),
+                rto_in_ms: 0,
+                conn: Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap()),
+                vnet: None,
+            })
+            .await
+            .unwrap();
+            client.listen().await.unwrap();
+            let allocated = client.allocate().await;
+            (client, allocated.is_ok())
+        };
+        let count = async || relay.server.get_allocations_info(None).await.unwrap().len();
+        let (client, ok) = allocate(&relay).await;
+        assert!(ok);
+        assert_eq!(count().await, 1);
+
+        // Leaving keeps it, being thrown out does not.
+        relay.ended(holder);
+        assert_eq!(count().await, 1);
+        relay.revoke(holder);
+        let gone = async {
+            while count().await > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), gone).await.unwrap();
+        drop(client);
+
+        // Coming back works again.
+        assert!(allocate(&relay).await.1);
     }
 
     #[tokio::test]

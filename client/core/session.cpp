@@ -250,7 +250,12 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         const auto& wanted = config.trustedKey;
         std::string problem, message;
         if (trusted) {
-            // Also when it replaces the server's own certificate, which is an improvement.
+            // An authority vouches for the name only. Whoever trusted a key wanted this very
+            // server, so another one needs the user's word, as any other change.
+            if (!wanted.empty() && wanted != kPublicCertificate && wanted != key) {
+                problem = "certificate_now_public";
+                message = "the server's certificate used to be its own, now an authority signed another one";
+            }
         } else if (key.empty()) {
             problem = "unknown_certificate";
             message = "the server's certificate makes no sense";
@@ -269,7 +274,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             refusal = Closed{CloseReason::Untrusted, problem, message, {}, key};
             return false;
         }
-        shownCertificate = trusted ? std::string{kPublicCertificate} : key;
+        shownCertificate = trusted && wanted != key ? std::string{kPublicCertificate} : key;
         identity.key = key;
         return true;
     }

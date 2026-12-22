@@ -293,20 +293,22 @@ impl Access {
 
     /// Permissions in channels where they are not the server-wide ones.
     pub fn exceptions(&self, account: Option<AccountId>) -> Vec<ChannelPermissions> {
-        self.channels.keys().filter_map(|id| self.exception(account, *id, *id)).collect()
+        let server = self.permissions(account, None);
+        self.channels.keys().filter_map(|id| self.exception(account, &server, *id, *id)).collect()
     }
 
-    /// The same for a single channel which has the permissions of `like`.
+    /// The same for a single channel which has the permissions of `like`. `server` are the
+    /// server-wide ones.
     pub fn exception(
         &self,
         account: Option<AccountId>,
+        server: &[Permission],
         channel_id: ChannelId,
         like: ChannelId,
     ) -> Option<ChannelPermissions> {
-        let mut server = self.permissions(account, None);
-        server.retain(|p| p.per_channel());
         let permissions = self.permissions(account, Some(like));
-        (permissions != server).then_some(ChannelPermissions { channel_id, permissions })
+        let same = server.iter().filter(|p| p.per_channel()).eq(&permissions);
+        (!same).then_some(ChannelPermissions { channel_id, permissions })
     }
 
     /// Whether `actor` may throw out `target`: not if that person has server-wide rights

@@ -1,8 +1,9 @@
 import { type Channel, type Me, call, useData } from "../api";
 import { indent, nested, pathOf, subtree } from "../channels";
 import { t } from "../i18n";
-import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
-import { ChannelIcon, IconDialog } from "./channel_icon";
+import { Dialog, ErrorNote, Field, Loaded, Page, textOf, useAction, useDialog } from "../ui";
+import { channelDialogs } from "./channel_dialogs";
+import { ChannelIcon } from "./channel_icon";
 
 export function Channels({ me }: { me: Me }) {
   const channels = useData<Channel[]>("/channels");
@@ -12,36 +13,7 @@ export function Channels({ me }: { me: Me }) {
   const mayRule = me.permissions.includes("manage_permissions");
   const { reload } = channels;
 
-  const create = (parent?: Channel) =>
-    show(
-      <Dialog
-        title={parent ? t("New subchannel in {name}", { name: parent.name }) : t("New channel")}
-        action={t("Create")}
-        onClose={close}
-        onSubmit={async (form) => {
-          const name = textOf(form, "name").trim();
-          await call("POST", "/channels", { name, parent_id: parent?.id ?? null });
-          reload();
-        }}
-      >
-        <NameField />
-      </Dialog>,
-    );
-
-  const rename = (channel: Channel) =>
-    show(
-      <Dialog
-        title={t("Rename {name}", { name: channel.name })}
-        action={t("Rename")}
-        onClose={close}
-        onSubmit={async (form) => {
-          await call("PATCH", `/channels/${channel.id}`, { name: textOf(form, "name").trim() });
-          reload();
-        }}
-      >
-        <NameField value={channel.name} />
-      </Dialog>,
-    );
+  const { create, rename, chooseIcon, remove } = channelDialogs(show, close, reload);
 
   const move = (all: Channel[], channel: Channel) => {
     const inside = subtree(all, channel.id);
@@ -74,9 +46,6 @@ export function Channels({ me }: { me: Me }) {
     );
   };
 
-  const chooseIcon = (channel: Channel) =>
-    show(<IconDialog of={channel} path={`/channels/${channel.id}/icon`} onClose={close} onSaved={reload} />);
-
   const setAfk = async (channel: Channel, afk: boolean) => {
     await call("PATCH", `/channels/${channel.id}`, { afk });
     reload();
@@ -97,26 +66,6 @@ export function Channels({ me }: { me: Me }) {
       >
         <p>
           {t("Afterwards only people with a permission for this channel can join, not even admins. Set it up under Permissions.")}
-        </p>
-      </Dialog>,
-    );
-
-  const remove = (channel: Channel, inside: boolean) =>
-    show(
-      <Dialog
-        title={t("Delete the channel {name}?", { name: channel.name })}
-        action={t("Delete")}
-        danger
-        onClose={close}
-        onSubmit={async () => {
-          await call("DELETE", `/channels/${channel.id}`);
-          reload();
-        }}
-      >
-        <p>
-          {inside
-            ? t("All its subchannels are deleted as well. People in them are moved to the first channel, and their permissions are lost.")
-            : t("People in it are moved to the first channel. Its permissions are lost.")}
         </p>
       </Dialog>,
     );
@@ -194,11 +143,7 @@ export function Channels({ me }: { me: Me }) {
                             </button>
                           )}
                           {channel !== channels[0] && (
-                            <button
-                              onClick={() => remove(channel, subtree(channels, channel.id).length > 1)}
-                            >
-                              {t("Delete")}
-                            </button>
+                            <button onClick={() => remove(channels, channel)}>{t("Delete")}</button>
                           )}
                         </>
                       )}

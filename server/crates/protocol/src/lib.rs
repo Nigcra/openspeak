@@ -101,6 +101,14 @@ impl Permission {
         Self::ManageServer,
     ];
 
+    /// As in messages and in the database.
+    pub fn name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => unreachable!("permissions are names"),
+        }
+    }
+
     /// Whether rules for a single channel make sense. The others apply to the server.
     pub fn per_channel(self) -> bool {
         matches!(
@@ -581,6 +589,8 @@ pub enum ErrorCode {
     TooManyAttempts,
     /// Text messages came too quickly; this one was not delivered.
     TooManyMessages,
+    /// Far more of anything than people cause; the connection ends.
+    Flooding,
     /// The user changed the channel too often in a short time and stays where they are.
     TooManyChannelChanges,
     Kicked,

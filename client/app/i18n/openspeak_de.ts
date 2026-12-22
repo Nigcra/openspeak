@@ -365,6 +365,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Achtung: Dieser Server hatte bisher ein Zertifikat einer Zertifizierungsstelle und hat jetzt ein selbst ausgestelltes. Vielleicht versucht jemand mitzuhören. Verbinde dich nur über einen neuen Link von der Person, die den Server betreibt.</translation>
     </message>
     <message>
+        <source>Warning: this server used to have the key you trust, and now has a certificate of an authority with another key.</source>
+        <translation>Achtung: Dieser Server hatte bisher den Schlüssel, dem du vertraust, und hat jetzt ein Zertifikat einer Zertifizierungsstelle mit einem anderen Schlüssel.</translation>
+    </message>
+    <message>
         <source>No secure connection is possible: the server does not use encryption, or its certificate is not valid.</source>
         <translation>Keine sichere Verbindung möglich: Der Server verschlüsselt nicht, oder sein Zertifikat ist ungültig.</translation>
     </message>
@@ -387,6 +391,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>You are writing too quickly. Your last message was not sent.</source>
         <translation>Du schreibst zu schnell. Deine letzte Nachricht wurde nicht gesendet.</translation>
+    </message>
+    <message>
+        <source>The server disconnected you because far too much came from you in a short time.</source>
+        <translation>Der Server hat dich getrennt, weil in kurzer Zeit viel zu viel von dir kam.</translation>
     </message>
     <message>
         <source>You are changing channels too quickly. Wait a moment.</source>
@@ -706,6 +714,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Vertrauen und verbinden</translation>
     </message>
     <message>
+        <source>Another certificate</source>
+        <translation>Anderes Zertifikat</translation>
+    </message>
+    <message>
+        <source>So far you trusted the key of the certificate %1 made for itself. Now it has a certificate that an authority signed for this address, with another key. That is right if whoever runs the server set it up. It may also be somebody trying to listen in. Trust it only if whoever runs the server told you so.</source>
+        <translation>Bisher hast du dem Schlüssel des Zertifikats vertraut, das %1 sich selbst ausgestellt hat. Jetzt hat der Server ein Zertifikat, das eine Zertifizierungsstelle für diese Adresse ausgestellt hat, mit einem anderen Schlüssel. Das ist richtig, wenn die Person, die den Server betreibt, es eingerichtet hat. Es kann aber auch jemand sein, der mithören will. Vertraue ihm nur, wenn die Person, die den Server betreibt, es dir gesagt hat.</translation>
+    </message>
+    <message>
+        <source>Trust the new certificate</source>
+        <translation>Dem neuen Zertifikat vertrauen</translation>
+    </message>
+    <message>
         <source>Turn to the right</source>
         <translation>Nach rechts drehen</translation>
     </message>
@@ -764,6 +784,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Installing OpenSpeak %1 disconnects you for a moment. Install it now?</source>
         <translation>Beim Installieren von OpenSpeak %1 wirst du kurz getrennt. Jetzt installieren?</translation>
+    </message>
+    <message>
+        <source>the downloaded file was changed or is gone; it is fetched again next time</source>
+        <translation>die heruntergeladene Datei wurde verändert oder fehlt; beim nächsten Mal wird sie neu geladen</translation>
     </message>
     <message>
         <source>the installer could not be started</source>

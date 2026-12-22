@@ -50,7 +50,8 @@ async def ping(message, arguments):
 bot.run()
 ```
 
-- **Address**: `host:port`, or the server's link `openspeak://host:port#<key>`. Servers encrypt
+- **Address**: `host:port`, or the server's link `openspeak://host:port#<key>`; the port is 9870 if
+  it is missing. Servers encrypt
   with a certificate they made for themselves: give the key they show in their log and web
   interface as `fingerprint="<key>"`, or use the link. Servers with a certificate of an
   authority need none. Only on the same computer, `tls=False` goes without encryption.

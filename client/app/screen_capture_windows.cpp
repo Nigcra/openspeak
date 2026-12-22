@@ -39,6 +39,11 @@ constexpr auto kPixels = winrt::Windows::Graphics::DirectX::DirectXPixelFormat::
 constexpr int kBuffers = 2;
 /// A picture that has not changed is passed on this often, for those who begin to watch.
 constexpr std::chrono::milliseconds kRepeat{250};
+/// The graphics card may lose everything, after an update of its driver for example. Then it goes on
+/// with a new Grabber, unless that happens too often in a while.
+constexpr int kRestarts = 3;
+constexpr std::chrono::seconds kRestartsWithin{60};
+constexpr std::chrono::seconds kRestartPause{1};
 /// How long a picture cut off by a window that became larger may stay, see Grabber::stale.
 constexpr std::chrono::milliseconds kCropped{200};
 
@@ -327,12 +332,14 @@ void ScreenCapture::start(const Source& source, int fps) {
             Clock::time_point submitted;
             auto next = Clock::now();
             bool cardWorks = true;
-            while (!stop.stop_requested()) {
+            int restarts = 0;
+            Clock::time_point restarted;
+            while (!stop.stop_requested()) try {
                 if (!exists()) {
                     fail(run);
                     break;
                 }
-                if (grabber->stale()) {
+                if (!grabber || grabber->stale()) {
                     grabber.reset();
                     grabber.emplace(window, monitor);
                 }
@@ -356,6 +363,17 @@ void ScreenCapture::start(const Source& source, int fps) {
                 }
                 next = std::max(next + interval, Clock::now());
                 std::this_thread::sleep_until(next);
+            } catch (const winrt::hresult_error& e) {
+                const auto now = Clock::now();
+                if (now - restarted > kRestartsWithin)
+                    restarts = 0;
+                if (++restarts > kRestarts || !exists())
+                    throw;
+                restarted = now;
+                log::warning("screens: the picture was lost, starting again: " + winrt::to_string(e.message()));
+                grabber.reset();
+                cardWorks = true;
+                std::this_thread::sleep_for(kRestartPause);
             }
         } catch (const winrt::hresult_error& e) {
             fail(run, exists() ? QString::fromWCharArray(e.message().c_str()) : QString{});

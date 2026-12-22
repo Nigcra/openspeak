@@ -35,7 +35,7 @@ const SOUND_RATE: Rate = Rate { count: 5000, seconds: 10 };
 /// The largest packet Opus can produce for one frame.
 const MAX_SOUND: usize = 1275;
 const TOO_MANY_MESSAGES: Refusal =
-    refuse(ErrorCode::TooManyMessages, "too many messages in a short time, disconnected");
+    refuse(ErrorCode::Flooding, "too many messages in a short time, disconnected");
 
 pub async fn run(socket: WebSocket, server: Arc<Server>, ip: IpAddr) {
     let (sink, mut stream) = socket.split();

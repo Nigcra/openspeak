@@ -16,6 +16,10 @@
 #
 #   docker compose exec server openspeak-server account password admin
 #
+# The server keeps a backup of every day of the last week in /data/backups. To copy them out:
+#
+#   docker compose cp server:/data/backups .
+#
 # Use TLS outside of a trusted network: put cert.pem and key.pem, readable for user 65532,
 # into ./tls and remove the # from the lines below.
 #

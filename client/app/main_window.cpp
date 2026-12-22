@@ -233,6 +233,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     // A server that needs a newer version: fetch it right away, even if it was skipped.
     connect(&connection_, &Connection::updateNeeded, this, [this] { checkForUpdates(true); });
     connect(&connection_, &Connection::certificateUnknown, this, &MainWindow::askToTrust);
+    connect(&connection_, &Connection::certificateNowPublic, this, &MainWindow::askAboutPublicCertificate);
     connect(&connection_, &Connection::serverKnownElsewhere, this, &MainWindow::askAboutKnownServer);
     connect(&updates_, &Updates::progress, this, [this](qint64 bytes, qint64 total) {
         updateProgress_->setRange(0, 1000);
@@ -421,6 +422,25 @@ void MainWindow::askToTrust(const QString& fingerprint) {
     if (box.clickedButton() == trust) {
         connectPage_->showError({});
         connection_.trustAndRetry(fingerprint);
+    }
+}
+
+void MainWindow::askAboutPublicCertificate() {
+    QMessageBox box{QMessageBox::Warning, tr("Another certificate"),
+                    tr("So far you trusted the key of the certificate %1 made for itself. Now it has a "
+                       "certificate that an authority signed for this address, with another key. That is right if "
+                       "whoever runs the server set it up. It may also be somebody trying to listen in. Trust it "
+                       "only if whoever runs the server told you so.")
+                        .arg(settings_.server.host),
+                    QMessageBox::NoButton, this};
+    box.setObjectName("publicCertificateBox");
+    box.setTextFormat(Qt::PlainText);
+    auto* trust = box.addButton(tr("Trust the new certificate"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    if (box.clickedButton() == trust) {
+        connectPage_->showError({});
+        connection_.trustAndRetry(QString::fromLatin1(kPublicCertificate));
     }
 }
 
@@ -790,6 +810,11 @@ void MainWindow::installOnQuit() {
     if (!installOnQuit_ || installer_.isEmpty() || !offered_)
         return;
     installOnQuit_ = false;
+    const auto intact = lockInstaller(installer_, offered_->sha256);
+    if (!intact) {
+        log::error("the installer is not the one that was downloaded any more, not installing it");
+        return;
+    }
     log::info("installing OpenSpeak " + offered_->version.toStdString() + " on quitting");
     install_(installer_, false);
 }
@@ -804,6 +829,15 @@ void MainWindow::installUpdate() {
             showUpdate(UpdateStep::Ready);
             return;
         }
+    }
+    // It may have waited for days in a folder that every program of this user can write to.
+    const auto intact = lockInstaller(installer_, offered_->sha256);
+    if (!intact) {
+        log::error("the installer is not the one that was downloaded any more, not starting it");
+        installer_.clear();
+        installOnQuit_ = false;
+        showUpdate(UpdateStep::Failed, tr("the downloaded file was changed or is gone; it is fetched again next time"));
+        return;
     }
     log::info("starting the installer of OpenSpeak " + offered_->version.toStdString());
     if (!install_(installer_, true)) {

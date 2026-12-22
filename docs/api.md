@@ -113,7 +113,8 @@ server restarts.
   database, in a file only the server's user can read, and answers `{"saved_as": "openspeak-before-restore-….json"}`. It refuses a backup
   that is damaged, or has no channel or nobody with every permission, and changes nothing then.
   Afterwards every login, including the one that restored, has ended, and everybody connected
-  is disconnected.
+  is disconnected. Permissions that did not exist yet when the backup was made get the rules they
+  got when the server was updated.
 - Accounts with a password can add a code from an authenticator app (TOTP: SHA-1, 6 digits,
   30 seconds) as a second step. `POST /me/two-factor` answers a new `secret` (Base32), its
   `otpauth://` `uri` and `qr`, the QR code of the URI as rows of booleans (true is dark) without

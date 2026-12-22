@@ -24,6 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -124,6 +125,52 @@ class Person:
                     return message["data"]
 
         return await asyncio.wait_for(wait(), 10)
+
+
+class ConnectionTest(unittest.IsolatedAsyncioTestCase):
+    """With a server made up here."""
+
+    async def test_addresses_have_the_port_of_the_client(self):
+        for address, url in {
+            "voice.example.org": "wss://voice.example.org:9870/ws",
+            "voice.example.org:443": "wss://voice.example.org:443/ws",
+            "openspeak://voice.example.org#key": "wss://voice.example.org:9870/ws",
+            "openspeak://[2001:db8::1]:9000": "wss://[2001:db8::1]:9000/ws",
+            "[2001:db8::1]": "wss://[2001:db8::1]:9870/ws",
+            "wss://voice.example.org": "wss://voice.example.org/ws",
+        }.items():
+            self.assertEqual(Bot(address, "key").url, url)
+
+    async def test_goes_on_after_a_proxy_without_server_and_takes_long_messages(self):
+        tries = 0
+
+        def starting(connection, request):
+            nonlocal tries
+            tries += 1
+            return connection.respond(502, "the server is starting") if tries == 1 else None
+
+        async def session(connection):
+            await connection.recv()
+            channels = [{"id": n, "name": f"Channel {n} " + "x" * 20, "temporary": False,
+                         "parent_id": None} for n in range(1, 3001)]
+            data = {"session_id": 1, "server_name": "Large", "channels": channels, "users": []}
+            await connection.send(json.dumps({"v": 2, "type": "welcome", "data": data}))
+            await connection.wait_closed()
+
+        async with serve(session, "127.0.0.1", 0, process_request=starting) as server:
+            port = server.sockets[0].getsockname()[1]
+            bot = Bot(f"127.0.0.1:{port}", "key", tls=False)
+            ready = asyncio.Event()
+
+            @bot.on_ready
+            async def _():
+                ready.set()
+
+            running = asyncio.create_task(bot.start())
+            await asyncio.wait_for(ready.wait(), 10)
+            self.assertEqual((tries, len(bot.channels)), (2, 3000))
+            await bot.stop()
+            await asyncio.wait_for(running, 10)
 
 
 class BotTest(unittest.IsolatedAsyncioTestCase):

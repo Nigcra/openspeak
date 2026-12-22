@@ -7,10 +7,12 @@ import { Load } from "./load";
 
 /// Opens the desktop client, which joins this server: the address the browser used, whether it
 /// is encrypted, and the key of the certificate the server made for itself, which the client
-/// then trusts without asking.
+/// then trusts without asking. Browsers leave out the usual port, but OpenSpeak has another one.
 export function joinLink(fingerprint?: string | null): string {
-  const plain = location.protocol === "https:" ? "" : "?tls=0";
-  return `openspeak://${location.host}${plain}${fingerprint ? `#${fingerprint}` : ""}`;
+  const https = location.protocol === "https:";
+  const port = location.port || (https ? "443" : "80");
+  const plain = https ? "" : "?tls=0";
+  return `openspeak://${location.hostname}:${port}${plain}${fingerprint ? `#${fingerprint}` : ""}`;
 }
 
 export function Overview() {

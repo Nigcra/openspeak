@@ -222,25 +222,25 @@ QStringList newCrashReports(const QString& folder) {
 void watchForHangs(int seconds) {
 #ifdef Q_OS_WIN
     using Clock = std::chrono::steady_clock;
-    static std::atomic<Clock::rep> answered{Clock::now().time_since_epoch().count()};
     static std::atomic<bool> asked{false};
     const auto folder = QDir::toNativeSeparators(logFolder()).toStdWString();
     // Lives as long as the program; it only looks and writes.
     std::thread{[folder, seconds] {
         bool reported = false;
+        auto since = Clock::now();  // When the question that is waiting was asked.
         for (;;) {
+            const auto before = Clock::now();
             std::this_thread::sleep_for(std::chrono::seconds{1});
+            const auto now = Clock::now();
             // Asks the window to answer, but not again while a question is still waiting.
-            if (!asked.exchange(true))
-                QMetaObject::invokeMethod(
-                    qApp,
-                    [] {
-                        answered = Clock::now().time_since_epoch().count();
-                        asked = false;
-                    },
-                    Qt::QueuedConnection);
-            const auto silent = Clock::now() - Clock::time_point{Clock::duration{answered.load()}};
-            if (silent < std::chrono::seconds{seconds}) {
+            const bool waiting = asked.exchange(true);
+            if (!waiting)
+                QMetaObject::invokeMethod(qApp, [] { asked = false; }, Qt::QueuedConnection);
+            // The computer slept, or was too busy even for this thread: the window could not
+            // answer either, and gets its time from now on.
+            if (!waiting || now - before > std::chrono::seconds{3})
+                since = now;
+            if ((!waiting || !reported) && now - since < std::chrono::seconds{seconds}) {
                 if (reported)
                     log::warning("the window answers again");
                 reported = false;
@@ -249,11 +249,11 @@ void watchForHangs(int seconds) {
             if (reported)
                 continue;
             reported = true;
-            SYSTEMTIME now;
-            GetLocalTime(&now);
+            SYSTEMTIME time;
+            GetLocalTime(&time);
             wchar_t name[64];
-            std::swprintf(name, std::size(name), L"\\hang-%04u%02u%02u-%02u%02u%02u.dmp", now.wYear, now.wMonth,
-                          now.wDay, now.wHour, now.wMinute, now.wSecond);
+            std::swprintf(name, std::size(name), L"\\hang-%04u%02u%02u-%02u%02u%02u.dmp", time.wYear, time.wMonth,
+                          time.wDay, time.wHour, time.wMinute, time.wSecond);
             const auto path = folder + name;
             const HANDLE file =
                 CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

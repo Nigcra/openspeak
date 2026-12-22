@@ -28,7 +28,7 @@ async fn muting_on_and_off_again_and_again_disconnects() {
         let muted = n % 2 == 0;
         a.ws.send(&ClientMessage::SetState { muted, deafened: false, away: false }).await;
     }
-    assert_eq!(closed_because(&mut a.ws).await, Some(ErrorCode::TooManyMessages));
+    assert_eq!(closed_because(&mut a.ws).await, Some(ErrorCode::Flooding));
 
     // The others were told about some of it, then that it left.
     let mut told = 0;
@@ -67,7 +67,7 @@ async fn too_many_messages_of_any_kind_disconnect() {
     for _ in 0..250 {
         a.ws.send(&ClientMessage::Join { channel_id: 99 }).await;
     }
-    assert_eq!(closed_because(&mut a.ws).await, Some(ErrorCode::TooManyMessages));
+    assert_eq!(closed_because(&mut a.ws).await, Some(ErrorCode::Flooding));
     b.set_state(true, false).await;
 }
 

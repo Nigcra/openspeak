@@ -36,6 +36,9 @@ bool updatesSupported();
 bool updatesForbidden();
 /// Removes installers of earlier updates, which have done their job. Those still in use stay.
 void removeOldInstallers();
+/// Keeps the installer as it is until the result is gone: nobody can change or replace it
+/// meanwhile. Nothing if it is not the one with this checksum any more.
+std::shared_ptr<void> lockInstaller(const QString& path, const QByteArray& sha256);
 /// The publisher a file is signed by, or nothing if it is not validly signed. Windows only.
 QString signerOf(const QString& path);
 

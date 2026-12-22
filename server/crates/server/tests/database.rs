@@ -74,6 +74,8 @@ both!(
     flooding_is_limited,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
+    older_backups_get_the_rules_of_new_permissions,
+    refused_logins_leave_nothing_behind,
     administrators_can_add_a_code_from_an_app,
     wrong_codes_lock_the_account_for_every_address,
 );
@@ -1969,6 +1971,77 @@ async fn broken_backups_change_nothing(kind: Kind) {
     }
     // Still there, and still logged in.
     assert_eq!(api.get("/backup").await["accounts"], good["accounts"]);
+}
+
+async fn older_backups_get_the_rules_of_new_permissions(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let rules = |backup: &Value, permission: &str| {
+        let rules = backup["rules"].as_array().unwrap().iter();
+        let mut rules: Vec<_> = rules
+            .filter(|r| r["permission"] == permission)
+            .map(|r| (r["group_id"].as_u64(), r["channel_id"].as_u64(), r["allow"].as_bool()))
+            .collect();
+        rules.sort_unstable();
+        rules
+    };
+    let without = |backup: &Value, names: &[&str]| {
+        let mut backup = backup.clone();
+        let rules = backup["rules"].as_array_mut().unwrap();
+        rules.retain(|r| !names.iter().any(|name| r["permission"] == *name));
+        backup
+    };
+    let restore = async |backup: Value| {
+        let api = Api::login(server, "Admin").await;
+        api.ok("POST", "/restore", backup).await;
+        Api::login(server, "Admin").await.get("/backup").await
+    };
+    let now = Api::login(server, "Admin").await.get("/backup").await;
+    assert!(!rules(&now, "kick").is_empty() && !rules(&now, "share_screen").is_empty());
+
+    // From before both permissions.
+    let mut old = without(&now, &["webcam", "priority_speaker"]);
+    old.as_object_mut().unwrap().remove("permissions");
+    let after = restore(old.clone()).await;
+    assert_eq!(rules(&after, "webcam"), rules(&now, "share_screen"));
+    assert_eq!(rules(&after, "priority_speaker"), rules(&now, "kick"));
+
+    // If the log shows that somebody took one away, it stays away.
+    old["audit_log"] = json!([{ "id": 1, "at": 1, "actor_id": null, "actor": "Admin",
+        "action": "set_rule", "target": "Admin", "details": { "permission": "webcam" } }]);
+    let after = restore(old).await;
+    assert!(rules(&after, "webcam").is_empty());
+    assert_eq!(rules(&after, "priority_speaker"), rules(&now, "kick"));
+
+    // Newer backups say which ones there were.
+    let after = restore(without(&now, &["webcam", "priority_speaker"])).await;
+    assert!(rules(&after, "webcam").is_empty() && rules(&after, "priority_speaker").is_empty());
+}
+
+async fn refused_logins_leave_nothing_behind(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+
+    let mut pia = Signaling::open(server).await;
+    welcome_of(pia.login("Pia", None).await);
+    let mut max = Signaling::open(server).await;
+    welcome_of(max.login("Max", None).await);
+    drop(max);
+    // Somebody with the name of a person who is there, new or known, gets in neither way.
+    let count = api.get("/accounts").await.as_array().unwrap().len();
+    let stranger = profile_key("stranger");
+    let refused = Signaling::open(server).await.profile_login("Pia", None, &stranger).await;
+    assert_eq!(error_code(refused), ErrorCode::NicknameInUse);
+    assert_eq!(api.get("/accounts").await.as_array().unwrap().len(), count);
+    let known = profile_key("Max");
+    let refused = Signaling::open(server).await.profile_login("Pia", None, &known).await;
+    assert_eq!(error_code(refused), ErrorCode::NicknameInUse);
+    assert!(account_id_or_none(&api, "Max").await.is_some());
 }
 
 /// The code an authenticator app shows `steps` times 30 seconds from now.

@@ -422,7 +422,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             .bind(group)
             .bind(account)
             .bind(channel)
-            .bind(word(permission))
+            .bind(permission.name())
             .execute(&mut *db)
             .await?;
             let Some(allow) = allow else {
@@ -435,7 +435,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             .bind(group)
             .bind(account)
             .bind(channel)
-            .bind(word(permission))
+            .bind(permission.name())
             .bind(*allow)
         }
     };
@@ -725,6 +725,7 @@ pub(super) async fn backup(db: &mut Conn) -> Result<Backup, sqlx::Error> {
     Ok(Backup {
         openspeak_backup: 1,
         created_at,
+        permissions: Some(Permission::ALL.map(Permission::name).to_vec()),
         settings: settings.into_iter().collect(),
         groups: groups
             .into_iter()

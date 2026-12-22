@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use crate::access::{Access, Ban, Rate, StoredChannel, ip_key};
 use crate::metrics::Counts;
 use crate::refusal::{DENIED, Refusal, refuse};
-use crate::relay::Relay;
+use crate::relay::{Holder, Relay};
 use crate::text::{clean_file_name, clean_message, valid_name};
 
 /// Messages a client may have outstanding before it is considered stuck.
@@ -40,7 +40,7 @@ const MAX_OFFERS: usize = 64;
 /// others, so whoever goes beyond is disconnected. People toggle a few times; scripts more.
 pub const CHANGE_RATE: Rate = Rate { count: 20, seconds: 10 };
 const TOO_MANY_CHANGES: Refusal =
-    refuse(ErrorCode::TooManyMessages, "too many changes in a short time, disconnected");
+    refuse(ErrorCode::Flooding, "too many changes in a short time, disconnected");
 const TOO_MANY_CHANNEL_CHANGES: Refusal = refuse(
     ErrorCode::TooManyChannelChanges,
     "you are changing channels too quickly, wait a moment",
@@ -62,6 +62,8 @@ pub struct Hub {
 struct State {
     access: Access,
     temporary: BTreeMap<ChannelId, Temporary>,
+    /// Rules or temporary channels are different, so everybody's permissions may be as well.
+    stale: bool,
     next_temporary: ChannelId,
     last_session: SessionId,
     sessions: HashMap<SessionId, Session>,
@@ -148,6 +150,7 @@ impl Hub {
         let state = State {
             access,
             temporary: BTreeMap::new(),
+            stale: false,
             next_temporary: FIRST_TEMPORARY,
             last_session: 0,
             sessions: HashMap::new(),
@@ -209,29 +212,32 @@ impl Hub {
         })
     }
 
-    /// Admits somebody whose password or key has been checked, and queues their `Welcome`.
-    /// With an account, its name replaces `nickname`.
-    pub fn login(
+    /// Whether somebody could log in like this now, before anything about them is stored. The
+    /// login checks the same again.
+    pub fn may_enter(
         &self,
         nickname: &str,
         account_id: Option<AccountId>,
-        fingerprint: Option<String>,
         ip: IpAddr,
-        outbox: mpsc::Sender<ServerMessage>,
-    ) -> Result<SessionId, Refusal> {
-        let mut state = self.lock();
-        if let Some(reason) = unwelcome(&state.access, account_id, ip) {
+    ) -> Result<(), Refusal> {
+        let state = self.lock();
+        // Somebody new gets an account of their own, and banned addresses only keep out those
+        // without one.
+        if let Some(reason) = account_id.and_then(|id| unwelcome(&state.access, Some(id), ip)) {
             return Err(reason);
         }
+        self.admit(&state, nickname, account_id, ip)
+    }
+
+    fn admit(
+        &self,
+        state: &State,
+        nickname: &str,
+        account_id: Option<AccountId>,
+        ip: IpAddr,
+    ) -> Result<(), Refusal> {
         let account = account_id.and_then(|id| state.access.accounts.get(&id));
-        let bot = account.is_some_and(|a| a.bot);
-        let admin = state.access.administrator(account_id);
-        let badges = state.access.badges(account_id);
-        let nickname = match account {
-            Some(account) => account.name.clone(),
-            None => nickname.trim().to_owned(),
-        };
-        if !valid_name(&nickname) {
+        if !valid_name(nickname) {
             return Err(refuse(
                 ErrorCode::InvalidNickname,
                 "nicknames have 1 to 32 printable characters",
@@ -261,7 +267,32 @@ impl Hub {
         if state.sessions.values().any(|s| s.user.nickname.to_lowercase() == folded) {
             return Err(refuse(ErrorCode::NicknameInUse, "this nickname is already in use"));
         }
+        Ok(())
+    }
 
+    /// Admits somebody whose password or key has been checked, and queues their `Welcome`.
+    /// With an account, its name replaces `nickname`.
+    pub fn login(
+        &self,
+        nickname: &str,
+        account_id: Option<AccountId>,
+        fingerprint: Option<String>,
+        ip: IpAddr,
+        outbox: mpsc::Sender<ServerMessage>,
+    ) -> Result<SessionId, Refusal> {
+        let mut state = self.lock();
+        let account = account_id.and_then(|id| state.access.accounts.get(&id));
+        let bot = account.is_some_and(|a| a.bot);
+        let admin = state.access.administrator(account_id);
+        let badges = state.access.badges(account_id);
+        let nickname = match account {
+            Some(account) => account.name.clone(),
+            None => nickname.trim().to_owned(),
+        };
+        if let Some(reason) = unwelcome(&state.access, account_id, ip) {
+            return Err(reason);
+        }
+        self.admit(&state, &nickname, account_id, ip)?;
         state.last_session += 1;
         let id = state.last_session;
         let user = User {
@@ -431,6 +462,7 @@ impl Hub {
         let id = state.next_temporary;
         state.next_temporary = id.checked_add(1).unwrap_or(FIRST_TEMPORARY);
         state.temporary.insert(id, Temporary { name: name.to_owned(), parent });
+        state.stale = true;
         let channel = Channel {
             id,
             name: name.to_owned(),
@@ -834,8 +866,9 @@ impl Hub {
         let from = offer.from;
         let relay = self.relay.as_ref().expect("offers need the relay");
         for (to, session_id, sending) in [(from, by, true), (by, from, false)] {
-            let message =
-                ServerMessage::FilePeer { offer_id, session_id, sending, ice: relay.ice() };
+            let Some(session) = state.sessions.get(&to) else { continue };
+            let ice = relay.ice(holder(to, session));
+            let message = ServerMessage::FilePeer { offer_id, session_id, sending, ice };
             self.send(&mut state, &message, |user| user.session_id == to);
         }
         self.settle(&mut state);
@@ -922,6 +955,7 @@ impl Hub {
         }
         let mut state = self.lock();
         let old = std::mem::replace(&mut state.access, new);
+        state.stale = true;
         let access = state.access.clone();
 
         let name = state.server_name(&self.server_name);
@@ -1077,18 +1111,32 @@ impl Hub {
                 message: reason.message.into_owned(),
                 client: None,
             });
+            // Files on their way end as well.
+            if let Some(relay) = &self.relay {
+                relay.revoke(holder(id, session));
+            }
         }
         self.drop_session(state, id);
     }
 
     fn drop_session(&self, state: &mut State, id: SessionId) {
-        if state.sessions.remove(&id).is_some() {
-            self.media.disconnect(id);
-            self.forget_screen_of(state, id);
-            self.forget_screen_of(state, id | CAMERA);
-            self.forget_offers_of(state, id);
+        if self.forget_session(state, id) {
             self.broadcast(state, &ServerMessage::UserLeft { session_id: id });
         }
+    }
+
+    /// Everything about the end of a session except telling the others. False if it had ended
+    /// before.
+    fn forget_session(&self, state: &mut State, id: SessionId) -> bool {
+        let Some(session) = state.sessions.remove(&id) else { return false };
+        self.media.disconnect(id);
+        if let Some(relay) = &self.relay {
+            relay.ended(holder(id, &session));
+        }
+        self.forget_screen_of(state, id);
+        self.forget_screen_of(state, id | CAMERA);
+        self.forget_offers_of(state, id);
+        true
     }
 
     /// Ends every change: stops sharing screens where it is not allowed any more, removes
@@ -1126,6 +1174,7 @@ impl Hub {
             .find(|id| !state.sessions.values().any(|s| s.user.channel_id == *id))
         {
             state.temporary.remove(&id);
+            state.stale = true;
             self.broadcast(state, &ServerMessage::ChannelRemoved { channel_id: id });
         }
         let shown = |s: &Session| {
@@ -1160,19 +1209,21 @@ impl Hub {
                 let _ = session.outbox.try_send(message);
             }
         }
+        // Every rule is looked at for every user and channel, so only when it can matter: after
+        // changes of rules or channels, and for whoever has just come.
+        let stale = std::mem::take(&mut state.stale);
         let access = &state.access;
-        for session in state.sessions.values_mut() {
+        for session in state.sessions.values_mut().filter(|s| stale || s.permissions.is_none()) {
             let account = session.user.account_id;
-            let message = ServerMessage::Permissions {
-                server: access.permissions(account, None),
-                channels: access
-                    .exceptions(account)
-                    .into_iter()
-                    .chain(state.temporary.iter().filter_map(|(id, temporary)| {
-                        access.exception(account, *id, temporary.parent?)
-                    }))
-                    .collect(),
-            };
+            let server = access.permissions(account, None);
+            let channels = access
+                .exceptions(account)
+                .into_iter()
+                .chain(state.temporary.iter().filter_map(|(id, temporary)| {
+                    access.exception(account, &server, *id, temporary.parent?)
+                }))
+                .collect();
+            let message = ServerMessage::Permissions { server, channels };
             if session.permissions.as_ref() != Some(&message) {
                 // If the queue is full, the next broadcast drops the client.
                 let _ = session.outbox.try_send(message.clone());
@@ -1194,12 +1245,9 @@ impl Hub {
             .map(|(id, _)| *id)
             .collect();
         while let Some(session_id) = stuck.pop() {
-            if state.sessions.remove(&session_id).is_none() {
+            if !self.forget_session(state, session_id) {
                 continue;
             }
-            self.media.disconnect(session_id);
-            self.forget_screen_of(state, session_id);
-            self.forget_offers_of(state, session_id);
             let left = ServerMessage::UserLeft { session_id };
             let more =
                 state.sessions.iter().filter(|(_, s)| s.outbox.try_send(left.clone()).is_err());
@@ -1343,6 +1391,11 @@ impl State {
 /// channel it is in, or the whole server.
 fn place_of(temporary: &BTreeMap<ChannelId, Temporary>, channel: ChannelId) -> Option<ChannelId> {
     temporary.get(&channel).map_or(Some(channel), |t| t.parent)
+}
+
+/// Whose relays count together: those of an account also after connecting again.
+fn holder(id: SessionId, session: &Session) -> Holder {
+    session.user.account_id.map_or(Holder::Session(id), Holder::Account)
 }
 
 /// Why this account or address must not be on the server, if there is a reason.

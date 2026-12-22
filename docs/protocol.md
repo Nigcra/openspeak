@@ -8,7 +8,8 @@ message is a JSON text frame:
 ```
 
 `v` is increased with every incompatible change, and a server refuses other versions. Clients
-must ignore message types they do not know. Messages are limited to 64 KiB.
+must ignore message types they do not know. Messages to the server are limited to 64 KiB; those
+from it can be longer, such as `welcome` with many channels and people.
 
 ## Connecting
 
@@ -16,8 +17,9 @@ Servers encrypt with a certificate they made for themselves, unless they were gi
 authority. Clients trust a server by the SHA-256 of the public key in its certificate (the
 DER-encoded SubjectPublicKeyInfo, in Base64 for URLs without padding, 43 characters), which the
 server logs and shows in its web interface and in links: `openspeak://host:port#<key>`. Without
-such a key, clients ask the user once; afterwards they refuse another key, and a certificate of
-the server's own where an authority had signed one before.
+such a key, clients ask the user once; afterwards they refuse another key, a certificate of
+the server's own where an authority had signed one before, and one of an authority with another key
+than the one they trusted, unless the user confirms it.
 
 The challenge below names the server by an id. As the server it comes from could have got it from
 another one, to log in there with the answer, clients remember at which addresses and with which
@@ -128,7 +130,7 @@ include the receiver. Changes are sent to everyone, including whoever caused the
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
 `invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`,
 `account_required` (the nickname belongs to an account, a bot or a profile with groups),
-`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `too_many_messages`, `too_many_channel_changes` (`join` came too often;
+`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `too_many_messages` (this text was not delivered), `flooding` (far too much of anything; the server closes the connection), `too_many_channel_changes` (`join` came too often;
 the user stays where they are), `kicked`, `banned`,
 `permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
@@ -252,8 +254,9 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
    the server passes on without looking inside. It refuses signals of more than 16 KiB or 32 values.
 4. On a data channel with the protocol `openspeak-file/2`, the sender first sends the text
    `manifest {"files": [{"path", "size"}]}`. A lone file has one entry with an empty `path`; the
-   files of a folder each have a `path` inside it, with `/` between folders. The sizes add up to
-   `size`. Then come the files one after the other in binary messages, and at the end the text
+   files of a folder each have a `path` inside it, with `/` between folders. A list that is too long
+   for one message comes in pieces: all but the last as `manifest-part <text>`, the last after
+   `manifest `, together one JSON text of at most 64 MiB. The sizes add up to `size`. Then come the files one after the other in binary messages, and at the end the text
    `sha256 <hex>` over all of them. The receiver answers `done` if it is the same, and `damaged`
    otherwise. A side that gives up sends `failed <reason>` and closes the channel.
 
