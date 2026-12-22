@@ -20,15 +20,7 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
 fi
 
 # The Qt of many distributions is too old.
-# Looks for qsb, so that an older installation without the shader tools is completed.
-if [ ! -e "$root/.tools/qt/6.10.3/gcc_64/bin/qsb" ]; then
-    python3 -m venv "$root/.tools/aqt"
-    "$root/.tools/aqt/bin/pip" install --quiet --require-hashes -r "$root/scripts/build-client.requirements.txt"
-    # qtdeclarative is for lupdate, which collects the texts to translate, and for capturing screens.
-    "$root/.tools/aqt/bin/aqt" install-qt linux desktop 6.10.3 linux_gcc_64 -O "$root/.tools/qt" \
-        -m qtmultimedia qtshadertools --archives qtbase qtsvg qttools qttranslations qtdeclarative icu qtmultimedia \
-        qtshadertools
-fi
+python3 "$root/scripts/get-qt.py" linux
 
 cd "$root/client"
 cmake --preset linux ${OPENSPEAK_TRIPLET:+"-DVCPKG_TARGET_TRIPLET=$OPENSPEAK_TRIPLET"}

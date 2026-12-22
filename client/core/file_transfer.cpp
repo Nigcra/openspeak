@@ -620,10 +620,13 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
         }
         try {
             const auto message = json::parse(text);
-            if (message.contains("sdp"))
-                connection->setRemoteDescription(
-                    {message.at("sdp").get<std::string>(), message.at("type").get<std::string>()});
-            else if (message.contains("candidate"))
+            if (message.contains("sdp")) {
+                rtc::Description description{message.at("sdp").get<std::string>(), message.at("type").get<std::string>()};
+                // Only the channel for the files: whoever offers sound or pictures here wants to
+                // reach code that no transfer needs.
+                if (description.mediaCount() == 1 && description.hasApplication())
+                    connection->setRemoteDescription(std::move(description));
+            } else if (message.contains("candidate"))
                 addCandidate(*connection, {message.at("candidate").get<std::string>(), message.value("mid", std::string{})});
         } catch (const std::exception&) {
             // Nonsense from the other side; ICE fails by itself if nothing useful comes.

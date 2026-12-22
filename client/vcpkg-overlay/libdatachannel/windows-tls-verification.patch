@@ -1,7 +1,9 @@
+diff --git a/src/impl/verifiedtlstransport.cpp b/src/impl/verifiedtlstransport.cpp
+index cc09817..9724ee7 100644
 --- a/src/impl/verifiedtlstransport.cpp
 +++ b/src/impl/verifiedtlstransport.cpp
-@@ -54,6 +54,13 @@
- 			PLOG_WARNING << "CA certificate as PEM is not supported for OpenSSL";
+@@ -60,6 +60,13 @@ VerifiedTlsTransport::VerifiedTlsTransport(
+ 			}
  		}
  	}
 +#ifdef _WIN32
@@ -14,11 +16,13 @@
  	SSL_set_verify(mSsl, SSL_VERIFY_PEER, NULL);
  	SSL_set_verify_depth(mSsl, 4);
  #endif
+diff --git a/src/impl/websocket.cpp b/src/impl/websocket.cpp
+index c0cffa9..79e5c92 100644
 --- a/src/impl/websocket.cpp
 +++ b/src/impl/websocket.cpp
-@@ -371,12 +371,6 @@
+@@ -385,12 +385,6 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
  
- 		bool verify = mHostname.has_value() && !config.disableTlsVerification;
+ 		bool verify = tlsHost.has_value() && !config.disableTlsVerification;
  
 -#ifdef _WIN32
 -		if (std::exchange(verify, false)) {
@@ -28,4 +32,4 @@
 -
  		shared_ptr<TlsTransport> transport;
  		if (verify)
- 			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value(),
+ 			transport = std::make_shared<VerifiedTlsTransport>(lower, tlsHost.value(), mCertificate,

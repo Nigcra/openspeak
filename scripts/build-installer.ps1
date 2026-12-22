@@ -44,7 +44,7 @@ $files = Join-Path $build 'installer\files'
 if (Test-Path $files) { Remove-Item -Recurse -Force $files }
 New-Item -ItemType Directory $files | Out-Null
 Copy-Item $program $files
-$qt = Join-Path $root '.tools\qt\6.10.3\msvc2022_64'
+$qt = Join-Path $root '.tools\qt\6.12.1\msvc2022_64'
 Invoke-Checked (Join-Path $qt 'bin\windeployqt.exe') @('--no-compiler-runtime', '--no-opengl-sw',
     '--no-system-d3d-compiler', '--no-system-dxc-compiler', '--translations', 'de,en', '--verbose', '0',
     (Join-Path $files 'openspeak.exe'))
@@ -73,18 +73,18 @@ foreach ($copyright in Get-ChildItem (Join-Path $build "vcpkg_installed\$triplet
     if ($package -ne 'doctest') { Copy-Item $copyright.FullName (Join-Path $licenses "$package.txt") }
 }
 Set-Content -Encoding ascii (Join-Path $licenses 'Qt.txt') @"
-OpenSpeak uses the Qt libraries 6.10.3 (Qt6*.dll and the plugins in the folders next to them)
+OpenSpeak uses the Qt libraries 6.12.1 (Qt6*.dll and the plugins in the folders next to them)
 under the GNU Lesser General Public License version 3, see LGPL-3.0.txt and GPL-3.0.txt.
 You may replace them with your own build of the same version. The source code of Qt is at
-https://download.qt.io/official_releases/qt/6.10/6.10.3/single/
+https://download.qt.io/official_releases/qt/6.12/6.12.1/single/
 "@
 # Comes with Qt Multimedia, for webcams.
-$ffmpeg = '7.1.3'
-$content = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $files 'avutil-59.dll')))
+$ffmpeg = '9.0.2'
+$content = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $files 'avutil-61.dll')))
 if (-not $content.Contains("FFmpeg-n$ffmpeg")) { throw "Qt brings another FFmpeg than ${ffmpeg}: correct the version here" }
 Set-Content -Encoding ascii (Join-Path $licenses 'FFmpeg.txt') @"
 OpenSpeak uses libraries of the FFmpeg project (https://ffmpeg.org), version $ffmpeg, as they come
-with Qt: avcodec-61.dll, avformat-61.dll, avutil-59.dll, swresample-5.dll and swscale-8.dll.
+with Qt: avcodec-63.dll, avformat-63.dll, avutil-61.dll, swresample-7.dll and swscale-10.dll.
 They are under the GNU Lesser General Public License version 2.1 or later, here version 3, see
 LGPL-3.0.txt and GPL-3.0.txt. You may replace them with your own build of the same version. The
 source code is at https://ffmpeg.org/releases/ffmpeg-$ffmpeg.tar.xz

@@ -26,18 +26,6 @@ if (-not (Test-Path (Join-Path $vcpkg 'vcpkg.exe'))) {
     Invoke-Checked (Join-Path $vcpkg 'bootstrap-vcpkg.bat') @('-disableMetrics')
 }
 
-$qt = Join-Path $root '.tools\qt'
-# Looks for qsb.exe, so that an older installation without the shader tools is completed.
-if (-not (Test-Path (Join-Path $qt '6.10.3\msvc2022_64\bin\qsb.exe'))) {
-    $aqt = Join-Path $root '.tools\aqt'
-    Invoke-Checked python @('-m', 'venv', $aqt)
-    Invoke-Checked (Join-Path $aqt 'Scripts\python.exe') @('-m', 'pip', 'install', '--quiet', '--require-hashes',
-        '-r', (Join-Path $PSScriptRoot 'build-client.requirements.txt'))
-    Invoke-Checked (Join-Path $aqt 'Scripts\aqt.exe') @('install-qt', 'windows', 'desktop', '6.10.3',
-        'win64_msvc2022_64', '-O', $qt, '-m', 'qtmultimedia', 'qtshadertools', '--archives', 'qtbase', 'qtmultimedia', 'qtshadertools', 'qtsvg', 'qttools', 'qttranslations', 'd3dcompiler_47',
-        'qtdeclarative')  # Only for lupdate, which collects the texts to translate.
-}
-
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'Visual Studio Build Tools with the C++ workload are required' }
@@ -48,6 +36,8 @@ cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($name -and $value) { Set-Item -LiteralPath "env:$name" -Value $value }
 }
 $env:VCPKG_ROOT = $vcpkg
+
+Invoke-Checked python @((Join-Path $PSScriptRoot 'get-qt.py'), 'windows')
 
 Push-Location (Join-Path $root 'client')
 try {

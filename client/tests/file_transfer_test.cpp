@@ -261,6 +261,48 @@ TEST_CASE("a file that has changed since it was offered is not sent") {
     }
 }
 
+TEST_CASE("an offer with more than the channel for files gets no answer") {
+    const auto answered = [](bool sound) {
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool answer = false;
+        FileTransfer::Events events;
+        events.signal = [&](const std::string& text) {
+            if (nlohmann::json::parse(text).contains("sdp")) {
+                const std::lock_guard lock{mutex};
+                answer = true;
+                wake.notify_all();
+            }
+        };
+        events.connected = [](bool) {};
+        events.progress = [](std::uint64_t) {};
+        events.finished = [](const std::string&) {};
+        FileTransfer::Files files;
+        files.place = [](const std::string&) { return fs::path{}; };
+        FileTransfer receiver{FileTransfer::Direction::Receive, std::move(files), 5, {}, std::move(events)};
+        auto other = std::make_shared<rtc::PeerConnection>();
+        other->onLocalDescription([&](const rtc::Description& d) {
+            receiver.signal(nlohmann::json{{"sdp", std::string{d}}, {"type", d.typeString()}}.dump());
+        });
+        std::shared_ptr<rtc::Track> track;
+        if (sound) {
+            rtc::Description::Audio audio{"audio", rtc::Description::Direction::SendOnly};
+            audio.addOpusCodec(111);
+            track = other->addTrack(audio);
+        }
+        const auto channel = other->createDataChannel("file");
+        {
+            std::unique_lock lock{mutex};
+            wake.wait_for(lock, sound ? 1s : 10s, [&] { return answer; });
+        }
+        other->close();
+        const std::lock_guard lock{mutex};
+        return answer;
+    };
+    CHECK(answered(false));
+    CHECK_FALSE(answered(true));
+}
+
 TEST_CASE("a list of files nested very deeply is refused") {
     // Another program than ours, which sends what it wants.
     std::mutex mutex;

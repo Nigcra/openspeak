@@ -34,6 +34,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QScrollBar>
@@ -203,7 +204,10 @@ struct Window : MainWindow {
     }
     void login(int port, const QString& nickname, const QString& password = QStringLiteral("pw")) {
         // Without encryption, which only this computer may do: most tests are not about that.
-        findChild<ConnectPage*>()->setServer({QStringLiteral("127.0.0.1:%1").arg(port), false, {}});
+        login({QStringLiteral("127.0.0.1:%1").arg(port), false, {}}, nickname, password);
+    }
+    void login(const ServerAddress& server, const QString& nickname, const QString& password) {
+        findChild<ConnectPage*>()->setServer(server);
         get<QLineEdit>("nickname")->setText(nickname);
         get<QLineEdit>("password")->setText(password);
         get<QPushButton>("connect")->click();
@@ -220,9 +224,9 @@ struct Window : MainWindow {
         const auto at = QPointF{tree->visualItemRect(item(text)).center()};
         QMimeData data;
         data.setData(QString{ServerPage::kSessionMime}, QByteArray::number(session));
-        QDragEnterEvent enter{at.toPoint(), Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
+        QDragEnterEvent enter{at, Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
         QCoreApplication::sendEvent(tree->viewport(), &enter);
-        QDragMoveEvent move{at.toPoint(), Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
+        QDragMoveEvent move{at, Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier};
         QCoreApplication::sendEvent(tree->viewport(), &move);
         if (!move.isAccepted())
             return false;
@@ -389,6 +393,36 @@ private Q_SLOTS:
             QVERIFY2(!serverOfLink(QString::fromLatin1(bad), known), bad);
         QVERIFY((ServerAddress{QStringLiteral("Voice.Example.org"), true, {}}.sameServer(
             {QStringLiteral("voice.example.org:9870"), false, {}})));
+    }
+
+    void serversAreReachedOverIpv6() {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHostIPv6))
+            QSKIP("no IPv6 here");
+        const auto port = probe.serverPort();
+        probe.close();
+        QProcess server;
+        server.setProcessChannelMode(QProcess::MergedChannels);
+        server.start(serverProgram(), {"--listen", QStringLiteral("[::1]:%1").arg(port), "--media-port", "0",
+                                       "--password", "pw", "--file-port", "0", "--no-database"});
+        const auto stop = qScopeGuard([&] {
+            server.kill();
+            server.waitForFinished();
+        });
+        // With the link that the server itself shows, encrypted and with its own certificate.
+        QByteArray printed;
+        QTRY_VERIFY_WITH_TIMEOUT((printed += server.readAll()).contains("link to join: ") &&
+                                     printed.indexOf('\n', printed.indexOf("link to join: ")) > 0,
+                                 10000);
+        const auto start = printed.indexOf("openspeak://", printed.indexOf("link to join: "));
+        const auto link = QString::fromUtf8(printed.mid(start, printed.indexOf('\n', start) - start)).trimmed();
+        QVERIFY2(link.startsWith(QStringLiteral("openspeak://[::1]:%1#").arg(port)), qPrintable(link));
+        const auto address = serverOfLink(link, {});
+        QVERIFY(address && address->encrypted && !address->fingerprint.isEmpty());
+        Window w;
+        w.login(*address, QStringLiteral("Anna"), QStringLiteral("pw"));
+        QTRY_VERIFY2(w.connection().self(), qPrintable(w.error()));
+        w.connection().close();
     }
 
     void settingsSurviveARestart() {

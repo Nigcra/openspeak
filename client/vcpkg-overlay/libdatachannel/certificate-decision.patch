@@ -1,3 +1,5 @@
+diff --git a/include/rtc/configuration.hpp b/include/rtc/configuration.hpp
+index d02fa7e..e246063 100644
 --- a/include/rtc/configuration.hpp
 +++ b/include/rtc/configuration.hpp
 @@ -11,6 +11,7 @@
@@ -8,7 +10,7 @@
  #include <vector>
  
  namespace rtc {
-@@ -109,6 +110,10 @@ struct WebSocketConfiguration {
+@@ -110,6 +111,10 @@ struct WebSocketConfiguration {
  	optional<string> keyPemFile;
  	optional<string> keyPemPass;
  	optional<size_t> maxMessageSize;
@@ -19,9 +21,11 @@
  };
  
  struct WebSocketServerConfiguration {
+diff --git a/src/impl/tlstransport.cpp b/src/impl/tlstransport.cpp
+index c1eba76..2610310 100644
 --- a/src/impl/tlstransport.cpp
 +++ b/src/impl/tlstransport.cpp
-@@ -622,7 +622,12 @@ TlsTransport::TlsTransport(variant<shared_ptr<TcpTransport>, shared_ptr<HttpProx
+@@ -630,7 +630,12 @@ TlsTransport::TlsTransport(variant<shared_ptr<TcpTransport>, shared_ptr<HttpProx
  
  		SSL_set_ex_data(mSsl, TransportExIndex, this);
  
@@ -35,6 +39,8 @@
  			SSL_set_hostflags(mSsl, 0);
  #if OPENSSL_VERSION_NUMBER >= 0x40000000
  			openssl::check(SSL_set1_dnsname(mSsl, mHost->c_str()), "Failed to set SSL dnsname");
+diff --git a/src/impl/verifiedtlstransport.cpp b/src/impl/verifiedtlstransport.cpp
+index 9724ee7..73f2a5a 100644
 --- a/src/impl/verifiedtlstransport.cpp
 +++ b/src/impl/verifiedtlstransport.cpp
 @@ -17,8 +17,10 @@ static const string PemBeginCertificateTag = "-----BEGIN CERTIFICATE-----";
@@ -50,7 +56,7 @@
  
  	PLOG_DEBUG << "Setting up TLS certificate verification";
  
-@@ -63,9 +65,35 @@ VerifiedTlsTransport::VerifiedTlsTransport(
+@@ -69,9 +71,35 @@ VerifiedTlsTransport::VerifiedTlsTransport(
  #endif
  	SSL_set_verify(mSsl, SSL_VERIFY_PEER, NULL);
  	SSL_set_verify_depth(mSsl, 4);
@@ -86,6 +92,8 @@
  VerifiedTlsTransport::~VerifiedTlsTransport() {
  	stop();
  #if USE_MBEDTLS
+diff --git a/src/impl/verifiedtlstransport.hpp b/src/impl/verifiedtlstransport.hpp
+index 0d38feb..fc28cd1 100644
 --- a/src/impl/verifiedtlstransport.hpp
 +++ b/src/impl/verifiedtlstransport.hpp
 @@ -19,10 +19,15 @@ class VerifiedTlsTransport final : public TlsTransport {
@@ -105,24 +113,27 @@
  #if USE_MBEDTLS
  	mbedtls_x509_crt mCaCert;
  #endif
+diff --git a/src/impl/websocket.cpp b/src/impl/websocket.cpp
+index 79e5c92..a9b395d 100644
 --- a/src/impl/websocket.cpp
 +++ b/src/impl/websocket.cpp
-@@ -369,13 +369,15 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
- 				});
- 		};
+@@ -383,13 +383,15 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
+ 			if (auto pos = tlsHost->find('%'); pos != string::npos)
+ 				tlsHost->resize(pos);
  
--		bool verify = mHostname.has_value() && !config.disableTlsVerification;
-+		bool verify = (mHostname.has_value() && !config.disableTlsVerification) ||
+-		bool verify = tlsHost.has_value() && !config.disableTlsVerification;
++		bool verify = (tlsHost.has_value() && !config.disableTlsVerification) ||
 +		              config.verifyCertificate;
  
  		shared_ptr<TlsTransport> transport;
  		if (verify)
--			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value(),
-+			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value_or(""),
- 			                                                   mCertificate, stateChangeCallback,
+-			transport = std::make_shared<VerifiedTlsTransport>(lower, tlsHost.value(), mCertificate,
+-			                                                   stateChangeCallback,
 -			                                                   config.caCertificatePemFile);
++			transport = std::make_shared<VerifiedTlsTransport>(lower, tlsHost.value_or(""),
++			                                                   mCertificate, stateChangeCallback,
 +			                                                   config.caCertificatePemFile,
 +			                                                   config.verifyCertificate);
  		else
  			transport =
- 			    std::make_shared<TlsTransport>(lower, mHostname, mCertificate, stateChangeCallback);
+ 			    std::make_shared<TlsTransport>(lower, tlsHost, mCertificate, stateChangeCallback);

@@ -1,13 +1,19 @@
-# Known security holes in the libraries of the server and the web interface. On its own and
-# every week, as they are found without anything changing here. The libraries of the client come
-# with vcpkg and Qt, which neither tool knows.
+# Known security holes in the libraries, and for the client also versions that are no longer
+# looked after. On its own and every week, as this happens without anything changing here.
 name: Audit
 on:
   push:
     branches: [main]
-    paths: [server/Cargo.lock, web/package-lock.json, .github/workflows/audit.yml]
+    paths: &paths
+      - server/Cargo.lock
+      - web/package-lock.json
+      - client/vcpkg.json
+      - client/vcpkg-overlay/**
+      - client/CMakePresets.json
+      - scripts/check-libraries.py
+      - .github/workflows/audit.yml
   pull_request:
-    paths: [server/Cargo.lock, web/package-lock.json, .github/workflows/audit.yml]
+    paths: *paths
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -48,3 +54,14 @@ jobs:
       - name: Check the web interface
         working-directory: web
         run: npm audit
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the libraries of the client
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-libraries.py
