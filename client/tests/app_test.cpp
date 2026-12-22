@@ -1366,6 +1366,10 @@ private Q_SLOTS:
         QVERIFY(QFileInfo{folder.filePath(QStringLiteral("vier.bin"))}.size() == content.size());
         a.connection().setTransferLimits(3, 3);
 
+        // The server allows ten offers at once and then one each second. More than that follow, and on
+        // a quick computer they would come too early.
+        QTest::qWait(3000);
+
         // Whoever never connects does not keep the place of others, on either side.
         const auto lastOf = [](Window& w) { return w.connection().transfers().back(); };
         offers.clear();
