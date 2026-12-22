@@ -12,6 +12,9 @@
 
 namespace openspeak {
 
+/// The NAL units of H.264 in Annex B, without their start codes, and none that is empty.
+std::vector<std::span<const std::uint8_t>> nalUnits(std::span<const std::uint8_t> data);
+
 using Packet = std::vector<std::byte>;
 
 /// Splits encoded frames into RTP packets and keeps them for a while, in case some get lost.

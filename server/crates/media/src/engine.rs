@@ -34,7 +34,7 @@ use crate::{MediaError, MediaEvent, MediaStats, Offer, Route, Whisper};
 /// Upper bound on receive streams a client may negotiate.
 const MAX_SLOTS: usize = 32;
 /// The largest packet Opus can produce for one frame.
-const MAX_OPUS_PAYLOAD: usize = 1275;
+pub const MAX_OPUS_PAYLOAD: usize = 1275;
 /// 10 ms frames make 100 packets per second; leave headroom for bursts.
 const MAX_PACKETS_PER_SECOND: f64 = 120.0;
 const PACKET_BURST: f64 = 60.0;
@@ -49,6 +49,10 @@ const KEYFRAME_ASK_INTERVAL: Duration = Duration::from_millis(250);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Webcams need less than screens; this is their limit unless the screen's is lower.
 const MAX_CAMERA_KBPS: u32 = 2500;
+/// Addresses one session may send from in its life. Each stays known until the end, so that
+/// somebody could fill the memory. A client has one, and another each time its network changes;
+/// beyond, it has to connect again.
+const MAX_ADDRESSES: usize = 16;
 /// Pieces of work handled in one turn before what they caused is sent.
 const WORK_PER_TURN: usize = 64;
 
@@ -434,6 +438,8 @@ impl Shard {
                     }
                 }
             }
+            // Sound may still come in after the bot has left, and nothing would remove it.
+            ShardCommand::BotSound { session, .. } if !self.routes.contains_key(&session) => {}
             ShardCommand::BotSound { session, payload } => {
                 self.stats.packets_in.fetch_add(1, Relaxed);
                 let now = Instant::now();
@@ -546,6 +552,11 @@ impl Shard {
                 else {
                     return;
                 };
+                if self.by_address.values().filter(|s| **s == session).count() >= MAX_ADDRESSES {
+                    info!(session, "too many addresses");
+                    self.lose(session);
+                    return;
+                }
                 self.by_address.insert(source, session);
                 self.directory.add_address(self.index, source);
                 session
@@ -790,7 +801,6 @@ impl Shard {
                 .marker(sound.marker || out.restarted)
                 .csrc(&sound.sources),
             );
-            self.stats.packets_out.fetch_add(1, Relaxed);
             sent += 1;
             if !peer.dirty {
                 peer.dirty = true;
@@ -800,6 +810,7 @@ impl Shard {
         if screen {
             self.stats.screen_bytes_out.fetch_add((sound.payload.len() * sent) as u64, Relaxed);
         } else {
+            self.stats.packets_out.fetch_add(sent as u64, Relaxed);
             // Counted once its copies have been sent, at the end of the turn.
             self.forwarded.push(sound);
         }

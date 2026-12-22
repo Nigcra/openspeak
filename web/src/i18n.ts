@@ -31,7 +31,6 @@ const de = {
   Rename: "Umbenennen",
   Delete: "Löschen",
   Save: "Speichern",
-  Close: "Schließen",
   Actions: "Aktionen",
   Reason: "Grund",
   "The server cannot be reached.": "Der Server ist nicht erreichbar.",
@@ -140,8 +139,9 @@ const de = {
   Ban: "Sperren",
   "Ban {name}": "{name} sperren",
   "Delete the account {name}?": "Das Konto {name} löschen?",
-  "Its permissions are lost, and others can then use the name.":
-    "Seine Rechte gehen verloren, und andere können den Namen dann benutzen.",
+  "Its permissions are lost, and others can then use the name. If it is banned, the ban ends as well.":
+    "Seine Rechte gehen verloren, und andere können den Namen dann benutzen. Ist es gebannt, endet auch der Bann.",
+  "Handed over to a new profile": "An ein neues Profil übergeben",
   // Groups
   "New group": "Neue Gruppe",
   Members: "Mitglieder",
@@ -287,8 +287,8 @@ const de = {
     "2. Gib den Code ein, den die App gerade zeigt, und dein Passwort.",
   "Code from the app": "Code aus der App",
   "Code from the authenticator app": "Code aus der Authenticator-App",
-  "The authenticator app is set up. Log in again, with a code from it.":
-    "Die Authenticator-App ist eingerichtet. Melde dich neu an, mit einem Code aus der App.",
+  "The authenticator app is set up. Log in again, with the next code from it.":
+    "Die Authenticator-App ist eingerichtet. Melde dich neu an, mit dem nächsten Code aus der App.",
   "The authenticator app is turned off. Log in again.":
     "Die Authenticator-App ist ausgeschaltet. Melde dich neu an.",
   App: "App",
@@ -473,6 +473,61 @@ const de = {
   "too many searches in a short time, wait a minute": "Zu viele Suchen in kurzer Zeit. Warte eine Minute.",
   "this picture cannot be loaded, choose another one":
     "Dieses Bild lässt sich nicht laden. Wähle ein anderes.",
+  // Of the server, see tests/texts.spec.ts.
+  "between 1 and 10000 may connect at once":
+    "Gleichzeitig dürfen 1 bis 10000 Personen verbunden sein",
+  "screens were turned off when the server started":
+    "Das Teilen von Bildschirmen wurde beim Start des Servers ausgeschaltet",
+  "no such channel":
+    "Diesen Channel gibt es nicht",
+  "this user is not connected any more":
+    "Diese Person ist nicht mehr verbunden",
+  "search for 1 to 100 characters":
+    "Suche nach 1 bis 100 Zeichen",
+  "only pictures from the search can be loaded":
+    "Nur Bilder aus der Suche lassen sich laden",
+  "cannot hash the password":
+    "Das Passwort lässt sich gerade nicht speichern",
+  "cannot create a key right now":
+    "Gerade lässt sich kein Schlüssel erzeugen",
+  "cannot create a secret right now":
+    "Gerade lässt sich kein Geheimnis erzeugen",
+  "cannot log in right now":
+    "Die Anmeldung ist gerade nicht möglich",
+  "this code was used already, wait for the next one":
+    "Dieser Code wurde schon benutzt. Warte auf den nächsten",
+  "the backup is damaged":
+    "Das Backup ist beschädigt",
+  "the backup has no channels":
+    "Das Backup enthält keine Channels",
+  "after this backup nobody could manage permissions":
+    "Nach diesem Backup könnte niemand mehr Berechtigungen verwalten",
+  "this is no backup of OpenSpeak 1":
+    "Das ist kein Backup von OpenSpeak",
+  "cannot keep the state before the restore":
+    "Der bisherige Stand lässt sich nicht sichern, deshalb wurde nichts geändert",
+  "somebody with rights of their own already has this name; one of them has to change it first":
+    "Jemand mit eigenen Rechten heißt schon so. Einer von beiden muss zuerst den Namen ändern",
+  "bots log in with a key, not with a password":
+    "Bots melden sich mit einem Schlüssel an, nicht mit einem Passwort",
+  "profiles log in with their key, not with a password":
+    "Profile melden sich mit ihrem Schlüssel an, nicht mit einem Passwort",
+  "a profile can only be handed over to another profile":
+    "Ein Profil lässt sich nur an ein anderes Profil übergeben",
+  "only bots have keys":
+    "Nur Bots haben Schlüssel",
+  "at most 1000 in 1 to 3600 seconds, or 0 for no limit":
+    "Höchstens 1000 in 1 bis 3600 Sekunden, oder 0 für keine Grenze",
+  "users arrive in the first channel, so it cannot be the AFK channel":
+    "Im ersten Channel kommen alle an, deshalb kann er nicht der AFK-Channel sein",
+  "users arrive in the first channel, so it stays on the top level":
+    "Im ersten Channel kommen alle an, deshalb bleibt er auf der obersten Ebene",
+  "icons are PNG files of 64 x 64 pixels and at most 32 KB":
+    "Icons sind PNG-Dateien mit 64 × 64 Pixeln und höchstens 32 KB",
+  "this permission applies to the whole server, not to a channel":
+    "Diese Berechtigung gilt für den ganzen Server, nicht für einen Channel",
+  "the name is too long for a QR code":
+    "Der Name ist zu lang für einen QR-Code",
 } as const;
 
 export type Text = keyof typeof de;

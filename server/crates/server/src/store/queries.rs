@@ -171,6 +171,12 @@ async fn forget_screen_limit(db: &mut Conn, subject: Subject) -> Result<(), sqlx
     Ok(())
 }
 
+/// Stores a setting, for [`apply`].
+async fn set(db: &mut Conn, name: &str, value: String) -> Result<Option<u32>, Refusal> {
+    put_settings(db, &[(name, value)]).await?;
+    Ok(None)
+}
+
 pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>, Refusal> {
     let created = |id: i32| Ok(Some(id.cast_unsigned()));
     let query = match change {
@@ -249,45 +255,29 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
         | Change::LockTwoFactor { .. }
         | Change::Announce { .. }
         | Change::Restore { .. } => return Ok(None),
-        Change::SetServerName { name } => sqlx::query(
-            "INSERT INTO setting (name, value) VALUES ('server_name', $1)
-             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        )
-        .bind(name),
-        Change::SetServerPassword { hash } => sqlx::query(
-            "INSERT INTO setting (name, value) VALUES ('password_hash', $1)
-             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        )
+        Change::SetServerName { name } => {
+            return set(db, "server_name", name.clone()).await;
+        }
         // Empty rather than missing, which would mean the one of the command line.
-        .bind(hash.clone().unwrap_or_default()),
-        Change::SetMessageRate { rate } | Change::SetChannelRate { rate } => sqlx::query(
-            "INSERT INTO setting (name, value) VALUES ($1, $2)
-             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        )
-        .bind(match change {
-            Change::SetMessageRate { .. } => "flood.messages",
-            _ => "flood.channels",
-        })
-        .bind(rate.to_setting()),
-        Change::SetMaxUsers { max_users } => sqlx::query(
-            "INSERT INTO setting (name, value) VALUES ('max_users', $1)
-             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        )
-        .bind(max_users.to_string()),
-        Change::SetMaxScreenKbps { max_screen_kbps } => sqlx::query(
-            "INSERT INTO setting (name, value) VALUES ('max_screen_kbps', $1)
-             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-        )
-        .bind(max_screen_kbps.to_string()),
+        Change::SetServerPassword { hash } => {
+            return set(db, "password_hash", hash.clone().unwrap_or_default()).await;
+        }
+        Change::SetMessageRate { rate } => {
+            return set(db, "flood.messages", rate.to_setting()).await;
+        }
+        Change::SetChannelRate { rate } => {
+            return set(db, "flood.channels", rate.to_setting()).await;
+        }
+        Change::SetMaxUsers { max_users } => {
+            return set(db, "max_users", max_users.to_string()).await;
+        }
+        Change::SetMaxScreenKbps { max_screen_kbps } => {
+            return set(db, "max_screen_kbps", max_screen_kbps.to_string()).await;
+        }
         Change::SetScreenLimit { subject, screen_kbps } => {
             let Some(name) = screen_limit_name(subject) else { return Err(NOT_FOUND) };
             match screen_kbps {
-                Some(kbps) => sqlx::query(
-                    "INSERT INTO setting (name, value) VALUES ($1, $2)
-                     ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                )
-                .bind(name)
-                .bind(kbps.to_string()),
+                Some(kbps) => return set(db, &name, kbps.to_string()).await,
                 // Removing one that is not there is fine: the result is the same.
                 None => {
                     sqlx::query("DELETE FROM setting WHERE name = $1").bind(name).execute(db).await?;
@@ -527,8 +517,8 @@ pub(super) async fn first_channels(
 pub(super) async fn password_hash(
     db: &mut Conn,
     account: AccountId,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT password_hash FROM account WHERE id = $1")
+) -> Result<Option<(String, i32)>, sqlx::Error> {
+    sqlx::query_as("SELECT password_hash, password_version FROM account WHERE id = $1")
         .bind(account.cast_signed())
         .fetch_optional(db)
         .await

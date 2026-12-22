@@ -25,7 +25,8 @@ namespace openspeak::app {
 class MessageInput;
 
 /// Turns a name that somebody else chose into one that can be saved on this system.
-QString safeFileName(const QString& name);
+/// `inFolder`: names there may begin with a dot, as hidden files on other systems do.
+QString safeFileName(const QString& name, bool inFolder = false);
 
 /// Whether a message names somebody: as words of their own, in any case. A name of one or two
 /// letters is also part of ordinary sentences, so that one needs an "@" before it.

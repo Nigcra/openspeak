@@ -50,6 +50,43 @@ async fn first_message(url: String) -> Option<ServerMessage> {
     }
 }
 
+/// As Certbot does while the server runs.
+#[tokio::test]
+async fn renewed_certificate_files_are_read() {
+    let folder = std::env::temp_dir().join(format!("openspeak-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (certificate, key) = (folder.join("cert.pem"), folder.join("key.pem"));
+    let pem = |what: &str, der: &[u8]| {
+        use base64::Engine;
+        let text = base64::engine::general_purpose::STANDARD.encode(der);
+        format!("-----BEGIN {what}-----\n{text}\n-----END {what}-----\n")
+    };
+    let write = |second: u64| {
+        let made = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + second);
+        for (path, text) in [
+            (&certificate, pem("CERTIFICATE", made.cert.der())),
+            (&key, pem("PRIVATE KEY", &made.signing_key.serialize_der())),
+        ] {
+            std::fs::write(path, text).unwrap();
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(when).unwrap();
+        }
+    };
+    write(0);
+    let tls = Tls::from_files(&certificate, &key).await.unwrap();
+    assert!(!tls.reload_files().await.unwrap());
+    write(1);
+    assert!(tls.reload_files().await.unwrap());
+    assert!(!tls.reload_files().await.unwrap());
+    // One of the two is still missing: the old ones stay, and later it works.
+    let good = std::fs::read(&key).unwrap();
+    std::fs::write(&key, "").unwrap();
+    assert!(tls.reload_files().await.is_err());
+    std::fs::write(&key, good).unwrap();
+    assert!(tls.reload_files().await.unwrap());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[tokio::test]
 async fn old_clients_from_elsewhere_learn_which_version_encrypts() {
     let (_, local, remote) = start().await;

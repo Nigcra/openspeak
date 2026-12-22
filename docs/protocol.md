@@ -44,7 +44,8 @@ Losing the media connection ends the session as well.
 | `hello` | `nickname`, `password`, and `identity` or `account_password` or `bot_key`; `h264` if the client can show screens in H.264 | Log in with a profile, an account or as a bot, see [Profiles](#profiles) and [Bots](#bots) |
 | `join` | `channel_id` | Switch channel |
 | `set_state` | `muted`, `deafened`, `away` (optional) | Deafened implies not speaking. See [Away](#away) |
-| `media_offer` | `sdp` | Once per connection |
+| `media_offer` | `sdp`, optional `screen_sound_slots` | Once per connection. `screen_sound_slots` tells how many of the audio sections it receives in are for the sound of screens, see [Media](#media) |
+| `ping` | `id` | Answered at once with `pong`. Only for servers that say `ping` in `welcome` |
 | `set_whisper` | `id`, `session_ids`, `channel_ids` | Who hears packets marked with `id`, see [Whispering](#whispering) |
 | `set_sharing` | `sharing` | Offer the own screen to the channel, see [Screens](#screens) |
 | `set_camera` | `camera` | Turn the own webcam on or off, see [Webcams](#webcams) |
@@ -90,7 +91,8 @@ unique regardless of case.
 
 | Type | Data |
 |---|---|
-| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (the receiver's own limit for its screen; 0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard), `max_views` (how many screens and webcams one may watch at once; 0 without webcams) |
+| `welcome` | `session_id`, `server_name`, `channels` [Channel], `users` [User], `max_screen_kbps` (the receiver's own limit for its screen; 0 if screens cannot be shared), `files` (whether files can be sent), `max_watched` (how many screens one may watch at once), `screen_sound` (whether screens can be heard), `max_views` (how many screens and webcams one may watch at once; 0 without webcams), `screen_sound_slots` (how many audio sections the client may offer for the sound of screens), `ping` (whether the server answers `ping`) |
+| `pong` | `id`: that of the ping |
 | `media_answer` | `sdp` |
 | `user_joined` | `user`: User |
 | `user_left` | `session_id` |
@@ -150,8 +152,8 @@ breaks; the server removes other control characters and those that change the wr
 `channel_id` protects against surprises: whoever is moved while writing gets `unknown_channel`,
 instead of telling it to the wrong people.
 
-Ten messages may follow each other directly, then one per second. Whatever is above that is not
-delivered and answered with `too_many_messages`. The server neither stores messages nor logs them.
+Unless the server is set otherwise, ten messages may follow each other directly, then one per second.
+Whatever is above that is not delivered and answered with `too_many_messages`. The server neither stores messages nor logs them.
 
 ## Bots
 
@@ -251,7 +253,7 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
    valid for 6 hours.
 3. The receiver waits for the data channel that the sender opens. The two exchange the session
    description (`{"type", "sdp"}`) and candidates (`{"candidate", "mid"}`) in `file_signal`, which
-   the server passes on without looking inside. It refuses signals of more than 16 KiB or 32 values.
+   the server passes on without looking inside: `signal` is a string, which contains the JSON. It refuses signals of more than 16 KiB or 32 values.
 4. On a data channel with the protocol `openspeak-file/2`, the sender first sends the text
    `manifest {"files": [{"path", "size"}]}`. A lone file has one entry with an empty `path`; the
    files of a folder each have a `path` inside it, with `/` between folders. A list that is too long
@@ -264,10 +266,13 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
    and the receiver answers `done` once `size` bytes have arrived.
 5. A sender that already sends as many files as it is set to may answer in `file_signal` with
    `{"waiting": true}` and open the channel later. The receiver then shows the file as waiting.
+   Whoever cancels before the two are connected says so with `{"cancelled": true}`.
 
 The two clients try to reach each other directly first, which works in the same network and through
 most routers. If that fails, the data goes through the TURN relay of the server, still encrypted, so
-that the server cannot read it. A connection to the relay can only reach other relay addresses of
+that the relay cannot read it. The two learn each other's keys through the server, though, as with every
+connection that a server arranges: like for voice, that protects against others on the way, not
+against whoever runs the server. A connection to the relay can only reach other relay addresses of
 the server, so both clients need one; nothing is sent on to the internet or its own network.
 
 Accepting again starts a new attempt. Every recipient of a channel offer gets a connection of its
@@ -308,5 +313,7 @@ is:
 The sound of a shared screen needs a server whose `welcome` says `screen_sound`. The client then
 offers a second `sendonly` audio section after the microphone, Opus in stereo, for music. The server
 passes it on only while its sender shares the screen and is not silenced, to those who watch that
-screen and asked for its sound with `sound` in `watch`. It arrives in the slots like voice, marked
-with a second CSRC of 2, and counts toward `max_screen_kbps`.
+screen and asked for its sound with `sound` in `watch`. It is marked with a second CSRC of 2 and counts
+toward `max_screen_kbps`. So that it takes no place of a voice, a client can offer up to
+`screen_sound_slots` of `welcome` further `recvonly` audio sections for it, before those for voices,
+and say how many in `media_offer`. Otherwise it arrives in the slots like voice.

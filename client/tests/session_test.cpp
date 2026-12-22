@@ -146,6 +146,21 @@ TEST_CASE("nonsense from the server is reported, and the session goes on") {
     CHECK(!recorder.closed);
 }
 
+TEST_CASE("without encryption only to this computer") {
+    AudioEngine engine{quiet()};
+    Recorder recorder;
+    for (const auto* url : {"ws://example.org/ws", "ws://127.0.0.1:80@example.org/ws", "ws://localhost.example.org/ws",
+                            "ws://localhost:x/ws", "ws://127.0.0.1\\@example.org/", "http://127.0.0.1/ws", "WS://example.org/ws",
+                            "wss://localhost@example.org/ws", "wss://", "example.org"}) {
+        CAPTURE(url);
+        CHECK_THROWS_AS((Session{{url, "tester", "", false, {}}, engine, recorder}), std::invalid_argument);
+    }
+    for (const auto* url : {"ws://127.0.0.1:1/ws", "ws://localhost:1/ws", "ws://[::1]:1/ws", "wss://127.0.0.1:1/ws"}) {
+        CAPTURE(url);
+        CHECK_NOTHROW((Session{{url, "tester", "", false, {}}, engine, recorder}));
+    }
+}
+
 TEST_CASE("a refusal before the welcome is the reason the connection ends") {
     FakeServer server{[](rtc::WebSocket& socket) {
         say(socket, "error", R"({"code":"banned","message":"go away"})");

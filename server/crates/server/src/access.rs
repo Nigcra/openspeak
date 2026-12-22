@@ -8,6 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use openspeak_protocol::{AccountId, Badge, ChannelId, ChannelPermissions, Permission};
 use serde::{Deserialize, Serialize};
 
+use crate::text::name_key;
+
 pub type GroupId = u32;
 
 /// What the limit for a shared screen may be set to, in kbit/s.
@@ -389,10 +391,10 @@ impl Access {
     /// Whether `name` is reserved for somebody other than `profile`: an account with a password,
     /// a bot, or a profile in a group.
     pub fn name_reserved(&self, name: &str, profile: Option<AccountId>) -> bool {
-        let key = name.trim().to_lowercase();
+        let key = name_key(name);
         self.accounts.iter().any(|(id, a)| {
             Some(*id) != profile
-                && a.name.to_lowercase() == key
+                && name_key(&a.name) == key
                 && (!a.profile() || !a.groups.is_empty())
         })
     }

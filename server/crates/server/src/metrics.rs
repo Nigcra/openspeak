@@ -231,7 +231,7 @@ pub fn prometheus(server: &Server) -> String {
     add(
         "screen_packets_rejected_total",
         "counter",
-        "Video packets refused for their size or rate.",
+        "Packets of shared screens, their sound included, refused for their size or rate.",
         &load(&media.screen_packets_rejected),
     );
     add(

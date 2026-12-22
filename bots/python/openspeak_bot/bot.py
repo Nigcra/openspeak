@@ -23,7 +23,7 @@ from .player import Player
 log = logging.getLogger("openspeak_bot")
 
 PROTOCOL_VERSION = 2
-# The server lets ten messages follow each other, then one per second.
+# Unless set otherwise, the server lets ten messages follow each other, then one per second.
 BURST = 10
 INTERVAL = 1.0
 # After these, connecting again would only be refused again.
@@ -198,7 +198,11 @@ class Bot:
         self._connection: ClientConnection | None = None
         self._connected = asyncio.Event()
         self.player = Player(self)
+        self._tasks: set[asyncio.Task[None]] = set()
         self._tokens = float(BURST)
+        self._interval = INTERVAL
+        self._turn = asyncio.Lock()
+        self._welcomed = False
         self._refilled = time.monotonic()
         self._stopping = False
 
@@ -294,23 +298,31 @@ class Bot:
                 pass  # The connection loop notices and connects again.
 
     async def _send(self, kind: str, **data: Any) -> None:
-        if self._connection is None:
-            raise BotError("not_connected", "the bot is not connected")
-        if kind.startswith("send_"):
+        if kind.startswith("send_") and self._connection is not None:
             await self._wait_for_turn()
+        connection = self._connection  # May have gone while waiting.
+        if connection is None:
+            raise BotError("not_connected", "the bot is not connected")
         message = {"v": PROTOCOL_VERSION, "type": kind, "data": data}
-        await self._connection.send(json.dumps(message))
+        await connection.send(json.dumps(message))
 
     async def _wait_for_turn(self) -> None:
         """Paces messages so that the server does not refuse them."""
-        now = time.monotonic()
-        self._tokens = min(BURST, self._tokens + (now - self._refilled) / INTERVAL)
-        self._refilled = now
-        if self._tokens < 1:
-            await asyncio.sleep((1 - self._tokens) * INTERVAL * 1.05)  # A little to spare.
-            self._tokens = 1.0
-            self._refilled = time.monotonic()
-        self._tokens -= 1
+        async with self._turn:  # One after the other, or all would wait for the same moment.
+            now = time.monotonic()
+            self._tokens = min(BURST, self._tokens + (now - self._refilled) / self._interval)
+            self._refilled = now
+            if self._tokens < 1:
+                await asyncio.sleep((1 - self._tokens) * self._interval * 1.05)  # A little to spare.
+                self._tokens = 1.0
+                self._refilled = time.monotonic()
+            self._tokens -= 1
+
+    def _slow_down(self) -> None:
+        """This server allows less than others."""
+        self._interval = min(self._interval * 2, 60.0)
+        self._tokens = min(self._tokens, 0.0)
+        self._refilled = time.monotonic()
 
     # --- Running -----------------------------------------------------------------------------
 
@@ -326,9 +338,9 @@ class Bot:
         delay = 1.0
         self._stopping = False
         while not self._stopping:
+            self._welcomed = False
             try:
                 await self._session()
-                delay = 1.0
             except BotError as error:
                 if error.code in FINAL_ERRORS:
                     raise
@@ -338,6 +350,8 @@ class Bot:
                 log.warning("connection lost: %s", error)
             if self._stopping:
                 break
+            if self._welcomed:  # However it ended, the server was there.
+                delay = 1.0
             log.info("connecting again in %.0f seconds", delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60.0)
@@ -364,11 +378,12 @@ class Bot:
             if first["type"] == "error":
                 raise BotError(first["data"]["code"], first["data"].get("message", ""))
             self._welcome(first["data"])
+            self._welcomed = True
             self._connection = connection
             self._connected.set()
             try:
                 log.info("connected to %s as %s", self.server_name, self.me and self.me.nickname)
-                await self._emit("ready")
+                self._emit("ready")
                 async for raw in connection:
                     await self._receive(json.loads(raw))
             finally:
@@ -387,20 +402,22 @@ class Bot:
             error = BotError(data["code"], data.get("message", ""))
             if error.code in FINAL_ERRORS:
                 raise error
+            if error.code == "too_many_messages":
+                self._slow_down()
             log.warning("the server refused a request: %s", error)
         elif kind == "user_joined":
             user = User._of(data["user"])
             self.users[user.session_id] = user
-            await self._emit("join", user)
+            self._emit("join", user)
         elif kind == "user_left":
             user = self.users.pop(data["session_id"], None)
             if user:
-                await self._emit("leave", user)
+                self._emit("leave", user)
         elif kind == "user_moved":
             user = self.users.get(data["session_id"])
             if user:
                 old, user.channel_id = user.channel_id, data["channel_id"]
-                await self._emit("move", user, old)
+                self._emit("move", user, old)
         elif kind == "user_state":
             user = self.users.get(data["session_id"])
             if user:
@@ -438,26 +455,29 @@ class Bot:
             channel_id=None if private else data.get("channel_id"),
             private=private,
         )
-        await self._emit("message", message)
+        self._emit("message", message)
         if author and not author.bot and message.text.startswith(self.prefix):
             name, _, arguments = message.text[len(self.prefix) :].partition(" ")
             handler = self._commands.get(name.lower())
             if handler:
-                await self._call(handler, message, arguments.strip())
+                self._start(handler, message, arguments.strip())
 
-    async def _emit(self, event: str, *arguments: Any) -> None:
+    def _emit(self, event: str, *arguments: Any) -> None:
         for handler in self._handlers.get(event, []):
-            await self._call(handler, *arguments)
+            self._start(handler, *arguments)
+
+    def _start(self, handler: Handler, *arguments: Any) -> None:
+        """Runs a handler apart: one that takes long, such as one that waits until a song has
+        ended, must not keep the bot from hearing what comes meanwhile."""
+        task = asyncio.create_task(self._call(handler, *arguments))
+        self._tasks.add(task)  # Or it could be thrown away while it runs.
+        task.add_done_callback(self._tasks.discard)
 
     async def _call(self, handler: Handler, *arguments: Any) -> None:
         # A mistake in one handler must not take the bot offline.
         try:
             await handler(*arguments)
-        except BotError as error:
-            if error.code in FINAL_ERRORS:
-                raise
+        except (BotError, ConnectionClosed) as error:
             log.warning("%s: %s", handler.__name__, error)
-        except ConnectionClosed:
-            raise
         except Exception:
             log.exception("error in %s", handler.__name__)

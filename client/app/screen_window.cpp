@@ -219,6 +219,10 @@ QString ScreenWindow::codec(std::uint32_t sharer) const {
 }
 
 void ScreenWindow::setVolume(std::uint32_t sharer, int percent, bool muted) {
+    // Building the bar anew would take away the slider that somebody is just moving.
+    if (const auto before = volumes_.find(sharer);
+        before != volumes_.end() && before->second.percent == percent && before->second.muted == muted)
+        return;
     volumes_[sharer] = {percent, muted};
     if (shows(sharer))
         buildBar();
@@ -244,6 +248,8 @@ void ScreenWindow::resizeEvent(QResizeEvent* event) {
 }
 
 void ScreenWindow::setScreens(const std::vector<Screen>& screens, bool together) {
+    if (!screens.empty() && isVisible() && together == together_ && screens == screens_)
+        return;
     std::vector<SharedPicture> pictures;
     for (const auto& screen : screens) {
         const auto before = std::ranges::find(screens_, screen.sharer, &Screen::sharer);
@@ -421,6 +427,7 @@ void ScreenWindow::useGpu() {
         gpuFailed_ = true;
         video_->deleteLater();
         video_ = nullptr;
+        Q_EMIT drawingFailed();
         redraw();
     });
     video_->show();

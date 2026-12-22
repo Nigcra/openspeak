@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QWidget>
 
@@ -74,7 +75,10 @@ private:
     /// When each one spoke last; larger is later.
     std::map<std::uint32_t, std::uint64_t> spoke_;
     std::uint64_t clock_ = 0;
+    std::map<std::uint32_t, qint64> spokeAt_;  ///< The same in milliseconds of time_.
+    QElapsedTimer time_;
     std::optional<std::uint32_t> pinned_;
+    std::optional<std::uint32_t> pinnedBefore_;  ///< The last click.
     int room_ = 6;
     std::vector<std::uint32_t> shown_;
 };

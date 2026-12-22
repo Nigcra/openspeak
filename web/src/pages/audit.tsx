@@ -17,6 +17,7 @@ function title({ action, details }: AuditEntry): string {
     lock_two_factor: "Locked for 15 minutes: too many wrong codes, with the right password",
     set_disabled: details.disabled ? "Account disabled" : "Account enabled",
     delete_account: "Account deleted",
+    hand_over: "Handed over to a new profile",
     set_membership: details.member ? "Added to group" : "Removed from group",
     create_group: "Group created",
     rename_group: "Group renamed",

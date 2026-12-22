@@ -84,7 +84,10 @@ export function Rules() {
 
   const names = new Map<string, string>([["everyone", t("Everyone")]]);
   for (const g of groups.data ?? []) names.set(`group:${g.id}`, g.name);
-  for (const a of accounts.data ?? []) names.set(`account:${a.id}`, a.name);
+  // Names of profiles are not unique, and somebody could call themselves like somebody else.
+  const nameOf = (a: Account) =>
+    a.fingerprint ? `${a.name} · ${a.fingerprint}` : a.bot ? `${a.name} (${t("bot")})` : a.name;
+  for (const a of accounts.data ?? []) names.set(`account:${a.id}`, nameOf(a));
   const channel = channels.data?.find((c) => String(c.id) === wantedPlace);
   // What was chosen before may have been deleted.
   const subject = names.has(wantedSubject) ? wantedSubject : "everyone";
@@ -135,7 +138,7 @@ export function Rules() {
                     </optgroup>
                     <optgroup label={t("Accounts")}>
                       {accounts.data?.map((a) => (
-                        <option key={a.id} value={`account:${a.id}`}>{a.name}</option>
+                        <option key={a.id} value={`account:${a.id}`}>{nameOf(a)}</option>
                       ))}
                     </optgroup>
                   </select>

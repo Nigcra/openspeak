@@ -70,6 +70,7 @@ into any Grafana with a Prometheus data source.
 | `openspeak_voice_packets_received_total`, `_sent_total` | Voice in, and copies out to listeners |
 | `openspeak_voice_packets_rejected_total` | Refused for their size or rate |
 | `openspeak_voice_packets_no_slot_total` | Not delivered: the listener had no free stream, too many talked at once |
+| `openspeak_screen_sound_packets_no_slot_total` | The same for the sound of shared screens |
 | `openspeak_voice_forward_seconds` | Histogram of the time from receiving a voice packet to having sent every copy |
 | `openspeak_voice_forward_seconds_max` | The longest of these since the start |
 | `openspeak_screen_bytes_received_total`, `_sent_total`, `openspeak_screen_packets_rejected_total` | Shared screens |

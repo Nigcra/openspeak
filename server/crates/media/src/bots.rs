@@ -5,14 +5,14 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::engine::MAX_OPUS_PAYLOAD;
+
 /// More than this waiting is refused: a bot must not send faster than it plays.
 const MAX_QUEUED: Duration = Duration::from_secs(1);
 /// After a pause this long, the next packet starts a new stretch.
 const PAUSE: Duration = Duration::from_millis(200);
 /// Packets this late are not made up for by sending faster; the pace starts anew.
 const BEHIND: Duration = Duration::from_millis(100);
-/// The largest packet Opus can produce for one frame.
-const MAX_PAYLOAD: usize = 1275;
 /// What a packet of Opus can hold at most, in 48 kHz samples.
 const MAX_SAMPLES: u32 = 48 * 120;
 
@@ -61,7 +61,7 @@ pub struct BotSound {
 impl BotSound {
     /// Queues a packet. False if it is not Opus, or the bot sends faster than it plays.
     pub fn push(&mut self, payload: Vec<u8>, now: Instant) -> bool {
-        if payload.len() > MAX_PAYLOAD {
+        if payload.len() > MAX_OPUS_PAYLOAD {
             return false;
         }
         let Some(samples) = opus_samples(&payload) else { return false };

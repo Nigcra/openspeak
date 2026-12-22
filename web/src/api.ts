@@ -1,6 +1,6 @@
 // Client for the HTTP API of the server, see docs/api.md.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, t } from "./i18n";
 
 export const permissions = [
@@ -43,6 +43,8 @@ export interface Me {
   permissions: Permission[];
   /// Logs in with a code from an authenticator app after the password.
   two_factor: boolean;
+  /// Channels where something else is allowed than on the whole server.
+  channels: { channel_id: number; permissions: Permission[] }[];
 }
 /// A new secret for an authenticator app, not stored until a code confirms it.
 export interface TwoFactorSetup {
@@ -201,7 +203,8 @@ export const forgetLogin = () => {
   onLogout();
 };
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/// The answer of the server, or an [ApiError] in the language of the browser.
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {};
   const token = sessionStorage.getItem(TOKEN);
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -212,7 +215,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   } catch {
     throw new ApiError("unreachable", t("The server cannot be reached."));
   }
-  if (answer.ok) return answer.status === 204 ? (undefined as T) : ((await answer.json()) as T);
+  if (answer.ok) return answer;
   const { error } = (await answer.json().catch(() => ({}))) as {
     error?: { code: string; message: string };
   };
@@ -221,17 +224,14 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   throw new ApiError(code, errorText(code, error?.message ?? answer.statusText));
 }
 
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const answer = await request(method, path, body);
+  return answer.status === 204 ? (undefined as T) : ((await answer.json()) as T);
+}
+
 /// A file to save, such as a backup, with the name the server suggests.
 export async function download(path: string): Promise<{ blob: Blob; name: string }> {
-  const answer = await fetch(`/api/v1${path}`, {
-    headers: { Authorization: `Bearer ${sessionStorage.getItem(TOKEN) ?? ""}` },
-  }).catch(() => {
-    throw new ApiError("unreachable", t("The server cannot be reached."));
-  });
-  if (!answer.ok) {
-    const { error } = (await answer.json().catch(() => ({}))) as { error?: { code: string; message: string } };
-    throw new ApiError(error?.code ?? "unknown", errorText(error?.code ?? "unknown", error?.message ?? ""));
-  }
+  const answer = await request("GET", path);
   const name = /filename="([^"]+)"/.exec(answer.headers.get("Content-Disposition") ?? "")?.[1];
   return { blob: await answer.blob(), name: name ?? "openspeak-backup.json" };
 }
@@ -248,17 +248,31 @@ export async function logout() {
   forgetLogin();
 }
 
+/// How long to wait for an answer before asking again, in milliseconds.
+const PATIENCE = 30_000;
+
 /// Loads `path`, again when it changes, on `reload`, and every `seconds` if given.
 /// With `null`, nothing is loaded.
 export function useData<T>(path: string | null, seconds?: number) {
-  const [state, setState] = useState<{ path: string | null; data?: T; error?: string }>({ path });
+  type State = { path: string | null; data?: T; error?: string };
+  const [state, setState] = useState<State>({ path });
   const [round, setRound] = useState(0);
+  // Since when an answer is awaited. Asking again before it is there would throw it away, and on a
+  // slow line nothing would ever be shown.
+  const asked = useRef<number | null>(null);
   useEffect(() => {
     if (path === null) return;
     let current = true;
+    asked.current = Date.now();
+    const answered = (next: (before: State) => State) => {
+      if (!current) return;
+      asked.current = null;
+      setState(next);
+    };
     call<T>("GET", path).then(
-      (data) => current && setState({ path, data }),
-      (e: Error) => current && setState((s) => ({ ...s, path, error: e.message })),
+      (data) => answered(() => ({ path, data })),
+      // What was there before stays, unless it belongs to another path.
+      (e: Error) => answered((s) => ({ data: s.path === path ? s.data : undefined, path, error: e.message })),
     );
     return () => {
       current = false;
@@ -266,7 +280,10 @@ export function useData<T>(path: string | null, seconds?: number) {
   }, [path, round]);
   useEffect(() => {
     if (!seconds) return;
-    const timer = setInterval(() => document.hidden || setRound((r) => r + 1), seconds * 1000);
+    const timer = setInterval(() => {
+      const waiting = asked.current !== null && Date.now() - asked.current < PATIENCE;
+      if (!document.hidden && !waiting) setRound((r) => r + 1);
+    }, seconds * 1000);
     return () => clearInterval(timer);
   }, [seconds]);
   const reload = useCallback(() => setRound((r) => r + 1), []);

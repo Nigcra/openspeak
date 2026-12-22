@@ -1,10 +1,12 @@
 #include "app/profile_store.hpp"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -24,11 +26,23 @@ QString defaultName() {
     return user.trimmed().left(32);
 }
 
+QByteArray sealedSecret() {
+    return QByteArray::fromBase64(QSettings{}.value(QStringLiteral("profile/secret")).toByteArray());
+}
+
+/// Tells that a profile only lasts until the program ends, if so.
+void saveOrTell(QWidget* parent, const Profile& profile) {
+    if (!saveProfile(profile))
+        QMessageBox::warning(parent, tr("Profile"),
+                             tr("Your profile could not be saved on this computer. After a restart you would be "
+                                "somebody else for the servers, so export it in the settings."));
+}
+
 }  // namespace
 
 std::optional<Profile> loadProfile() {
     const QSettings store;
-    const auto sealed = QByteArray::fromBase64(store.value(QStringLiteral("profile/secret")).toByteArray());
+    const auto sealed = sealedSecret();
     if (sealed.isEmpty())
         return std::nullopt;
     const auto secret = unprotect(sealed);
@@ -42,17 +56,38 @@ std::optional<Profile> loadProfile() {
     return profile;
 }
 
-void saveProfile(const Profile& profile) {
+bool saveProfile(const Profile& profile) {
     QSettings store;
+    // One that cannot be read may still be readable for somebody else, or later.
+    if (const auto before = sealedSecret(); !before.isEmpty() && unprotect(before).size() != 32)
+        store.setValue(QStringLiteral("profile/unreadable-") +
+                           QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss")),
+                       before.toBase64());
     const QByteArray secret{reinterpret_cast<const char*>(profile.secret.data()),
                             static_cast<qsizetype>(profile.secret.size())};
-    store.setValue(QStringLiteral("profile/secret"), protect(secret).toBase64());
+    const auto sealed = protect(secret);
+    if (sealed.isEmpty()) {
+        log::error("the profile cannot be encrypted, so it is not saved");
+        return false;
+    }
+    store.setValue(QStringLiteral("profile/secret"), sealed.toBase64());
     store.setValue(QStringLiteral("profile/name"), QString::fromStdString(profile.name));
+    store.sync();
+    if (store.status() != QSettings::NoError) {
+        log::error("the settings cannot be written, so the profile is not saved");
+        return false;
+    }
+    return true;
 }
 
 Profile ensureProfile(QWidget* parent) {
     if (auto profile = loadProfile())
         return *profile;
+    if (!sealedSecret().isEmpty())
+        QMessageBox::warning(parent, tr("Profile"),
+                             tr("The profile on this computer cannot be read, for example as it comes from another "
+                                "Windows user. OpenSpeak creates a new one, and servers do not know you by it yet. "
+                                "If you have exported the old one, import it in the settings."));
     bool ok = false;
     auto name = QInputDialog::getText(parent, tr("Welcome to OpenSpeak"),
                                       tr("Which name should others see? You can change it for every server.\n\n"
@@ -64,7 +99,7 @@ Profile ensureProfile(QWidget* parent) {
     if (name.isEmpty())
         name = defaultName().isEmpty() ? QStringLiteral("Guest") : defaultName();
     auto profile = Profile::create(name.toStdString());
-    saveProfile(profile);
+    saveOrTell(parent, profile);
     log::info("created a new profile");
     return profile;
 }
@@ -96,9 +131,10 @@ bool exportProfileTo(QWidget* parent, const Profile& profile) {
                                                    tr("OpenSpeak profile (*.ospprofile)"));
     if (path.isEmpty())
         return false;
-    QFile file{path};
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        file.write(QByteArray::fromStdString(exportProfile(profile, password.toStdString()))) < 0) {
+    // An export there before is only replaced once the new one is complete.
+    QSaveFile file{path};
+    const auto text = QByteArray::fromStdString(exportProfile(profile, password.toStdString()));
+    if (!file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit()) {
         QMessageBox::warning(parent, tr("Export profile"), tr("The file cannot be written."));
         return false;
     }
@@ -124,7 +160,9 @@ std::optional<Profile> importProfileFrom(QWidget* parent) {
     if (!ok)
         return std::nullopt;
     auto profile = importProfile(text, password.toStdString());
-    if (!profile)
+    if (profile)
+        saveOrTell(parent, *profile);
+    else
         QMessageBox::warning(parent, tr("Import profile"),
                              tr("This is no OpenSpeak profile, or the password is wrong."));
     return profile;

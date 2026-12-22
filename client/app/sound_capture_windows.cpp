@@ -175,10 +175,10 @@ void SoundCapture::start(const ScreenCapture::Source& source) {
             if (WaitForSingleObject(ready, 100) != WAIT_OBJECT_0)
                 continue;
             UINT32 frames = 0;
-            while (SUCCEEDED(capture->GetNextPacketSize(&frames)) && frames > 0) {
+            while (SUCCEEDED(result = capture->GetNextPacketSize(&frames)) && frames > 0) {
                 BYTE* data = nullptr;
                 DWORD flags = 0;
-                if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr)))
+                if (FAILED(result = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr)))
                     break;
                 samples.resize(static_cast<std::size_t>(frames) * kChannels);
                 const auto* pcm = reinterpret_cast<const std::int16_t*>(data);
@@ -187,8 +187,13 @@ void SoundCapture::start(const ScreenCapture::Source& source) {
                 capture->ReleaseBuffer(frames);
                 sound_.submit(samples);
             }
+            if (FAILED(result))
+                break;
         }
         client->Stop();
+        if (FAILED(result) && !stop.stop_requested())
+            fail("recording ended (" + describe(result) + ")",
+                 tr("Recording the sound has ended. Share again to go on with sound."));
     }};
 }
 

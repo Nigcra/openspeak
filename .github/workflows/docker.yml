@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: [Dockerfile, .dockerignore, compose.yaml, .github/workflows/docker.yml]
+    paths: [Dockerfile, .dockerignore, compose.yaml, server/**, web/**, .github/workflows/docker.yml]
   pull_request:
     paths: [Dockerfile, .dockerignore, compose.yaml, .github/workflows/docker.yml]
   workflow_dispatch:
@@ -16,7 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  server:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/server.yml
+
   image:
+    needs: server
+    if: ${{ !cancelled() && !failure() }}  # Without a tag, the tests run on their own.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

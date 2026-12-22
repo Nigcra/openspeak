@@ -31,7 +31,8 @@ $qt = Join-Path $root '.tools\qt'
 if (-not (Test-Path (Join-Path $qt '6.10.3\msvc2022_64\bin\qsb.exe'))) {
     $aqt = Join-Path $root '.tools\aqt'
     Invoke-Checked python @('-m', 'venv', $aqt)
-    Invoke-Checked (Join-Path $aqt 'Scripts\python.exe') @('-m', 'pip', 'install', '--quiet', 'aqtinstall==3.3.0')
+    Invoke-Checked (Join-Path $aqt 'Scripts\python.exe') @('-m', 'pip', 'install', '--quiet', '--require-hashes',
+        '-r', (Join-Path $PSScriptRoot 'build-client.requirements.txt'))
     Invoke-Checked (Join-Path $aqt 'Scripts\aqt.exe') @('install-qt', 'windows', 'desktop', '6.10.3',
         'win64_msvc2022_64', '-O', $qt, '-m', 'qtmultimedia', 'qtshadertools', '--archives', 'qtbase', 'qtmultimedia', 'qtshadertools', 'qtsvg', 'qttools', 'qttranslations', 'd3dcompiler_47',
         'qtdeclarative')  # Only for lupdate, which collects the texts to translate.

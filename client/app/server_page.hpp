@@ -148,6 +148,7 @@ private:
     ConnectionStats stats_;
     ConnectionStatus* linkStatus_;
     QTimer speakingTimer_;
+    QTimer treeTimer_;  ///< Runs out as soon as nothing else is to do.
     QHash<std::uint32_t, QTreeWidgetItem*> userItems_;
     QSet<std::uint32_t> collapsed_;  ///< Channels somebody has closed in the tree.
 };

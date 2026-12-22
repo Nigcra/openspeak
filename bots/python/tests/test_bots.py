@@ -8,6 +8,7 @@ Needs the server built in release mode, which keeps its data in an SQLite file o
 import asyncio
 import base64
 import hashlib
+import http.server
 import importlib
 import json
 import os
@@ -18,6 +19,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -31,7 +33,7 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE.parent), str(HERE.parent / "examples")]
 
 from openspeak_bot import Bot, BotError, PlayerError  # noqa: E402
-from openspeak_bot.player import ffmpeg_program, ogg_packets, source_arguments  # noqa: E402
+from openspeak_bot.player import Player, ffmpeg_program, ogg_packets, source_arguments  # noqa: E402
 
 import ed25519  # noqa: E402
 
@@ -127,6 +129,69 @@ class Person:
         return await asyncio.wait_for(wait(), 10)
 
 
+class Listening:
+    """Stands in for a bot, and notes when each packet of sound came."""
+
+    def __init__(self):
+        self.connected = True
+        self.times = []
+
+    async def _send_sound(self, packet):
+        self.times.append(time.monotonic())
+
+
+class Songs(http.server.BaseHTTPRequestHandler):
+    """Serves a song. /slow.wav begins late, and /radio.wav says nothing about its length."""
+
+    song = b""
+
+    def do_GET(self):
+        if self.path == "/slow.wav":
+            time.sleep(1.5)
+        self.send_response(200)
+        if self.path != "/radio.wav":
+            self.send_header("Content-Length", str(len(self.song)))
+        self.end_headers()
+        try:
+            self.wfile.write(self.song)
+        except OSError:
+            pass  # ffmpeg has heard enough.
+
+    def log_message(self, *_):
+        pass
+
+
+@unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
+class LinkTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Songs.song = tone(Path(folder) / "song.wav", 3).read_bytes()
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Songs)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.address = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    async def test_songs_behind_links_go_on_where_they_were(self):
+        listener = Listening()
+        player = Player(listener)
+        playing = player.play(f"{self.address}/song.wav")
+        while player.position < 1:
+            await asyncio.sleep(0.02)
+        player.volume = 0.5
+        await asyncio.wait_for(playing, 15)
+        # Three seconds, and not one of them twice.
+        self.assertAlmostEqual(len(listener.times) * 0.02, 3, delta=0.3)
+
+    async def test_what_begins_late_is_not_sent_in_a_burst(self):
+        listener = Listening()
+        await asyncio.wait_for(Player(listener).play(f"{self.address}/slow.wav"), 15)
+        early = [t for t in listener.times if t - listener.times[0] < 0.4]
+        self.assertLess(len(early), 40, "at most 0.2 s ahead")
+
+
 class ConnectionTest(unittest.IsolatedAsyncioTestCase):
     """With a server made up here."""
 
@@ -171,6 +236,67 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((tries, len(bot.channels)), (2, 3000))
             await bot.stop()
             await asyncio.wait_for(running, 10)
+
+
+    async def test_goes_on_listening_while_a_handler_waits(self):
+        written = []
+
+        async def session(connection):
+            await connection.recv()
+            anna = {"session_id": 2, "nickname": "Anna", "channel_id": 1}
+            data = {"session_id": 1, "server_name": "S", "users": [anna],
+                    "channels": [{"id": 1, "name": "Lobby", "temporary": False, "parent_id": None}]}
+            await connection.send(json.dumps({"v": 2, "type": "welcome", "data": data}))
+            for text in ("!wait", "!say"):
+                message = {"from": 2, "channel_id": 1, "text": text}
+                await connection.send(json.dumps({"v": 2, "type": "channel_message", "data": message}))
+            async for raw in connection:
+                written.append(json.loads(raw)["data"]["text"])
+
+        async with serve(session, "127.0.0.1", 0) as server:
+            bot = Bot(f"127.0.0.1:{server.sockets[0].getsockname()[1]}", "key", tls=False)
+
+            @bot.command("wait")
+            async def wait(message, arguments):
+                await asyncio.Event().wait()
+
+            @bot.command("say")
+            async def say(message, arguments):
+                # All at once: ten go out, the others one after the other.
+                await asyncio.gather(*(message.reply(str(n)) for n in range(12)))
+
+            running = asyncio.create_task(bot.start())
+            began = time.monotonic()
+            while len(written) < 12 and time.monotonic() - began < 10:
+                await asyncio.sleep(0.05)
+            self.assertEqual(written, [str(n) for n in range(12)])
+            self.assertGreater(time.monotonic() - began, 1.9)
+            await bot.stop()
+            await asyncio.wait_for(running, 10)
+
+    async def test_the_music_bot_ends_with_songs_waiting(self):
+        environment = {"OPENSPEAK_ADDRESS": "127.0.0.1:1", "OPENSPEAK_BOT_KEY": "key", "OPENSPEAK_TLS": "0"}
+        with mock.patch.dict(os.environ, environment), mock.patch.object(sys, "path", [*sys.path]):
+            sys.path.append(str(ROOT / "bots/python/examples"))
+            music = importlib.reload(importlib.import_module("music"))
+        started = []
+
+        def play(source):
+            started.append(source)
+            return asyncio.create_task(asyncio.sleep(60))
+
+        with mock.patch.object(music.bot, "play", play):
+            music.queue += [("a", "A"), ("b", "B"), ("c", "C")]
+            playing = asyncio.create_task(music.play_queue())
+            await asyncio.sleep(0.05)
+            # Skipped: the next one plays.
+            next(t for t in asyncio.all_tasks() if "sleep" in repr(t.get_coro())).cancel()
+            await asyncio.sleep(0.05)
+            self.assertEqual(started, ["a", "b"])
+            playing.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(playing, 2)
+            self.assertEqual(started, ["a", "b"])
 
 
 class BotTest(unittest.IsolatedAsyncioTestCase):

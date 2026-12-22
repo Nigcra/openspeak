@@ -60,13 +60,15 @@ does not repeat that logic.
 
 ## Media plane
 
-One task owns a single UDP socket and all WebRTC sessions (using
-[str0m](https://github.com/algesten/str0m), which does no I/O of its own). The control plane
+One task reads the single UDP socket and hands the packets to *shards*, one per processor core, which
+own the WebRTC sessions (using [str0m](https://github.com/algesten/str0m), which does no I/O of its
+own). The shard of a sender decides who may hear a packet, once, and every shard sends it to its own
+listeners. The control plane
 sets a `Route` per session: its channel, whether it may speak and whether it may hear. Without
 a route nothing is forwarded, so mistakes fail towards silence.
 
 **Slots.** Clients negotiate one sending stream and a fixed number of receiving streams
-("slots", 8 by default). The server gives a slot to whoever is talking and takes it back after
+("slots", 12 by default). The server gives a slot to whoever is talking and takes it back after
 they stop. Nobody joining, leaving or switching channels causes a renegotiation, and bandwidth
 depends on the number of *simultaneous speakers*, not of users. If all slots are busy, further
 speakers are not delivered to that listener (`openspeak_voice_packets_no_slot_total`).
@@ -83,11 +85,11 @@ may still be on its way from the microphone.
 Sequence numbers are rewritten so that a slot looks like one continuous stream. Real packet
 loss stays visible as a gap; packets withheld by the server do not.
 
-**Screens** are VP9 and forwarded like voice: never decoded, only to those who asked for them, and only
-within the channel. Every client has one stream for its own screen and one for whichever it is watching,
-so starting, stopping and changing needs no renegotiation either. A new watcher gets nothing until
+**Screens** are H.264 or VP9 and forwarded like voice: never decoded, only to those who asked for them, and only
+within the channel. Every client has streams for its own screen and webcam, and one for each it can watch
+at once, so starting, stopping and changing needs no renegotiation either. A new watcher gets nothing until
 the next keyframe, which the server requests. Every watcher receives the same quality, and the server
-sends it once per watcher: with the default limit of 4 Mbit/s, ten watchers need 40 Mbit/s.
+sends it once per watcher: with the default limit of 12 Mbit/s, ten watchers need up to 120 Mbit/s.
 
 ## Audio path in the client
 
@@ -124,8 +126,8 @@ built by an overlay port in `client/vcpkg-overlay`, as vcpkg does not have it.
 ## Screens in the client
 
 `ScreenEngine` turns pictures into packets and back. It knows neither Qt nor where the pictures come
-from, and encodes nothing while nobody is watching. Pictures are shrunk to 1920 × 1080 at most and sent at
-15 or 30 per second. A picture that does not change is repeated five times per second, which sharpens it and
+from, and encodes nothing while nobody is watching. Pictures are shrunk to what the
+sharer has chosen, 1080p, 1440p or up to 4K, and sent at 15, 30 or 60 per second. A picture that does not change is repeated five times per second, which sharpens it and
 makes lost packets visible. Packets of a large frame are spread over time, because voice shares the line.
 
 Lost packets are requested again on both legs, and the sharer sends them twice, as the server only

@@ -21,6 +21,7 @@ server restarts.
 | `DELETE /login` | | |
 | `GET /me` | | |
 | `GET /status` | | |
+| `GET /stats` | | Logged in |
 | `PUT /me/password` | `old_password`, `password` | |
 | `POST /me/two-factor` | | |
 | `PUT /me/two-factor` | `password`, `secret`, `code` | |
@@ -31,10 +32,10 @@ server restarts.
 | `POST /messages` | `channel_id` or `session_id`, `text` | A bot's key, see below |
 | `POST /accounts` | `name`, `password`, `groups` (optional) | `manage_accounts`; with groups also `manage_permissions` |
 | `PATCH /accounts/{id}` | `password` (not of the own account, see `PUT /me/password`) or `disabled` | `manage_accounts` |
-| `DELETE /accounts/{id}` | | `manage_accounts` |
+| `DELETE /accounts/{id}` | | `manage_accounts`; for a banned account also `ban` |
 | `GET /accounts/{id}/permissions?channel_id={id}` | | `manage_permissions` |
 | `PUT`, `DELETE /accounts/{id}/groups/{group}` | | `manage_permissions` |
-| `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts` |
+| `POST /accounts/{id}/hand-over` | `profile_id` | `manage_accounts`; if one of them is banned also `ban` |
 | `DELETE /accounts/{id}/two-factor` | | `manage_accounts`, and every right the account has |
 | `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
@@ -84,11 +85,14 @@ server restarts.
 - `/channels` does not list temporary channels, as they are not stored. `manageable` tells whether
   one has `manage_channels` there.
 - `/status` tells who is connected and in which channel, including temporary ones.
+- `/stats` tells the load of the server in the last hour: `samples`, oldest first, and the `interval`
+  between them in seconds.
 - `/accounts` lists people and bots, told apart by `bot`. Bots are deleted, disabled and put into
   groups like other accounts, but have no password. Profiles have a `fingerprint` and
   `last_seen` (seconds since 1970) and no password; both are null for the others.
 - `hand-over` gives the profile `profile_id` the account `{id}`, which must be a profile as well:
-  its key replaces the old one, and its own account is deleted.
+  its key replaces the old one, and its own account is deleted. Whoever is connected with either is
+  disconnected.
 - `POST /bots` answers `{"id": 1, "key": "osbot_…"}`, and `/bots/{id}/key` a new `{"key"}`. The
   server keeps only a fingerprint of the key, so it cannot be shown again. A new key ends the old
   one at once, and disconnects the bot.
@@ -128,7 +132,7 @@ server restarts.
   `otpauth://` `uri` and `qr`, the QR code of the URI as rows of booleans (true is dark) without
   the white border. Nothing is stored until `PUT /me/two-factor` confirms it with a code from
   the app and the password. Then `POST /login` without `code` answers 401 with
-  `two_factor_required`; each code works once. After 5 wrong codes, from whatever addresses,
+  `two_factor_required`; each code works once, also the one that confirmed the app. After 5 wrong codes, from whatever addresses,
   the account takes none for 15 minutes (`too_many_attempts`), which the audit log shows. Turning it on or off ends all logins of the
   account. `DELETE /accounts/{id}/two-factor` turns it off for somebody who lost their phone,
   not for oneself; on the server machine, `openspeak-server account reset-two-factor <name>`
@@ -149,8 +153,8 @@ curl -H 'Authorization: Bot osbot_…' -H 'Content-Type: application/json' \
 ```
 
 The message comes from the bot's name, also while it is not connected; see
-[protocol.md](protocol.md#bots). It answers 204. Like messages over the WebSocket, ten may follow
-each other, then one per second, and 429 is the answer to more. Wrong keys count as failed logins.
+[protocol.md](protocol.md#bots). It answers 204. The limit is that of messages over the
+WebSocket, `message_rate` of the server, and 429 is the answer to more. Wrong keys count as failed logins.
 
 Creating something answers 201 and `{"id": 1}`, other changes 204. Errors look like this, with
 the codes of [protocol.md](protocol.md):

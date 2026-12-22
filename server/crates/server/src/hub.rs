@@ -223,7 +223,8 @@ impl Hub {
         let state = self.lock();
         // Somebody new gets an account of their own, and banned addresses only keep out those
         // without one.
-        if let Some(reason) = account_id.and_then(|id| unwelcome(&state.access, Some(id), ip)) {
+        if let Some(reason) = account_id.and_then(|id| unwelcome(&state.access, Some(id), Some(ip)))
+        {
             return Err(reason);
         }
         self.admit(&state, nickname, account_id, ip)
@@ -289,7 +290,7 @@ impl Hub {
             Some(account) => account.name.clone(),
             None => nickname.trim().to_owned(),
         };
-        if let Some(reason) = unwelcome(&state.access, account_id, ip) {
+        if let Some(reason) = unwelcome(&state.access, account_id, Some(ip)) {
             return Err(reason);
         }
         self.admit(&state, &nickname, account_id, ip)?;
@@ -859,10 +860,17 @@ impl Hub {
             return Err(refuse(ErrorCode::InvalidRequest, "empty files are not sent"));
         }
         state.spend(by)?;
-        let mine: Vec<_> =
-            state.offers.iter().filter(|(_, o)| o.from == by).map(|(id, _)| *id).collect();
-        if let Some(oldest) = mine.first().filter(|_| mine.len() >= MAX_OFFERS) {
+        let mut mine = [vec![], vec![]];
+        for (id, offer) in state.offers.iter().filter(|(_, o)| o.from == by) {
+            mine[usize::from(offer.cancelled)].push(*id);
+        }
+        let [open, cancelled] = mine;
+        if let Some(oldest) = open.first().filter(|_| open.len() >= MAX_OFFERS) {
             self.withdraw(&mut state, *oldest);
+        }
+        // Those only stay for transfers that are just connecting.
+        if let Some(oldest) = cancelled.first().filter(|_| cancelled.len() >= MAX_OFFERS) {
+            state.offers.remove(oldest);
         }
         state.last_offer += 1;
         let offer_id = state.last_offer;
@@ -1049,12 +1057,17 @@ impl Hub {
                 // Whoever has the old key of a bot, perhaps because it leaked, is out at once.
                 let renewed =
                     account.and_then(|a| Some((old.accounts.get(&a)?, access.accounts.get(&a)?)));
+                // The same for a computer whose profile was handed over to another one.
+                if renewed.is_some_and(|(before, now)| before.public_key != now.public_key) {
+                    let reason = "this profile was handed over to another computer";
+                    return Some((*id, refuse(ErrorCode::Kicked, reason)));
+                }
                 if renewed.is_some_and(|(before, now)| before.key_hash != now.key_hash) {
                     let reason =
                         refuse(ErrorCode::AuthenticationFailed, "the bot's key was renewed");
                     return Some((*id, reason));
                 }
-                Some((*id, unwelcome(&access, account, s.ip)?))
+                Some((*id, unwelcome(&access, account, Some(s.ip))?))
             })
             .collect();
         for (id, reason) in unwelcome {
@@ -1432,13 +1445,17 @@ fn holder(id: SessionId, session: &Session) -> Holder {
 }
 
 /// Why this account or address must not be on the server, if there is a reason.
-fn unwelcome(access: &Access, account: Option<AccountId>, ip: IpAddr) -> Option<Refusal> {
+pub(crate) fn unwelcome(
+    access: &Access,
+    account: Option<AccountId>,
+    ip: Option<IpAddr>,
+) -> Option<Refusal> {
     if let Some(id) = account
         && access.accounts.get(&id).is_none_or(|a| a.disabled)
     {
         return Some(refuse(ErrorCode::Banned, "this account is disabled"));
     }
-    access.ban(account, Some(ip)).map(banned)
+    access.ban(account, ip).map(banned)
 }
 
 pub fn banned(ban: &Ban) -> Refusal {

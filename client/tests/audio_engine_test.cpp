@@ -427,8 +427,8 @@ TEST_CASE("speaking with priority turns the others down, but not whispers") {
         rtp.insert(rtp.begin() + 16, {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{mark}});
         return rtp;
     };
-    // Only 7 is heard; 8 speaks with priority, but is turned off here.
-    receiver.setUserVolume(8, 0);
+    // Only 7 is loud enough to matter; 8 speaks with priority.
+    receiver.setUserVolume(8, 0.001f);
     const auto level = [&](std::optional<std::uint8_t> mark7, std::optional<std::uint8_t> mark8) {
         for (const auto& p : packets) {
             receiver.receive(0, mark7 ? marked(7, *mark7, p) : from(7, p));
@@ -450,6 +450,10 @@ TEST_CASE("speaking with priority turns the others down, but not whispers") {
         CHECK(level(std::nullopt, kPriorityMark) == doctest::Approx(-33).epsilon(0.1));
         const auto speakers = receiver.speakers();
         CHECK(std::ranges::count_if(speakers, [](const auto& s) { return s.priority; }) == 1);
+    }
+    SUBCASE("not for somebody who is turned off here") {
+        receiver.setUserVolume(8, 0);
+        CHECK(level(std::nullopt, kPriorityMark) == doctest::Approx(-15).epsilon(0.15));
     }
     SUBCASE("whispering") {
         CHECK(level(kWhisperedMark, kPriorityMark) == doctest::Approx(-15).epsilon(0.15));
@@ -500,6 +504,21 @@ TEST_CASE("speaking with priority marks the packets and needs no open gate") {
     engine.setWhispering(false);
     speak(10);
     CHECK(speak(10).empty());
+}
+
+TEST_CASE("a microphone that is gone does not speak on") {
+    std::atomic<double> now{1000};
+    auto config = unprocessed();
+    config.clock = [&now] { return now.load(); };
+    AudioEngine engine{config};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::Continuous});
+    for (int i = 0; i < 4; ++i)
+        engine.capture(tone(0.5f));
+    REQUIRE_FALSE(recorder.take().empty());
+    CHECK(engine.transmitting());
+    now = 1300;
+    CHECK_FALSE(engine.transmitting());
 }
 
 TEST_CASE("garbage from the network is harmless") {

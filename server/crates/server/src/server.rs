@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 use crate::access::{Access, Rate, fingerprint, ip_key};
-use crate::hub::{Hub, allow, banned};
+use crate::hub::{Hub, allow, unwelcome};
 use crate::icon_search::IconSearch;
 use crate::metrics::{Counters, History};
 use crate::password;
@@ -40,9 +40,6 @@ const PROFILE_RATE: Rate = Rate { count: 100, seconds: 60 * 60 };
 const MAX_WRONG_CODES: u32 = 5;
 const CODE_LOCK: Duration = Duration::from_secs(15 * 60);
 const TOKEN_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
-/// Messages a bot may send through the HTTP API at once, and how long until one more is possible.
-const BOT_BURST: u32 = 10;
-const BOT_INTERVAL: Duration = Duration::from_secs(1);
 /// Keys start with this, so that they are recognized when they turn up somewhere.
 const KEY_PREFIX: &str = "osbot_";
 
@@ -144,6 +141,13 @@ pub struct Server {
     /// When each bot may write through the HTTP API again.
     bot_messages: Mutex<HashMap<AccountId, Instant>>,
     pub icon_search: IconSearch,
+}
+
+/// Somebody who knew the password of an account, and which of its passwords that was.
+#[derive(Clone, Copy)]
+pub struct LoggedIn {
+    pub account: AccountId,
+    password_version: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -298,7 +302,7 @@ impl Server {
         }
         let (account, fingerprint) = match credentials {
             Credentials::Account(password) => {
-                let account = self.check_account(nickname, password, ip).await?;
+                let account = self.check_account(nickname, password, ip).await?.account;
                 // The voice client cannot ask for the code, and the password alone is not enough.
                 if self.hub.with_access(|a| a.accounts.get(&account).is_some_and(|a| a.two_factor))
                 {
@@ -405,17 +409,16 @@ impl Server {
     ) -> Result<(), Refusal> {
         let bot = self.check_bot(key, ip)?;
         {
-            let mut allowances = self.bot_messages.lock().unwrap_or_else(PoisonError::into_inner);
+            let rate = self.hub.with_access(Access::message_rate);
+            let mut paid = self.bot_messages.lock().unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
-            allowances.retain(|_, until| *until > now);
-            let until = allowances.get(&bot).copied().unwrap_or(now).max(now) + BOT_INTERVAL;
-            if until > now + BOT_INTERVAL * BOT_BURST {
+            paid.retain(|_, until| *until > now);
+            if !allow(paid.entry(bot).or_insert(now), rate) {
                 return Err(refuse(
                     ErrorCode::TooManyMessages,
                     "you are writing too quickly, wait a moment",
                 ));
             }
-            allowances.insert(bot, until);
         }
         self.hub.write_as_bot(bot, channel_id, session_id, text)
     }
@@ -472,21 +475,22 @@ impl Server {
         name: &str,
         password: &str,
         ip: IpAddr,
-    ) -> Result<AccountId, Refusal> {
+    ) -> Result<LoggedIn, Refusal> {
         let store = self.store()?;
         self.check_attempts(ip)?;
         // Counted in advance, as many attempts could be made while the first is checked.
         self.count_failure(ip);
         let account = self.hub.with_access(|a| a.account_named(name.trim()));
-        let hash = match account {
+        let stored = match account {
             Some(id) => store.password_hash(id).await?,
             None => None,
         };
-        let correct = password::verify(password, hash).await;
-        match account {
-            Some(id) if correct => {
+        let version = stored.as_ref().map(|(_, version)| *version);
+        let correct = password::verify(password, stored.map(|(hash, _)| hash)).await;
+        match account.zip(version) {
+            Some((account, password_version)) if correct => {
                 self.forgive(ip);
-                Ok(id)
+                Ok(LoggedIn { account, password_version })
             }
             _ => Err(refuse(ErrorCode::AuthenticationFailed, "wrong account name or password")),
         }
@@ -528,7 +532,8 @@ impl Server {
             *count
         };
         self.count_failure(ip);
-        if !self.use_code(account, &secret, code) {
+        let step = two_factor::check(&secret, code);
+        if step.is_none() {
             if count == MAX_WRONG_CODES {
                 warn!(account, %ip, "too many wrong codes from an authenticator app");
                 // Somebody knows the password, which the owner should hear about.
@@ -539,20 +544,29 @@ impl Server {
             }
             return Err(refuse(ErrorCode::AuthenticationFailed, "wrong code"));
         }
+        if !step.is_some_and(|step| self.use_code(account, step)) {
+            let message = "this code was used already, wait for the next one";
+            return Err(refuse(ErrorCode::AuthenticationFailed, message));
+        }
         self.wrong_codes().remove(&account);
         self.forgive(ip);
         Ok(())
     }
 
-    /// Whether the code is right and was not used before.
-    fn use_code(&self, account: AccountId, secret: &[u8], code: &str) -> bool {
-        let Some(step) = two_factor::check(secret, code) else { return false };
+    /// Whether the code of this time step was not used before.
+    fn use_code(&self, account: AccountId, step: u64) -> bool {
         let mut used = self.used_codes.lock().unwrap_or_else(PoisonError::into_inner);
         if used.get(&account).is_some_and(|last| step <= *last) {
             return false;
         }
         used.insert(account, step);
         true
+    }
+
+    /// The code that has set up a new app does not count again either. Those of an app before are
+    /// of no interest any more.
+    pub fn code_used(&self, account: AccountId, step: u64) {
+        self.used_codes.lock().unwrap_or_else(PoisonError::into_inner).insert(account, step);
     }
 
     pub async fn kick(&self, by: SessionId, id: SessionId, reason: &str) -> Result<(), Refusal> {
@@ -651,16 +665,14 @@ impl Server {
     }
 
     /// Returns a secret that identifies the account in the HTTP API.
-    pub fn issue_token(&self, account: AccountId) -> Result<String, Refusal> {
+    /// Only for the password that was checked: a new one ends the login, also if it came since.
+    pub fn issue_token(&self, login: LoggedIn) -> Result<String, Refusal> {
+        let LoggedIn { account, password_version } = login;
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).map_err(|e| {
             error!("no random numbers: {e}");
             refuse(ErrorCode::Unavailable, "cannot log in right now")
         })?;
-        let password_version = self
-            .hub
-            .with_access(|a| a.accounts.get(&account).map(|a| a.password_version))
-            .ok_or(NOT_FOUND)?;
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let mut tokens = self.tokens();
         tokens.retain(|_, t| t.issued.elapsed() < TOKEN_LIFETIME);
@@ -690,12 +702,7 @@ impl Server {
 
     /// Refuses accounts that are disabled, deleted or banned.
     pub fn check_welcome(&self, account: AccountId) -> Result<(), Refusal> {
-        self.hub.with_access(|access| {
-            if access.accounts.get(&account).is_none_or(|a| a.disabled) {
-                return Err(refuse(ErrorCode::Banned, "this account is disabled"));
-            }
-            access.ban(Some(account), None).map_or(Ok(()), |ban| Err(banned(ban)))
-        })
+        self.hub.with_access(|access| unwelcome(access, Some(account), None).map_or(Ok(()), Err))
     }
 
     fn check_attempts(&self, ip: IpAddr) -> Result<(), Refusal> {

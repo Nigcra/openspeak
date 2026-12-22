@@ -11,6 +11,8 @@ namespace openspeak::app {
 namespace {
 
 constexpr int kGap = 8;
+/// Whoever is large stays so through short breaks.
+constexpr qint64 kKeepLargeMs = 1000;
 
 QString nameIn(const std::vector<MeetingWindow::Person>& people, std::uint32_t id) {
     const auto it = std::ranges::find(people, id, &MeetingWindow::Person::sessionId);
@@ -25,6 +27,7 @@ MeetingWindow::MeetingWindow() {
     setWindowTitle(tr("Cameras"));
     setMinimumSize(320, 240);
     resize(960, 600);
+    time_.start();
 }
 
 void MeetingWindow::setPeople(std::vector<Person> people) {
@@ -41,8 +44,10 @@ void MeetingWindow::setSpeaking(const std::set<std::uint32_t>& speaking) {
     if (speaking.empty())
         return;
     ++clock_;
-    for (const auto id : speaking)
+    for (const auto id : speaking) {
         spoke_[id] = clock_;
+        spokeAt_[id] = time_.elapsed();
+    }
     changed();
 }
 
@@ -79,10 +84,12 @@ std::vector<std::uint32_t> MeetingWindow::order() const {
         };
         return at(a) > at(b);
     });
-    if (pinned_) {
-        std::erase(ids, *pinned_);
-        ids.insert(ids.begin(), *pinned_);
-    }
+    auto first = pinned_;
+    if (const auto now = large(); !first && now)
+        if (const auto at = spokeAt_.find(*now); at != spokeAt_.end() && time_.elapsed() - at->second < kKeepLargeMs)
+            first = now;
+    if (first && std::erase(ids, *first) > 0)
+        ids.insert(ids.begin(), *first);
     return ids;
 }
 
@@ -159,6 +166,7 @@ void MeetingWindow::keyPressEvent(QKeyEvent* event) {
 void MeetingWindow::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton)
         return QWidget::mousePressEvent(event);
+    pinnedBefore_ = pinned_;
     const auto rects = tiles();
     for (std::size_t i = 0; i < rects.size() && i < shown_.size(); ++i) {
         if (!rects[i].contains(event->position().toPoint()))
@@ -172,8 +180,14 @@ void MeetingWindow::mousePressEvent(QMouseEvent* event) {
 
 void MeetingWindow::mouseDoubleClickEvent(QMouseEvent* event) {
     const auto rects = tiles();
-    if (!rects.empty() && rects.front().contains(event->position().toPoint()))
-        setWindowState(windowState() ^ Qt::WindowFullScreen);
+    if (rects.empty() || !rects.front().contains(event->position().toPoint()))
+        return;
+    // The click that began this was not meant to keep anybody large.
+    if (pinned_ != pinnedBefore_) {
+        pinned_ = pinnedBefore_;
+        changed();
+    }
+    setWindowState(windowState() ^ Qt::WindowFullScreen);
 }
 
 void MeetingWindow::resizeEvent(QResizeEvent* event) {

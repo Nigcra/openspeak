@@ -3,7 +3,7 @@
 Accounts are kept in the server's database, an SQLite file (`--database-url`). The
 first start creates the account `admin` in the group *Admin* with a random password, shown once in
 the console. With `--no-database`, nothing is stored, and everybody may join, speak, whisper,
-write, send files, share their screen and create temporary channels.
+write, send files, share their screen, turn on their webcam and create temporary channels.
 
 ## Who somebody is
 
@@ -70,7 +70,7 @@ for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
 *allow* rules no longer count there; then allow `join`, `speak`,
-`whisper`, `write`, `share_screen` and `send_files` to those who should get in.
+`whisper`, `write`, `share_screen`, `webcam` and `send_files` to those who should get in.
 Denies still count. This also applies to admins, who can add a rule for themselves.
 
 **Subchannels** have the permissions of the channel around them, and rules of their own in

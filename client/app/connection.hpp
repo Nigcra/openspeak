@@ -5,9 +5,11 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -177,7 +179,10 @@ public:
     bool maySendFiles(std::optional<std::uint32_t> channel) const;
     /// Offers the file or folder to everyone in our channel, or to one person. False if it cannot
     /// be read or is empty.
-    bool offerFile(const QString& path, std::optional<std::uint32_t> to);
+    enum class NotOffered { Unusable, Moved };
+    /// `refused` is called if it cannot be sent, for a folder later, as that is read first: or if
+    /// we have gone to another channel or connection meanwhile.
+    void offerFile(const QString& path, std::optional<std::uint32_t> to, std::function<void(NotOffered)> refused);
     /// What somebody else offers that we can still accept.
     const FileOffer* offer(std::uint32_t offerId) const;
     /// Receives the file or folder into `path`, which is replaced once everything has arrived.
@@ -327,6 +332,9 @@ private:
         std::vector<FileTransfer::Item> items;  ///< What it consists of, for a folder many.
         bool folder = false;
     };
+    bool offer(OwnFile file, std::optional<std::uint32_t> to);
+    /// Ends what is left of a transfer that is over.
+    void drop(Transfer& t);
     /// Starts a transfer, or lets it wait if as many are running as allowed.
     void begin(std::uint64_t id, FilePeer peer);
     void startWaiting();
@@ -353,11 +361,11 @@ private:
     std::uint32_t lastToken_ = 0;
     std::map<std::uint32_t, OwnFile> ownOffers_;      ///< By offer.
     std::map<std::uint32_t, FileOffer> offers_;       ///< Of others, by offer.
-    std::map<std::uint32_t, QString> accepted_;       ///< Where to save what we have accepted.
     std::vector<Transfer> transfers_;
     std::map<std::uint64_t, std::unique_ptr<FileTransfer>> running_;
     std::uint64_t lastTransfer_ = 0;
     bool relayOnly_ = false;
+    std::uint64_t attempt_ = 0;  ///< Counts connections, whose sessions have numbers of their own.
 
     bool wantsToShare_ = false;
     bool shareRequested_ = false;  ///< But not confirmed by the server yet.
@@ -386,6 +394,7 @@ private:
     std::unique_ptr<Listener> listener_;
     std::unique_ptr<Session> session_;  // After the listener: it must go first.
     std::optional<Audio::Use> audioUse_;
+    QThreadPool listing_;  ///< Reads folders. Last, so that it ends before what it uses.
 };
 
 }  // namespace openspeak::app

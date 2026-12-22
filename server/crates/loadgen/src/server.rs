@@ -117,10 +117,10 @@ impl Watch {
     /// `ssh` is everything between `ssh` and the command, like `-i key root@host`.
     pub fn start(ssh: &[String], container: &str) -> Result<Self> {
         // The image has no shell, so the kernel's numbers are read through the process from
-        // outside. One line per reading: CPU %, memory, then the two Udp lines of snmp.
+        // outside, whose number is another one after a restart. One line per reading: CPU %, memory, then the two Udp lines of snmp.
         let script = format!(
-            "pid=$(docker inspect -f '{{{{.State.Pid}}}}' {container}) || exit 1; \
-             while true; do \
+            "while true; do \
+               pid=$(docker inspect -f '{{{{.State.Pid}}}}' {container}); \
                s=$(docker stats --no-stream --format '{{{{.CPUPerc}}}} {{{{.MemUsage}}}}' {container}); \
                u=$(grep '^Udp:' /proc/$pid/net/snmp | tr '\\n' ' '); \
                echo \"R $s | $u\"; sleep 3; \

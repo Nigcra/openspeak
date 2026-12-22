@@ -51,14 +51,15 @@ async def play_queue():
         source, name = queue.pop(0)
         now_playing = name
         try:
-            await bot.play(source)
+            playing = bot.play(source)
+            # Unlike `await playing`, this only ends with an error if the bot itself is ending.
+            # When somebody skips, it goes on with the next one.
+            await asyncio.wait({playing})
+            if not playing.cancelled():
+                playing.result()
         except PlayerError as problem:
             if bot.me:
                 await bot.send(bot.me.channel_id, f"Cannot play {name}: {problem}")
-        except asyncio.CancelledError:
-            if bot.player.playing:
-                raise
-            # Skipped: on with the next one.
     now_playing = None
 
 

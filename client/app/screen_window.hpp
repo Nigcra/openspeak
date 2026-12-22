@@ -30,6 +30,7 @@ public:
     struct Screen {
         std::uint32_t sharer = 0;
         QString nickname;
+        bool operator==(const Screen&) const = default;
     };
 
     ScreenWindow();
@@ -77,6 +78,8 @@ Q_SIGNALS:
     /// The window was closed: none of its screens is wanted any more.
     void closedByUser();
     void stopRequested(std::uint32_t sharer);
+    /// The graphics card does not draw; the processor does it from now on.
+    void drawingFailed();
     /// All screens in one window, or each in its own.
     void togetherRequested(bool together);
     void volumeChanged(std::uint32_t sharer, int percent, bool muted);

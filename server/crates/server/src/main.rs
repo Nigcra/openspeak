@@ -25,7 +25,7 @@ struct Args {
     #[arg(long, env = "OPENSPEAK_DATABASE_URL", hide_env_values = true, global = true,
         default_value = store::DEFAULT_URL)]
     database_url: String,
-    /// Keeps nothing: no accounts and no web interface, everybody may do everything, channels
+    /// Keeps nothing: no accounts, no web interface and nobody who moderates. Channels
     /// come from --channel at every start. For trying out and tests
     #[arg(long, env = "OPENSPEAK_NO_DATABASE", global = true)]
     no_database: bool,
@@ -315,12 +315,17 @@ async fn main() -> anyhow::Result<()> {
     // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
     args.password = args.password.filter(|p| !p.is_empty());
     let afk_channel = Some(args.afk_channel.clone()).filter(|name| !name.is_empty());
-    if matches!(args.command, Some(Command::Backup { .. })) {
-        ensure!(!args.no_database, "a backup needs a database, not --no-database");
+    // These are for the database of a server. A new one would only hide that it is elsewhere, unless
+    // somebody names the place, to add accounts before the first start.
+    if let Some(command) = &args.command {
+        let named = args.database_url != store::DEFAULT_URL;
+        ensure!(!args.no_database, "this needs a database, not --no-database");
         ensure!(
-            Store::exists(&args.database_url),
-            "there is no database at {}; --database-url says where it is",
-            args.database_url
+            Store::exists(&args.database_url) || (named && matches!(command, Command::Account(_))),
+            "there is no database at {}, seen from the folder {}; start this where the server \
+             runs, or say with --database-url where the database is",
+            args.database_url,
+            std::env::current_dir().unwrap_or_default().display()
         );
     }
     let store = if args.no_database {
@@ -397,6 +402,27 @@ async fn main() -> anyhow::Result<()> {
     if let Some(store) = config.store.clone().filter(|_| args.backup_keep > 0) {
         let folder = args.backup_folder.unwrap_or_else(|| store.folder().join("backups"));
         tokio::spawn(Daily { folder, keep: args.backup_keep }.run(store));
+    }
+    if let Some(tls) = tls.clone().filter(|_| args.tls_cert.is_some()) {
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(60));
+            let mut failed = false;
+            loop {
+                every.tick().await;
+                match tls.reload_files().await {
+                    Ok(true) => info!("the TLS certificate has changed and is used from now on"),
+                    Ok(false) => {}
+                    Err(e) => {
+                        // Once is enough, as this goes on until the files are right.
+                        if !std::mem::replace(&mut failed, true) {
+                            warn!("cannot read the changed TLS certificate: {e}");
+                        }
+                        continue;
+                    }
+                }
+                failed = false;
+            }
+        });
     }
     // Renews the server's own certificate in time, also when it runs for years.
     if let (Some(tls), Some(store)) = (tls.clone().filter(|tls| tls.own), config.store.clone()) {

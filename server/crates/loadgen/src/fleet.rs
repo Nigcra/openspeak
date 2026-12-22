@@ -223,6 +223,8 @@ impl Fleet {
     /// add up to the number of clients.
     async fn arrange(&mut self, sizes: &[usize]) -> Result<()> {
         assert_eq!(sizes.iter().sum::<usize>(), self.clients());
+        // Some may still be away or connecting again after what was measured before.
+        self.wait_for_all(Duration::from_secs(60)).await?;
         let mut order: Vec<usize> = (0..self.clients()).collect();
         self.rng.shuffle(&mut order);
         let mut groups = Vec::new();
@@ -296,7 +298,11 @@ impl Fleet {
         let machine = self.observer.watch.as_ref().and_then(|w| Machine::of(&w.take()));
         let outcome = self.outcome(name, began.elapsed(), tally, server, machine);
         self.print(&outcome);
+        let unread = self.observer.watch.is_some() && outcome.machine.is_none();
         self.outcomes.push(outcome);
+        if unread {
+            self.note("Keine Messwerte vom Rechner des Servers, SSH und Container prüfen".into());
+        }
         Ok(())
     }
 
@@ -520,7 +526,7 @@ impl Fleet {
         self.talk(big.iter().copied().take(2), Talk::Always);
         self.talk(big.iter().copied().skip(2).take(10), Talk::Human);
         self.measure("D1 Offene Mikrofone (2 dauernd, 10 normal)", length, |_, _| {}).await?;
-        self.note("Fehlende Kopien sind hier erwartet, wenn mehr als 8 gleichzeitig reden".into());
+        self.note("Fehlende Kopien sind hier erwartet, wenn mehr Personen gleichzeitig reden, als der Server Plätze für Stimmen hat".into());
         self.all_silent();
         self.talk(big.iter().copied().take(12), Talk::Always);
         self.measure("D2 12 reden gleichzeitig", length, |_, _| {}).await?;

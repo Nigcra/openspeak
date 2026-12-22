@@ -6,7 +6,7 @@ import { ApiError, type Channel, type Me, type Status, call, download, forgetLog
 import { nested, subtree } from "../channels";
 import { t } from "../i18n";
 import { Badges, Dialog, ErrorNote, Field, Loaded, Page, textOf, useAction, useDialog } from "../ui";
-import { Durations } from "./accounts";
+import { BanDialog } from "./accounts";
 import { channelDialogs } from "./channel_dialogs";
 import { ChannelIcon } from "./channel_icon";
 
@@ -95,24 +95,11 @@ export function Server({ me }: { me: Me }) {
 
   const ban = (person: Person) =>
     show(
-      <Dialog
-        title={t("Ban {name}", { name: person.nickname })}
-        action={t("Ban")}
-        danger
-        onClose={close}
-        onSubmit={async (form) => {
-          await call("POST", `/sessions/${person.session_id}/ban`, {
-            reason: textOf(form, "reason"),
-            minutes: Number(textOf(form, "minutes")) || null,
-          });
+      <BanDialog name={person.nickname} onClose={close}
+        onBan={async (ban) => {
+          await call("POST", `/sessions/${person.session_id}/ban`, ban);
           reload();
-        }}
-      >
-        <Field label={t("Duration")}>{(a) => <Durations {...a} />}</Field>
-        <Field label={t("Reason")} hint={t("Optional, shown to the person")}>
-          {(a) => <input {...a} name="reason" maxLength={200} autoComplete="off" />}
-        </Field>
-      </Dialog>,
+        }} />,
     );
 
   // Dropping on a channel, or next to the tree for the top level.
@@ -469,9 +456,18 @@ function FloodLimits() {
         seconds: Number(form.get(`${name}-seconds`)),
       });
       void run(async () => {
-        await call("PATCH", "/server", { message_rate: rate("messages") });
-        await call("PATCH", "/server", { channel_rate: rate("channels") });
-        settings.reload();
+        // Only what was changed here: another administrator may have changed the rest since.
+        const save = async (name: "message_rate" | "channel_rate", now: Rate) => {
+          const before = data[name];
+          if (now.count !== before.count || now.seconds !== before.seconds)
+            await call("PATCH", "/server", { [name]: now });
+        };
+        try {
+          await save("message_rate", rate("messages"));
+          await save("channel_rate", rate("channels"));
+        } finally {
+          settings.reload();
+        }
       });
     }}>
       <h2>{t("Against flooding")}</h2>

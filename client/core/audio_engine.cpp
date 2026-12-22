@@ -70,6 +70,8 @@ std::unique_ptr<OpusEncoder, EncoderDeleter> makeEncoder(const AudioEngine::Conf
     return encoder;
 }
 
+constexpr double kMicrophoneGoneMs = 200;
+
 /// Voice comes in mono, but bots may play music in stereo. Mono is decoded into both channels.
 constexpr int kChannels = 2;
 
@@ -119,10 +121,10 @@ public:
         return AudioEngine::Speaker{speaker_, whispering_, priority_, jitter_.stats()};
     }
 
-    /// Whether somebody speaks here with priority now.
+    /// Whether somebody speaks here with priority now, and we hear them.
     bool speaksWithPriority(double now) const {
         const std::lock_guard lock{mutex_};
-        return priority_ && speaker_ != 0 && !screen_ && now - lastPacketMs_ <= kSpeakerTimeoutMs;
+        return priority_ && volume_ > 0 && speaker_ != 0 && !screen_ && now - lastPacketMs_ <= kSpeakerTimeoutMs;
     }
 
     /// Not turned down for somebody with priority: they themselves, and whispers.
@@ -396,6 +398,7 @@ struct AudioEngine::Impl {
         guardMs = std::max(0, guardMs - config.frameMs);
         noticeTalking(level, settings);
         transmitting = open;
+        lastFrameMs = config.clock();
         whispering = open && audience;
         prioritySpeaking = open && priority;
         // The end of it as well, so that the others come back up gently.
@@ -522,6 +525,7 @@ struct AudioEngine::Impl {
     std::atomic<bool> muted{false};
     std::atomic<bool> deafened{false};
     std::atomic<bool> transmitting{false};
+    std::atomic<double> lastFrameMs{0};  ///< When the microphone last gave something.
     std::atomic<bool> talkingWhileMuted{false};
     std::atomic<bool> whispering{false};
     std::atomic<float> microphoneGain{1};
@@ -651,7 +655,10 @@ void AudioEngine::setSlots(std::size_t slots) {
 
 std::size_t AudioEngine::slots() const { return impl_->slots; }
 std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
-bool AudioEngine::transmitting() const { return impl_->transmitting; }
+bool AudioEngine::transmitting() const {
+    // A microphone that is unplugged while somebody speaks gives nothing that could end it.
+    return impl_->transmitting && impl_->config.clock() - impl_->lastFrameMs <= kMicrophoneGoneMs;
+}
 bool AudioEngine::talkingWhileMuted() const { return impl_->talkingWhileMuted; }
 bool AudioEngine::whispering() const { return impl_->whispering; }
 bool AudioEngine::prioritySpeaking() const { return impl_->prioritySpeaking; }

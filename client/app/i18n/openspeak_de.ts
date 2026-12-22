@@ -4,6 +4,18 @@
 <context>
     <name>openspeak::app</name>
     <message>
+        <source>Profile</source>
+        <translation>Profil</translation>
+    </message>
+    <message>
+        <source>Your profile could not be saved on this computer. After a restart you would be somebody else for the servers, so export it in the settings.</source>
+        <translation>Dein Profil konnte auf diesem Computer nicht gespeichert werden. Nach einem Neustart wärst du für die Server jemand anderes. Exportiere es deshalb in den Einstellungen.</translation>
+    </message>
+    <message>
+        <source>The profile on this computer cannot be read, for example as it comes from another Windows user. OpenSpeak creates a new one, and servers do not know you by it yet. If you have exported the old one, import it in the settings.</source>
+        <translation>Das Profil auf diesem Computer lässt sich nicht lesen, zum Beispiel weil es von einem anderen Windows-Benutzer stammt. OpenSpeak legt ein neues an, an dem dich die Server noch nicht erkennen. Wenn du das alte exportiert hast, importiere es in den Einstellungen.</translation>
+    </message>
+    <message>
         <source>Welcome to OpenSpeak</source>
         <translation>Willkommen bei OpenSpeak</translation>
     </message>
@@ -195,6 +207,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>The message is too long: %1 of at most %2 characters.</source>
         <translation>Die Nachricht ist zu lang: %1 von höchstens %2 Zeichen.</translation>
+    </message>
+    <message>
+        <source>%1 was not sent, as you are not where you were any more</source>
+        <translation>%1 wurde nicht gesendet, weil du inzwischen woanders bist</translation>
     </message>
     <message>
         <source>%1 cannot be sent: it is empty or cannot be read</source>
@@ -2112,6 +2128,10 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Recording the sound did not start.</source>
         <translation>Die Tonaufnahme ist nicht gestartet.</translation>
+    </message>
+    <message>
+        <source>Recording the sound has ended. Share again to go on with sound.</source>
+        <translation>Die Aufnahme des Tons ist abgebrochen. Teile noch einmal, damit der Ton wieder dabei ist.</translation>
     </message>
 </context>
 <context>

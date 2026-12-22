@@ -63,6 +63,10 @@ both!(
     only_real_profiles_get_in,
     names_of_profiles_with_rights_are_protected,
     a_new_profile_takes_over_an_old_one,
+    only_so_many_offers_are_kept,
+    a_handed_over_profile_is_out_at_once,
+    bans_do_not_go_away_with_the_account,
+    nobody_loses_their_name_to_somebody_else,
     new_keys_are_no_way_to_more_rights,
     administrators_are_marked,
     groups_have_icons,
@@ -1346,6 +1350,124 @@ async fn a_new_profile_takes_over_an_old_one(kind: Kind) {
     assert_eq!(error_code(refused), ErrorCode::AccountRequired);
 }
 
+async fn only_so_many_offers_are_kept(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    api.ok("PATCH", "/server", json!({ "message_rate": { "count": 0, "seconds": 1 } })).await;
+    let mut anna = Signaling::open(server).await;
+    welcome_of(anna.login("Anna", None).await);
+    let mut ben = Signaling::open(server).await;
+    let (ben_id, _) = welcome_of(ben.login("Ben", None).await);
+    let mut first = None;
+    let mut ended = vec![];
+    for i in 0..70 {
+        let offer = ClientMessage::OfferFile {
+            channel_id: None,
+            session_id: Some(ben_id),
+            name: format!("{i}.txt"),
+            size: 1,
+            token: i,
+            folder: false,
+        };
+        anna.send(&offer).await;
+        let id = ben
+            .recv_until(|m| match m {
+                ServerMessage::FileOffered { offer_id, .. } => Some(offer_id),
+                ServerMessage::FileCancelled { offer_id } => {
+                    ended.push(offer_id);
+                    None
+                }
+                _ => None,
+            })
+            .await;
+        // One that was accepted stays for its transfer, and must not keep others from ending.
+        if first.is_none() {
+            ben.send(&ClientMessage::AcceptFile { offer_id: id }).await;
+            ben.recv_until(|m| matches!(m, ServerMessage::FilePeer { .. }).then_some(())).await;
+            first = Some(id);
+        }
+    }
+    let first = first.unwrap();
+    assert_eq!(ended, (first..first + 6).collect::<Vec<_>>());
+    db.drop().await;
+}
+
+async fn a_handed_over_profile_is_out_at_once(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut stolen = Signaling::open(server).await;
+    welcome_of(stolen.profile_login("Ben", None, &profile_key("laptop")).await);
+    let mut ws = Signaling::open(server).await;
+    welcome_of(ws.profile_login("Benny", None, &profile_key("new pc")).await);
+    let (old, new) = (account_id(&api, "Ben").await, account_id(&api, "Benny").await);
+    let path = format!("/accounts/{old}/hand-over");
+    api.ok("POST", &path, json!({ "profile_id": new })).await;
+    assert_eq!(stolen.error().await, ErrorCode::Kicked);
+    db.drop().await;
+}
+
+async fn bans_do_not_go_away_with_the_account(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let helper = account(&store, "Helper", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let subject = json!({ "kind": "account", "id": helper });
+    api.rule(subject, None, "manage_accounts", json!(true)).await;
+    for name in ["Troll", "Ben"] {
+        let mut ws = Signaling::open(server).await;
+        welcome_of(ws.profile_login(name, None, &profile_key(name)).await);
+    }
+    let (troll, ben) = (account_id(&api, "Troll").await, account_id(&api, "Ben").await);
+    api.ok("POST", "/bans", json!({ "account_id": troll, "reason": "", "minutes": 60 })).await;
+    // Whoever may not lift bans does not do so this way either.
+    let helper = Api::login(server, "Helper").await;
+    let path = format!("/accounts/{troll}");
+    assert_eq!(helper.err("DELETE", &path, Value::Null).await, "permission_denied");
+    let to_troll = json!({ "profile_id": troll });
+    let hand_over = format!("/accounts/{ben}/hand-over");
+    assert_eq!(helper.err("POST", &hand_over, to_troll).await, "permission_denied");
+    helper.ok("DELETE", &format!("/accounts/{ben}"), Value::Null).await;
+    api.ok("DELETE", &path, Value::Null).await;
+    db.drop().await;
+}
+
+async fn nobody_loses_their_name_to_somebody_else(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut ids = vec![];
+    for key in ["one", "two"] {
+        let mut ws = Signaling::open(server).await;
+        let (me, users) = welcome_of(ws.profile_login("Max", None, &profile_key(key)).await);
+        ids.push(users.iter().find(|u| u.session_id == me).unwrap().account_id.unwrap());
+    }
+    let groups = api.get("/groups").await;
+    let id =
+        |name| groups.as_array().unwrap().iter().find(|g| g["name"] == name).unwrap()["id"].clone();
+    let path = |who: usize, group| format!("/accounts/{}/groups/{}", ids[who], id(group));
+    api.ok("PUT", &path(0, "Moderator"), Value::Null).await;
+    // Both could not log in any more.
+    assert_eq!(api.err("PUT", &path(1, "Moderator"), Value::Null).await, "name_taken");
+    api.ok("PUT", &path(0, "Admin"), Value::Null).await;
+    // Nor does an account or bot take the name.
+    let new = json!({ "name": "max", "password": PASSWORD, "groups": [] });
+    assert_eq!(api.err("POST", "/accounts", new).await, "name_taken");
+    assert_eq!(api.err("POST", "/bots", json!({ "name": "MAX" })).await, "name_taken");
+    let mut ws = Signaling::open(server).await;
+    welcome_of(ws.profile_login("Max", None, &profile_key("one")).await);
+    db.drop().await;
+}
+
 async fn new_keys_are_no_way_to_more_rights(kind: Kind) {
     let Some(db) = Database::create(kind).await else { return };
     let store = db.open().await;
@@ -2167,6 +2289,16 @@ fn app_code(secret: &str, steps: u64) -> String {
     two_factor::code_at(&secret, now.as_secs() + steps * 30)
 }
 
+/// Waits until the codes do not change in the next seconds.
+async fn settled_codes() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let left = 30 - now.as_secs() % 30;
+    if left < 12 {
+        tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+    }
+}
+
+/// The one before, which still counts, so that the present one can come after it.
 fn app_code_before(secret: &str) -> String {
     let secret = two_factor::decode(secret).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
@@ -2181,7 +2313,8 @@ async fn wrong_codes_lock_the_account_for_every_address(kind: Kind) {
     let api = Api::login(server, "Admin").await;
     let secret = api.ok("POST", "/me/two-factor", Value::Null).await["secret"].clone();
     let secret = secret.as_str().unwrap().to_owned();
-    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
+    settled_codes().await;
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code_before(&secret) });
     api.ok("PUT", "/me/two-factor", body).await;
 
     let anonymous = Api { server, token: String::new() };
@@ -2241,7 +2374,9 @@ async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
     assert_eq!(api.err("PUT", "/me/two-factor", body).await, "authentication_failed");
     let body = json!({ "password": "wrong horse", "secret": secret, "code": app_code(&secret, 0) });
     assert_eq!(api.err("PUT", "/me/two-factor", body).await, "authentication_failed");
-    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
+    settled_codes().await;
+    let first = app_code_before(&secret);
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": first });
     api.ok("PUT", "/me/two-factor", body).await;
     // Like a new password, it ends the logins there were.
     assert_eq!(api.err("GET", "/me", Value::Null).await, "not_authenticated");
@@ -2250,6 +2385,10 @@ async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
     let anonymous = Api { server, token: String::new() };
     let mut login = json!({ "name": "Admin", "password": PASSWORD });
     assert_eq!(anonymous.err("POST", "/login", login.clone()).await, "two_factor_required");
+    let (status, _) = anonymous.call("POST", "/login", login.clone()).await;
+    assert_eq!(status, 401);
+    login["code"] = json!(first);
+    assert_eq!(anonymous.err("POST", "/login", login.clone()).await, "authentication_failed");
     login["code"] = json!("12345");
     assert_eq!(anonymous.err("POST", "/login", login.clone()).await, "authentication_failed");
     login["code"] = json!(app_code(&secret, 0));
@@ -2283,7 +2422,8 @@ async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
     // Bea sets up her own, which goes into backups, and turns it off with a code.
     let secret = bea.ok("POST", "/me/two-factor", Value::Null).await["secret"].clone();
     let secret = secret.as_str().unwrap().to_owned();
-    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
+    settled_codes().await;
+    let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code_before(&secret) });
     bea.ok("PUT", "/me/two-factor", body).await;
     // The very same one again later: a new one may be due in between, and that one would do.
     let used = app_code(&secret, 0);

@@ -158,7 +158,8 @@ It can be changed in the web interface, too; from then on only that one counts.
   refuse a server whose key changed. Browsers warn once about the certificate, and plain `http`
   goes on to `https`.
 - With a certificate of an authority, such as Let's Encrypt, use `--tls-cert cert.pem --tls-key
-  key.pem`: clients then trust it without asking. Behind a reverse proxy that encrypts,
+  key.pem`: clients then trust it without asking. The server notices within a minute when the files
+  are renewed. Behind a reverse proxy that encrypts,
   `--no-tls` together with `--trusted-proxy <address of the proxy>`: without it, everybody seems to
   come from the proxy, and limits for logins and bans do not work. The proxy has to pass on the
   address of the client in `X-Forwarded-For`. Clients only connect without encryption on the same computer, and clients older
@@ -209,8 +210,8 @@ permissions work.
   in also needs a code from the phone. `openspeak-server account reset-two-factor admin` turns it
   off again for somebody who lost their phone.
 - `--database-url sqlite://path/file.db` puts the file elsewhere. One file belongs to one server.
-- `--no-database` keeps nothing: any profile is let in, everybody may do everything, and the channels come
-  from `--channel` at every start. For trying things out.
+- `--no-database` keeps nothing: any profile is let in and may talk, write, share and create temporary
+  channels, but nobody can moderate, and the channels come from `--channel` at every start. For trying things out.
 
 ### Backups
 
@@ -276,7 +277,7 @@ computer, for companies that bring updates themselves.
 powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 ```
 
-The version is set in `client/CMakeLists.txt` only. A tag `v<version>` makes GitHub Actions publish
+The version is set in `client/CMakeLists.txt` and `server/Cargo.toml`. A tag `v<version>` makes GitHub Actions publish
 a release with the installer; its notes are the version's part of [CHANGELOG.md](CHANGELOG.md),
 which the client shows under "What is new?". The installer is not signed yet, so Windows warns about an unknown
 publisher; with a certificate, `OPENSPEAK_SIGN` signs it, see the script.

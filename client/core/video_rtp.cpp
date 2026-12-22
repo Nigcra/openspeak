@@ -5,6 +5,28 @@
 #include <utility>
 
 namespace openspeak {
+
+std::vector<std::span<const std::uint8_t>> nalUnits(std::span<const std::uint8_t> data) {
+    std::vector<std::span<const std::uint8_t>> units;
+    std::size_t start = data.size();
+    for (std::size_t i = 0; i + 2 < data.size(); ++i) {
+        if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1)
+            continue;
+        if (start < data.size()) {
+            auto end = i;
+            while (end > start && data[end - 1] == 0)
+                --end;
+            units.push_back(data.subspan(start, end - start));
+        }
+        start = i + 3;
+        i += 2;
+    }
+    if (start < data.size())
+        units.push_back(data.subspan(start));
+    std::erase_if(units, [](auto unit) { return unit.empty(); });
+    return units;
+}
+
 namespace {
 
 // Payload descriptor of RFC 9628. The other fields are for features nobody uses here. H.264
@@ -54,28 +76,6 @@ Packet feedbackMessage(unsigned type, std::uint32_t ssrc, std::size_t extraWords
 }
 
 }  // namespace
-
-/// The NAL units of Annex B, without their start codes.
-std::vector<std::span<const std::uint8_t>> nalUnits(std::span<const std::uint8_t> data) {
-    std::vector<std::span<const std::uint8_t>> units;
-    std::size_t start = data.size();
-    for (std::size_t i = 0; i + 2 < data.size(); ++i) {
-        if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1)
-            continue;
-        if (start < data.size()) {
-            auto end = i;
-            while (end > start && data[end - 1] == 0)
-                --end;
-            units.push_back(data.subspan(start, end - start));
-        }
-        start = i + 3;
-        i += 2;
-    }
-    if (start < data.size())
-        units.push_back(data.subspan(start));
-    std::erase_if(units, [](auto unit) { return unit.empty(); });
-    return units;
-}
 
 /// What goes into the packets of a frame: VP9 with a descriptor in front of each part, H.264
 /// as single NAL units or fragments of one (RFC 6184, packetization mode 1).

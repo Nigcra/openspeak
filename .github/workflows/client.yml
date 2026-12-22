@@ -131,10 +131,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  server:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/server.yml
+
   # A tag v1.2.3 becomes a release with the installer. Only this job may write to the repository.
   release:
     if: github.ref_type == 'tag'
-    needs: client
+    needs: [client, server]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

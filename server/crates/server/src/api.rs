@@ -88,9 +88,9 @@ pub fn routes() -> Router<Arc<Server>> {
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         let status = match self.code {
-            ErrorCode::AuthenticationFailed | ErrorCode::NotAuthenticated => {
-                StatusCode::UNAUTHORIZED
-            }
+            ErrorCode::AuthenticationFailed
+            | ErrorCode::NotAuthenticated
+            | ErrorCode::TwoFactorRequired => StatusCode::UNAUTHORIZED,
             ErrorCode::PermissionDenied | ErrorCode::Banned => StatusCode::FORBIDDEN,
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::NameTaken => StatusCode::CONFLICT,
@@ -187,10 +187,10 @@ async fn login(
     ClientIp(ip): ClientIp,
     Body(body): Body<Login>,
 ) -> Result<Json<Value>> {
-    let account = server.check_account(&body.name, &body.password, ip).await?;
-    server.check_code(account, body.code.as_deref(), ip).await?;
-    server.check_welcome(account)?;
-    Ok(Json(json!({ "token": server.issue_token(account)? })))
+    let login = server.check_account(&body.name, &body.password, ip).await?;
+    server.check_code(login.account, body.code.as_deref(), ip).await?;
+    server.check_welcome(login.account)?;
+    Ok(Json(json!({ "token": server.issue_token(login)? })))
 }
 
 async fn logout(State(server): Shared, _: User, parts: Parts) -> StatusCode {
@@ -529,11 +529,14 @@ async fn enable_two_factor(
         two_factor::decode(&body.secret)
             .filter(|s| s.len() == two_factor::SECRET_BYTES)
             .ok_or(Refusal { code: ErrorCode::InvalidRequest, message: "invalid secret".into() })?;
-    if two_factor::check(&secret, &body.code).is_none() {
+    let Some(step) = two_factor::check(&secret, &body.code) else {
         let message = "wrong code; is the clock of the phone right?";
         return Err(Refusal { code: ErrorCode::AuthenticationFailed, message: message.into() });
-    }
-    user.change(&server, Change::SetTwoFactor { account_id: user.0, secret: Some(secret) }).await
+    };
+    let change = Change::SetTwoFactor { account_id: user.0, secret: Some(secret) };
+    let answer = user.change(&server, change).await?;
+    server.code_used(user.0, step);
+    Ok(answer)
 }
 
 #[derive(Deserialize)]

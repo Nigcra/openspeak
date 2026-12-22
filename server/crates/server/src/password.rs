@@ -69,7 +69,12 @@ pub async fn verify(password: &str, hash: Option<String>) -> bool {
 }
 
 async fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    let _permit = PERMITS.acquire().await.ok()?;
+    let permit = PERMITS.acquire().await.ok()?;
+    // Goes along, as the work does not end when whoever asked for it goes away.
+    let work = move || {
+        let _permit = permit;
+        work()
+    };
     tokio::task::spawn_blocking(work).await.ok()
 }
 
@@ -80,6 +85,21 @@ fn hash_now(password: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn giving_up_does_not_make_room_for_more() {
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go, end) = std::sync::mpsc::channel::<()>();
+        let work = tokio::spawn(run(move || {
+            started.send(()).unwrap();
+            let _ = end.recv();
+        }));
+        tokio::task::spawn_blocking(move || wait.recv()).await.unwrap().unwrap();
+        work.abort();
+        assert!(work.await.unwrap_err().is_cancelled());
+        assert!(PERMITS.available_permits() < 2, "it still works");
+        drop(go);
+    }
 
     #[tokio::test]
     async fn only_the_right_password_matches() {

@@ -20,4 +20,4 @@ bot.run()
 pip install ./bots/python
 ```
 
-See [docs/bots.md](../../docs/bots.md) for everything else, and `examples/` for two complete bots.
+See [docs/bots.md](../../docs/bots.md) for everything else, and `examples/` for complete bots.

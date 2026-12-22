@@ -455,8 +455,11 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     dress();
 
     connect(&connection_, &Connection::stateChanged, this, &ServerPage::updateState);
-    connect(&connection_, &Connection::serverChanged, this, &ServerPage::rebuildTree);
-    connect(&connection_, &Connection::iconsChanged, this, &ServerPage::rebuildTree);
+    // Several changes often come at once, and every new tree takes a click just begun with it.
+    treeTimer_.setSingleShot(true);
+    treeTimer_.setInterval(0);
+    connect(&treeTimer_, &QTimer::timeout, this, &ServerPage::rebuildTree);
+    connect(&connection_, &Connection::iconsChanged, &treeTimer_, qOverload<>(&QTimer::start));
     // Being muted by a moderator changes what the status says.
     connect(&connection_, &Connection::serverChanged, this, &ServerPage::updateState);
     connect(&connection_, &Connection::whisperChanged, this, &ServerPage::updateWhisper);
@@ -875,7 +878,7 @@ void ServerPage::updateState() {
         speakingTimer_.start();
     else
         speakingTimer_.stop();
-    rebuildTree();
+    treeTimer_.start();
 }
 
 void ServerPage::rebuildTree() {

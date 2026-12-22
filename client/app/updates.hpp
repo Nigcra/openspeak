@@ -58,6 +58,7 @@ public:
     /// Only a check that was `asked` for reports failures.
     void check(bool asked);
     /// Fetches the installer into a temporary folder, and keeps it only if it is the one announced.
+    /// Another download still running ends.
     void download(const Release& release);
     void cancelDownload();
     bool downloading() const { return download_ != nullptr; }

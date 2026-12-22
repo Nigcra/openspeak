@@ -126,15 +126,24 @@ std::string keyFingerprint(const std::vector<std::byte>& certificate) {
 
 namespace {
 
-/// Whether a URL goes elsewhere than this computer without encryption.
-bool plainToElsewhere(const std::string& url) {
-    if (url.rfind("ws://", 0) != 0)
+/// Whether a URL may be used: with encryption, or without it on this computer.
+bool allowed(std::string_view url) {
+    const bool encrypted = url.starts_with("wss://");
+    if (!encrypted && !url.starts_with("ws://"))
         return false;
-    for (const char* local : {"ws://127.0.0.1:", "ws://127.0.0.1/", "ws://localhost:", "ws://localhost/",
-                              "ws://[::1]:", "ws://[::1]/"})
-        if (url.rfind(local, 0) == 0)
+    auto host = url.substr(encrypted ? 6 : 5);
+    host = host.substr(0, host.find_first_of("/?#"));
+    // What stands before an @ only looks like the host.
+    if (host.empty() || host.find_first_of("@\\") != std::string_view::npos)
+        return false;
+    if (encrypted)
+        return true;
+    if (const auto colon = host.rfind(':'); colon != std::string_view::npos && host.back() != ']') {
+        if (host.find_first_not_of("0123456789", colon + 1) != std::string_view::npos)
             return false;
-    return true;
+        host = host.substr(0, colon);
+    }
+    return host == "127.0.0.1" || host == "localhost" || host == "[::1]";
 }
 
 }  // namespace
@@ -144,7 +153,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         : config{std::move(c)}, engine{e}, screen{s}, sound{sound}, camera{s ? camera : nullptr}, listener{&l} {}
 
     void start() {
-        if (plainToElsewhere(config.url))
+        if (!allowed(config.url))
             throw std::invalid_argument{"connections to other computers are encrypted"};
         // Callbacks hold weak references, or the object would keep itself alive.
         const auto weak = weak_from_this();

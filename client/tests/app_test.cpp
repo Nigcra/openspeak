@@ -1129,6 +1129,9 @@ private Q_SLOTS:
         QCOMPARE(safeFileName(QStringLiteral("console.txt")), QStringLiteral("console.txt"));
         QCOMPARE(safeFileName(QStringLiteral("tab\there")), QStringLiteral("tab_here"));
         QCOMPARE(safeFileName(QString{}), QStringLiteral("file"));
+        QCOMPARE(safeFileName(QStringLiteral(".gitignore")), QStringLiteral("file.gitignore"));
+        QCOMPARE(safeFileName(QStringLiteral(".gitignore"), true), QStringLiteral(".gitignore"));
+        QCOMPARE(safeFileName(QStringLiteral(".."), true), QStringLiteral("file"));
         // Marks that turn the direction of text would make this look like a PDF.
         QCOMPARE(safeFileName(QStringLiteral("rechnung\u202Efdp.exe")), QStringLiteral("rechnungfdp.exe"));
         QCOMPARE(safeFileName(QStringLiteral("a\u200Bb\uFEFF.txt")), QStringLiteral("ab.txt"));
@@ -1254,6 +1257,8 @@ private Q_SLOTS:
             QFile notes{tree + QStringLiteral("/notizen.txt")};
             QVERIFY(notes.open(QIODevice::WriteOnly));
             notes.write("Hallo");
+            QFile hidden{tree + QStringLiteral("/.gitignore")};
+            QVERIFY(hidden.open(QIODevice::WriteOnly));
             QFile empty{tree + QStringLiteral("/Bilder/leer.txt")};
             QVERIFY(empty.open(QIODevice::WriteOnly));
         }
@@ -1278,6 +1283,13 @@ private Q_SLOTS:
             QCOMPARE(notes.readAll(), QByteArray{"Hallo"});
         }
         QVERIFY(QFileInfo{copy + QStringLiteral("/Bilder/leer.txt")}.isFile());
+        QVERIFY(QFileInfo{copy + QStringLiteral("/.gitignore")}.isFile());
+        // A folder is read in the background, and what is in it does not get lost on the way.
+        const auto nothing = folder.filePath(QStringLiteral("Leer"));
+        QVERIFY(QDir{}.mkpath(nothing));
+        a.findChild<Chat*>()->sendFiles({nothing});
+        QTRY_VERIFY(a.get<QTextBrowser>("log")->toPlainText().contains(
+            QStringLiteral("Leer cannot be sent: it is empty or cannot be read")));
         QVERIFY(!QFileInfo::exists(copy + QStringLiteral(".part")));
 
         // Over the limit, a download waits until one before it is done.
@@ -1319,6 +1331,33 @@ private Q_SLOTS:
         QVERIFY(toldToWait);
         QVERIFY(QFileInfo{folder.filePath(QStringLiteral("vier.bin"))}.size() == content.size());
         a.connection().setTransferLimits(3, 3);
+
+        // The same thing saved twice comes twice, one after the other.
+        offers.clear();
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_COMPARE(offers.size(), 1u);
+        b.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
+        b.connection().acceptFile(offers[0], folder.filePath(QStringLiteral("doppelt.bin")));
+        b.connection().acceptFile(offers[0], folder.filePath(QStringLiteral("doppelt.bin")));
+        QCOMPARE(b.connection().transfers().size(), 2u);
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().transfers()[0].status == Transfer::Status::Done &&
+                                     b.connection().transfers()[1].status == Transfer::Status::Done,
+                                 60000);
+
+        // Cancelled before both sides are connected, it ends on both, and takes up no room.
+        b.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
+        QTRY_VERIFY(std::ranges::all_of(a.connection().transfers(),
+                                        [](const Transfer& t) { return t.status == Transfer::Status::Done; }));
+        a.findChild<QPushButton*>(QStringLiteral("clearTransfers"))->click();
+        b.connection().acceptFile(offers[0], folder.filePath(QStringLiteral("doch nicht.bin")));
+        QVERIFY(b.connection().transfers().back().status == Transfer::Status::Connecting);
+        b.connection().cancelTransfer(b.connection().transfers().back().id);
+        QVERIFY(b.connection().transfers().back().status == Transfer::Status::Cancelled);
+        QTRY_VERIFY(!a.connection().transfers().empty() &&
+                    a.connection().transfers().back().status == Transfer::Status::Failed);
+        QTest::qWait(200);
+        QVERIFY(b.connection().transfers().back().status == Transfer::Status::Cancelled);
+        QVERIFY(!QFileInfo::exists(folder.filePath(QStringLiteral("doch nicht.bin.part"))));
 
         // An offer that is taken back cannot be accepted any more.
         offered = 0;
@@ -1554,6 +1593,20 @@ private Q_SLOTS:
         updates.download(release);
         QTRY_COMPARE(downloadFailed.size(), 2);
 
+        // A newer one takes the place of one still on its way.
+        web.publish(QStringLiteral("0.3.0"), real);
+        updates.check(true);
+        QTRY_COMPARE(available.size(), 2);
+        web.files[QStringLiteral("/OpenSpeak-Setup-0.2.0.exe")] = {200, real};
+        updates.download(release);
+        QVERIFY(updates.downloading());
+        updates.download(available.last().first().value<Release>());
+        QTRY_COMPARE(downloaded.size(), 1);
+        QTest::qWait(200);
+        QCOMPARE(downloaded.size(), 1);
+        QVERIFY(downloaded.first().first().toString().endsWith(QStringLiteral("OpenSpeak-Setup-0.3.0.exe")));
+        QCOMPARE(downloadFailed.size(), 2);
+
         // What is left from earlier updates goes.
         QFile old{folder.filePath(QStringLiteral("OpenSpeak-Setup-0.0.9.exe"))};
         QVERIFY(old.open(QIODevice::WriteOnly));
@@ -1708,6 +1761,7 @@ private Q_SLOTS:
         QVERIFY(b.connection().screenMutedOf(user));
         mute->click();
         slider->setValue(50);
+        QCOMPARE(b.screenWindow().findChild<QSlider*>(QStringLiteral("screenVolume")), slider);  // Can be moved on.
         QCOMPARE(b.connection().screenVolumeOf(user), 50);
         QVERIFY(!b.connection().screenMutedOf(user));
         slider->setValue(100);
@@ -2112,8 +2166,21 @@ private Q_SLOTS:
         QTRY_COMPARE(meeting->shown().size(), 2u);
         meeting->setSpeaking({ben});
         QCOMPARE(meeting->large(), std::optional{ben});
+        // Not back and forth with every word: only after a break.
         meeting->setSpeaking({anna});
-        QCOMPARE(meeting->large(), std::optional{anna});
+        QCOMPARE(meeting->large(), std::optional{ben});
+        QTRY_VERIFY((meeting->setSpeaking({anna}), meeting->large() == std::optional{anna}));
+        // A double click fills the screen, and keeps nobody large.
+        const auto middle = meeting->tiles()[0].center();
+        QTest::mouseClick(meeting, Qt::LeftButton, {}, middle);
+        QCOMPARE(meeting->pinned(), std::optional{anna});
+        QTest::mouseDClick(meeting, Qt::LeftButton, {}, middle);
+        QVERIFY(meeting->isFullScreen());
+        meeting->showNormal();
+        QTest::mouseClick(meeting, Qt::LeftButton, {}, meeting->tiles()[0].center());
+        QVERIFY(!meeting->pinned() || meeting->pinned() == std::optional{anna});
+        QTest::keyClick(meeting, Qt::Key_Escape);
+        QVERIFY(!meeting->pinned());
         auto tiles = meeting->tiles();
         QCOMPARE(tiles.size(), 2u);
         QVERIFY(tiles[1].top() > tiles[0].bottom());
@@ -3648,6 +3715,30 @@ private Q_SLOTS:
         ensureProfile(nullptr);
         QCoreApplication::removeTranslator(&german);
         QCOMPARE(title, QStringLiteral("Willkommen bei OpenSpeak"));
+    }
+
+    void unreadableProfilesAreKept() {
+        QSettings store;
+        const auto key = QStringLiteral("profile/secret");
+        const auto before = store.value(key);
+        const auto name = store.value(QStringLiteral("profile/name"));
+        const auto foreign = QByteArray{"of somebody else"}.toBase64();
+        store.setValue(key, foreign);
+        QVERIFY(!loadProfile());
+        const auto profile = Profile::create("Neu");
+        QVERIFY(saveProfile(profile));
+        QCOMPARE(loadProfile()->secret, profile.secret);
+        store.beginGroup(QStringLiteral("profile"));
+        QStringList kept;
+        for (const auto& child : store.childKeys())
+            if (child.startsWith(QStringLiteral("unreadable-"))) {
+                kept << store.value(child).toString();
+                store.remove(child);
+            }
+        store.endGroup();
+        QCOMPARE(kept, QStringList{QString::fromLatin1(foreign)});
+        store.setValue(key, before);
+        store.setValue(QStringLiteral("profile/name"), name);
     }
 
     void logFileStartsOver() {

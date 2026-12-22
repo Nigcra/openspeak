@@ -99,7 +99,7 @@ pub struct MediaStats {
     pub screen_sound_no_slot: AtomicU64,
     pub screen_bytes_in: AtomicU64,
     pub screen_bytes_out: AtomicU64,
-    /// Video packets refused because a sender exceeded the limit.
+    /// Packets of screens, also of their sound, refused because a sender exceeded the limit.
     pub screen_packets_rejected: AtomicU64,
     /// Time from reading a voice packet to having sent every copy of it.
     pub forward_micros_total: AtomicU64,
@@ -141,6 +141,17 @@ enum Command {
 
 /// More shards than this help little: each passes every packet of sound on to all others.
 pub const MAX_SHARDS: usize = 8;
+
+/// Ends the server if a part of the engine fails. Everybody in that part would hear nothing any
+/// more while all else seems fine; Docker or a service manager starts the server again.
+fn watch(part: tokio::task::JoinHandle<()>) {
+    tokio::spawn(async move {
+        if part.await.is_err_and(|e| e.is_panic()) {
+            tracing::error!("a part of the voice engine has failed, ending the server");
+            std::process::exit(1);
+        }
+    });
+}
 
 #[derive(Clone)]
 pub struct MediaHandle {
@@ -192,11 +203,11 @@ impl MediaHandle {
                 events: event_tx.clone(),
                 stats: stats.clone(),
             });
-            tokio::spawn(shard.run(command_rx, work_rx));
+            watch(tokio::spawn(shard.run(command_rx, work_rx)));
             inboxes.push(dispatch::ShardInbox { commands: command_tx, work: work_tx, waiting });
         }
         let dispatcher = dispatch::Dispatcher { socket, directory, shards: inboxes, warned: None };
-        tokio::spawn(dispatcher.run(command_rx));
+        watch(tokio::spawn(dispatcher.run(command_rx)));
         (Self { commands, stats }, events)
     }
 

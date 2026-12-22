@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -20,6 +21,9 @@ SAMPLE_RATE = 48000
 FRAME_SAMPLES = 960  # 20 ms
 # Sent ahead of time to bridge delays on the way, well below what the server queues (1 s).
 LEAD = 0.2
+# A source this far behind, such as a radio after a pause, is not caught up with: the server would
+# refuse what comes too fast.
+BEHIND = 0.5
 
 
 class PlayerError(Exception):
@@ -71,6 +75,35 @@ async def ogg_packets(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
                 packet = b""
 
 
+async def last_words(stream: asyncio.StreamReader) -> str:
+    """Reads until the end, as ffmpeg waits if nobody does, and keeps only the last of it."""
+    last = b""
+    while data := await stream.read(4096):
+        last = (last + data)[-2000:]
+    return last.decode(errors="replace").strip()
+
+
+async def has_end(link: str) -> bool:
+    """Whether a link is a song that can go on where it was, rather than something live."""
+    process = await asyncio.create_subprocess_exec(
+        ffmpeg_program(), "-hide_banner", "-nostdin", *source_arguments(link),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
+    assert process.stderr is not None
+    try:
+        about = await asyncio.wait_for(process.stderr.read(), 10)
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        await process.wait()
+    return re.search(rb"Duration: \d", about) is not None
+
+
 class Player:
     """What a bot plays. One thing at a time; `Bot.play` starts it."""
 
@@ -82,6 +115,7 @@ class Player:
         self._source: str | os.PathLike[str] | None = None
         self._position = 0.0  # Seconds played of the current source.
         self._paused = False
+        self._live: bool | None = None  # Whether a link has no end; None as long as nobody asked.
         self._restart = asyncio.Event()
         self._resumed = asyncio.Event()
         self._resumed.set()
@@ -118,6 +152,7 @@ class Player:
         ffmpeg_program()
         self.stop()
         self._source, self._position, self._paused = source, 0.0, False
+        self._live = None
         self._resumed.set()
         self._task = asyncio.create_task(self._run(source))
         return self._task
@@ -156,12 +191,16 @@ class Player:
 
     async def _stream(self, source: str | os.PathLike[str]) -> bool:
         """Plays until the source ends (True) or something asks for a restart (False)."""
-        live = "://" in os.fspath(source)
-        start = [] if live or self._position == 0 else ["-ss", f"{self._position:.3f}"]
         self._kill()  # What played before a pause or a change of volume.
+        if self._position > 0 and self._live is None:
+            self._live = "://" in os.fspath(source) and not await has_end(os.fspath(source))
+        # Files are entered in the middle. Not every web server can do that, so links are read up
+        # to there instead; something live just goes on.
+        skip = ["-ss", f"{self._position:.3f}"] if self._position > 0 and not self._live else []
+        link = "://" in os.fspath(source)
         self._process = await asyncio.create_subprocess_exec(
             ffmpeg_program(), "-hide_banner", "-loglevel", "error", "-nostdin",
-            *start, *source_arguments(source),
+            *([] if link else skip), *source_arguments(source), *(skip if link else []),
             "-vn", "-af", f"volume={self._volume:.3f}",
             "-c:a", "libopus", "-b:a", "128k", "-ac", "2", "-ar", str(SAMPLE_RATE),
             "-frame_duration", "20", "-application", "audio",
@@ -169,11 +208,16 @@ class Player:
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         process = self._process
-        assert process.stdout is not None
-        began, sent = time.monotonic(), 0.0
+        assert process.stdout is not None and process.stderr is not None
+        errors = asyncio.create_task(last_words(process.stderr))
+        began: float | None = None  # The first packet may take a while.
+        sent = 0.0
         async for packet in ogg_packets(process.stdout):
             if self._restart.is_set():
                 return False
+            now = time.monotonic()
+            if began is None or now - began - sent > BEHIND:
+                began, sent = now, 0.0
             await self._bot._send_sound(packet)
             sent += FRAME_SAMPLES / SAMPLE_RATE
             self._position += FRAME_SAMPLES / SAMPLE_RATE
@@ -183,12 +227,12 @@ class Player:
             if not self._bot.connected:
                 # Whatever was sent meanwhile is lost; time starts anew once back.
                 await self._bot._connected.wait()
-                began, sent = time.monotonic(), 0.0
-        errors = (await process.stderr.read()).decode(errors="replace").strip() if process.stderr else ""
+                began = None
+        problem = await errors
         await process.wait()
         if self._restart.is_set():
             return False
-        if process.returncode not in (0, None) and errors:
-            raise PlayerError(f"ffmpeg cannot play {os.fspath(source)}: {errors.splitlines()[-1]}")
+        if process.returncode not in (0, None) and problem:
+            raise PlayerError(f"ffmpeg cannot play {os.fspath(source)}: {problem.splitlines()[-1]}")
         return True
 

@@ -555,13 +555,13 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void closed() {
-        bool complete = false;
+        // Even if everything was sent, only the receiver knows whether it arrived.
+        bool sent = false;
         {
             const std::lock_guard lock{mutex};
-            // The receiver may close before its answer arrives.
-            complete = direction == Direction::Send && bytes == size && dc && dc->bufferedAmount() == 0;
+            sent = direction == Direction::Send && bytes == size;
         }
-        finish(complete ? std::string{} : std::string{"the connection ended"});
+        finish(sent ? "the receiver did not confirm that it arrived" : "the connection ended");
     }
 
     void emitSignal(const json& message) {

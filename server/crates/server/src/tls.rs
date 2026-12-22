@@ -12,9 +12,11 @@ use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P2
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
+use std::time::SystemTime;
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
@@ -153,6 +155,20 @@ pub struct Tls {
     fingerprint: RwLock<Option<String>>,
     /// Made by the server and kept in its database, rather than files someone gave it.
     pub own: bool,
+    files: Option<Files>,
+}
+
+/// Where a certificate somebody gave the server is, and from when the one in use is.
+struct Files {
+    certificate: PathBuf,
+    key: PathBuf,
+    read: Mutex<[Option<SystemTime>; 2]>,
+}
+
+impl Files {
+    fn times(&self) -> [Option<SystemTime>; 2] {
+        [&self.certificate, &self.key].map(|f| std::fs::metadata(f).ok()?.modified().ok())
+    }
 }
 
 impl Tls {
@@ -160,7 +176,8 @@ impl Tls {
         let config =
             RustlsConfig::from_der(vec![identity.certificate.clone()], identity.key.clone())
                 .await?;
-        Ok(Arc::new(Self { config, fingerprint: RwLock::new(Some(identity.fingerprint())), own }))
+        let fingerprint = RwLock::new(Some(identity.fingerprint()));
+        Ok(Arc::new(Self { config, fingerprint, own, files: None }))
     }
 
     /// From PEM files, such as those of Let's Encrypt.
@@ -168,8 +185,32 @@ impl Tls {
         certificate: &std::path::Path,
         key: &std::path::Path,
     ) -> anyhow::Result<Arc<Self>> {
+        let files =
+            Files { certificate: certificate.into(), key: key.into(), read: Mutex::default() };
+        // Before reading, or a change in between would go unnoticed.
+        *files.read.lock().expect("not poisoned") = files.times();
         let config = RustlsConfig::from_pem_file(certificate, key).await?;
-        Ok(Arc::new(Self { config, fingerprint: RwLock::new(None), own: false }))
+        Ok(Arc::new(Self {
+            config,
+            fingerprint: RwLock::new(None),
+            own: false,
+            files: Some(files),
+        }))
+    }
+
+    /// Reads the files again if they have changed, as Certbot renews them every few weeks.
+    /// Connections to come get the new certificate. Whether there was one.
+    pub async fn reload_files(&self) -> io::Result<bool> {
+        let Some(files) = &self.files else { return Ok(false) };
+        let now = files.times();
+        if now == *files.read.lock().expect("not poisoned") {
+            return Ok(false);
+        }
+        // Certificate and key may not fit together yet. Then this fails, the old ones stay, and
+        // the next time tries again.
+        self.config.reload_from_pem_file(&files.certificate, &files.key).await?;
+        *files.read.lock().expect("not poisoned") = now;
+        Ok(true)
     }
 
     /// Takes a restored or renewed certificate for the connections to come.

@@ -468,6 +468,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     profile_ = new QLabel;
     profile_->setObjectName("profile");
     profile_->setWordWrap(true);
+    profile_->setTextFormat(Qt::PlainText);  // The name may come from a file of somebody else.
     auto* exportProfile = exportProfile_ = new QPushButton{tr("Export…")};
     exportProfile->setObjectName("exportProfile");
     exportProfile->setToolTip(tr("Saves the profile in a file with a password, to use it on another computer "

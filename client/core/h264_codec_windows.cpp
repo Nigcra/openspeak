@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "core/gpu_frame_windows.hpp"
+#include "core/video_rtp.hpp"
 
 namespace openspeak {
 namespace {
@@ -171,27 +172,6 @@ void setCodecFlag(ICodecAPI* api, const GUID& what, bool value) {
     variant.vt = VT_BOOL;
     variant.boolVal = value ? VARIANT_TRUE : VARIANT_FALSE;
     api->SetValue(&what, &variant);
-}
-
-/// The NAL units of Annex B, without their start codes.
-std::vector<std::span<const std::uint8_t>> nalUnits(std::span<const std::uint8_t> data) {
-    std::vector<std::span<const std::uint8_t>> units;
-    std::size_t start = std::string::npos;
-    for (std::size_t i = 0; i + 2 < data.size(); ++i) {
-        if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1)
-            continue;
-        if (start != std::string::npos) {
-            auto end = i;
-            while (end > start && data[end - 1] == 0)
-                --end;
-            units.push_back(data.subspan(start, end - start));
-        }
-        start = i + 3;
-        i += 2;
-    }
-    if (start != std::string::npos && start < data.size())
-        units.push_back(data.subspan(start));
-    return units;
 }
 
 std::vector<std::uint8_t> sampleBytes(IMFSample* sample) {

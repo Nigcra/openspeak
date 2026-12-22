@@ -168,9 +168,11 @@ pub async fn run(index: usize, shared: Arc<Shared>, commands: mpsc::UnboundedRec
     let mut failures = 0;
     loop {
         let began = Instant::now();
+        let mut connected = false;
         let end = match timeout(CONNECT_TIMEOUT, Connection::open(&mut bot)).await {
             Ok(Ok(mut connection)) => {
                 failures = 0;
+                connected = true;
                 bot.shared.tally().connect.add(began.elapsed());
                 let end = connection.serve(&mut bot).await;
                 connection.close(&bot).await;
@@ -186,10 +188,10 @@ pub async fn run(index: usize, shared: Arc<Shared>, commands: mpsc::UnboundedRec
             End::Lost(why) => {
                 {
                     let mut tally = bot.shared.tally();
-                    if began.elapsed() < CONNECT_TIMEOUT && failures > 0 {
-                        tally.connect_failures += 1;
-                    } else {
+                    if connected {
                         tally.reconnects += 1;
+                    } else {
+                        tally.connect_failures += 1;
                     }
                     tally.example(format!("{}: {why}", bot.name));
                 }

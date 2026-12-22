@@ -657,7 +657,10 @@ test("a second administrator logs in with an authenticator app", async ({ page }
   await form.getByRole("button", { name: "Turn on" }).click();
   await expect(form.getByRole("alert")).toContainText("Wrong code");
   await picture(page, "9-authenticator-app");
-  await form.getByLabel("Code from the app").fill(appCode(key));
+  // Each code counts once, so this takes the one before, which still does.
+  const left = 30_000 - (Date.now() % 30_000);
+  if (left < 10_000) await page.waitForTimeout(left);
+  await form.getByLabel("Code from the app").fill(appCode(key, -1));
   await form.getByRole("button", { name: "Turn on" }).click();
   await expect(page.getByRole("status")).toContainText("The authenticator app is set up.");
 

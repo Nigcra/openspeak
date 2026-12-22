@@ -92,7 +92,11 @@ function Login(props: { notice?: string; onLogin: () => void }) {
         }}
       >
         <Field label={t("Account")}>
-          {(a) => <input {...a} name="name" required autoFocus autoComplete="username" />}
+          {(a) => (
+            <input {...a} name="name" required autoFocus autoComplete="username"
+              // Another account may need no code.
+              onChange={() => setNeedsCode(false)} />
+          )}
         </Field>
         <Field label={t("Password")}>
           {(a) => (
@@ -121,7 +125,9 @@ function Administration() {
     <Loaded from={me}>
       {(me) => {
         const visible = Object.entries(pages).filter(
-          ([, { needs }]) => !needs.length || needs.some((p) => me.permissions.includes(p)),
+          ([, { needs }]) => !needs.length || needs.some((p) => me.permissions.includes(p) ||
+            // Also for whoever only looks after some of the channels.
+            (p === "manage_channels" && me.channels.some((c) => c.permissions.includes(p)))),
         );
         const [current, { title, page: Page }] =
           visible.find(([name]) => name === hash) ?? visible[0]!;
@@ -159,7 +165,7 @@ function App() {
     whenLoggedOut(() => setInside(false));
     const changed = () => setNotice(t("Your password has been changed. Log in again."));
     const restored = () => setNotice(t("The backup has been restored. Log in again."));
-    const on = () => setNotice(t("The authenticator app is set up. Log in again, with a code from it."));
+    const on = () => setNotice(t("The authenticator app is set up. Log in again, with the next code from it."));
     const off = () => setNotice(t("The authenticator app is turned off. Log in again."));
     const events: [string, () => void][] = [
       ["password-changed", changed], ["restored", restored], ["two-factor-on", on], ["two-factor-off", off],

@@ -83,7 +83,7 @@ QString durationText(double seconds) {
 
 }  // namespace
 
-QString safeFileName(const QString& name) {
+QString safeFileName(const QString& name, bool inFolder) {
     QString safe;
     for (const auto c : name) {
         // Invisible marks such as right to left make "x\u202Efdp.exe" look like a PDF: gone.
@@ -101,7 +101,7 @@ QString safeFileName(const QString& name) {
         QRegularExpression::CaseInsensitiveOption};
     if (device.match(safe).hasMatch())
         safe.prepend(u'_');
-    return safe.isEmpty() || safe.startsWith(u'.') ? QStringLiteral("file") + safe : safe;
+    return safe.isEmpty() || (safe.startsWith(u'.') && !inFolder) ? QStringLiteral("file") + safe : safe;
 }
 
 bool mentions(const QString& text, const QString& nickname) {
@@ -481,9 +481,16 @@ void Chat::sendFiles(const QStringList& paths) {
         return;
     const auto to = page == &pages_.front() ? std::nullopt : std::optional{page->sessionId};
     for (const auto& path : paths)
-        if (!connection_.offerFile(path, to))
-            add(*page, Line::Kind::Event,
-                escaped(tr("%1 cannot be sent: it is empty or cannot be read").arg(QFileInfo{path}.fileName())));
+        connection_.offerFile(path, to, [this, path, widget = QPointer{page->widget}](Connection::NotOffered why) {
+            // The tab may be gone by now, or be another one in the list.
+            const auto page = std::ranges::find_if(pages_, [&](const Page& p) { return p.widget == widget; });
+            if (!widget || page == pages_.end())
+                return;
+            const auto text = why == Connection::NotOffered::Moved
+                                  ? tr("%1 was not sent, as you are not where you were any more")
+                                  : tr("%1 cannot be sent: it is empty or cannot be read");
+            add(*page, Line::Kind::Event, escaped(text.arg(QFileInfo{path}.fileName())));
+        });
 }
 
 bool Chat::askToSend(const QString& what, const QPixmap& preview) {

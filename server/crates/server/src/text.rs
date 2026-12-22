@@ -11,7 +11,16 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.trim() == name
         && name.chars().count() <= MAX_NAME_CHARS
-        && !name.chars().any(invisible)
+        && !name.chars().any(|c| invisible(c) || blank(c))
+}
+
+/// Names are the same if they only differ in case or in how their characters are drawn.
+pub fn name_key(name: &str) -> String {
+    name.trim()
+        .chars()
+        .filter(|c| !matches!(c, '\u{FE00}'..='\u{FE0F}'))
+        .collect::<String>()
+        .to_lowercase()
 }
 
 pub fn clean_reason(reason: &str) -> String {
@@ -53,18 +62,35 @@ fn invisible(c: char) -> bool {
             | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
 }
 
+/// Characters that show nothing, with which a name could look like another or like none. Texts
+/// may have them: some emoji and languages need them.
+fn blank(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
+        | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn names() {
-        for good in ["Mick", "Jörg 2", "日本"] {
+        for good in ["Mick", "Jörg 2", "日本", "\u{2764}\u{FE0F}"] {
             assert!(valid_name(good), "{good}");
         }
         for bad in ["", " a", "a\nb", "\u{1b}[31mred", "evil\u{202E}txt", &"x".repeat(33)] {
             assert!(!valid_name(bad), "{bad:?}");
         }
+        for bad in ["Ad\u{AD}min", "\u{3164}", "Admin\u{E0041}", "\u{2800}"] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn names_that_look_the_same_are_the_same() {
+        assert_eq!(name_key(" Admin\u{FE0F} "), "admin");
+        assert_ne!(name_key("Admin"), name_key("Adnin"));
     }
 
     #[test]

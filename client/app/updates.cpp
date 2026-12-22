@@ -241,8 +241,9 @@ void Updates::check(bool asked) {
 }
 
 void Updates::download(const Release& release) {
-    if (download_ || release.installer.isEmpty())
+    if (release.installer.isEmpty())
         return;
+    cancelDownload();  // Of another version, which is not the newest any more.
     const auto folder = downloads();
     if (!folder.mkpath(QStringLiteral("."))) {
         Q_EMIT downloadFailed(tr("there is no room for it on this computer"));
@@ -309,18 +310,7 @@ void Updates::finishDownload() {
 }
 
 void Updates::failDownload(const QString& reason) {
-    if (download_) {
-        download_->disconnect(this);
-        download_->abort();
-        download_->deleteLater();
-        download_ = nullptr;
-    }
-    if (file_) {
-        file_->close();
-        file_->remove();
-        file_.reset();
-    }
-    hash_.reset();
+    cancelDownload();
     Q_EMIT downloadFailed(reason);
 }
 

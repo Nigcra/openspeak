@@ -667,6 +667,8 @@ ScreenWindow* MainWindow::newScreenWindow() {
         for (const auto& screen : screens)
             connection_.stopWatching(screen.sharer);
     });
+    // Pictures for the graphics card are of no use then.
+    connect(window, &ScreenWindow::drawingFailed, this, [this] { connection_.screen().setDecodeOnCard(false); });
     connect(window, &ScreenWindow::stopRequested, this,
             [this](std::uint32_t sharer) { connection_.stopWatching(sharer); });
     connect(window, &ScreenWindow::volumeChanged, this, [this](std::uint32_t sharer, int percent, bool muted) {
@@ -788,7 +790,6 @@ void MainWindow::openSettings() {
             return;
         if (auto imported = importProfileFrom(&dialog)) {
             profile_ = std::move(*imported);
-            saveProfile(*profile_);
             showProfile();
             log::info("imported a profile");
         }

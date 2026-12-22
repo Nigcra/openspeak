@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { Dialog, ErrorNote, Field, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
 import { ScreenLimitDialog, screenLimitText } from "./screen_limit";
 
-export function Durations(attributes: { id: string }) {
+function Durations(attributes: { id: string }) {
   return (
     <select {...attributes} name="minutes" defaultValue="1440">
       <option value="60">{t("1 hour")}</option>
@@ -12,6 +12,30 @@ export function Durations(attributes: { id: string }) {
       <option value="10080">{t("1 week")}</option>
       <option value="">{t("Forever")}</option>
     </select>
+  );
+}
+
+/// Asks for how long and why, and bans.
+export function BanDialog(props: {
+  name: string;
+  onClose: () => void;
+  onBan: (ban: { reason: string; minutes: number | null }) => Promise<unknown>;
+}) {
+  return (
+    <Dialog
+      title={t("Ban {name}", { name: props.name })}
+      action={t("Ban")}
+      danger
+      onClose={props.onClose}
+      onSubmit={async (form) => {
+        await props.onBan({ reason: textOf(form, "reason"), minutes: Number(textOf(form, "minutes")) || null });
+      }}
+    >
+      <Field label={t("Duration")}>{(a) => <Durations {...a} />}</Field>
+      <Field label={t("Reason")} hint={t("Optional, shown to the person")}>
+        {(a) => <input {...a} name="reason" maxLength={200} autoComplete="off" />}
+      </Field>
+    </Dialog>
   );
 }
 
@@ -190,24 +214,8 @@ export function Accounts({ me }: { me: Me }) {
 
   const ban = (account: Account) =>
     show(
-      <Dialog
-        title={t("Ban {name}", { name: account.name })}
-        action={t("Ban")}
-        danger
-        onClose={close}
-        onSubmit={(form) =>
-          call("POST", "/bans", {
-            account_id: account.id,
-            reason: textOf(form, "reason"),
-            minutes: Number(textOf(form, "minutes")) || null,
-          })
-        }
-      >
-        <Field label={t("Duration")}>{(a) => <Durations {...a} />}</Field>
-        <Field label={t("Reason")} hint={t("Optional, shown to the person")}>
-          {(a) => <input {...a} name="reason" maxLength={200} autoComplete="off" />}
-        </Field>
-      </Dialog>,
+      <BanDialog name={account.name} onClose={close}
+        onBan={(ban) => call("POST", "/bans", { account_id: account.id, ...ban })} />,
     );
 
   const remove = (account: Account) =>
@@ -222,7 +230,7 @@ export function Accounts({ me }: { me: Me }) {
           reload();
         }}
       >
-        <p>{t("Its permissions are lost, and others can then use the name.")}</p>
+        <p>{t("Its permissions are lost, and others can then use the name. If it is banned, the ban ends as well.")}</p>
       </Dialog>,
     );
 

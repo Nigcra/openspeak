@@ -773,7 +773,11 @@ impl Store {
         }
     }
 
-    pub async fn password_hash(&self, account: AccountId) -> Result<Option<String>, sqlx::Error> {
+    /// The hash of the password, and how often it has changed.
+    pub async fn password_hash(
+        &self,
+        account: AccountId,
+    ) -> Result<Option<(String, i32)>, sqlx::Error> {
         match &self.db {
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => pg::password_hash(&mut *pool.acquire().await?, account).await,
@@ -959,6 +963,24 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         {
             invalid("names have 1 to 32 printable characters")
         }
+        // That profile could not log in any more.
+        Change::CreateAccount { name, .. } | Change::CreateBot { name, .. }
+            if access.name_reserved(name, None) =>
+        {
+            Err(refuse(ErrorCode::NameTaken, "this name is already in use"))
+        }
+        // Whoever has a group keeps the name to themselves, so two would lock each other out.
+        Change::SetMembership { account_id, member: true, .. }
+            if access.accounts.get(account_id).is_some_and(|a| {
+                a.profile()
+                    && a.groups.is_empty()
+                    && access.name_reserved(&a.name, Some(*account_id))
+            }) =>
+        {
+            let message = "somebody with rights of their own already has this name; one of them \
+                           has to change it first";
+            Err(refuse(ErrorCode::NameTaken, message))
+        }
         Change::SetPassword { account_id, .. }
             if access.accounts.get(account_id).is_some_and(|a| a.bot) =>
         {
@@ -1096,8 +1118,12 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
             actor == *account_id
                 || can(ManageAccounts) && access.may_impersonate(actor, *account_id)
         }),
-        Change::SetDisabled { account_id, .. } | Change::DeleteAccount { account_id } => {
-            can(ManageAccounts) && outranks(Some(*account_id))
+        Change::SetDisabled { account_id, .. } => can(ManageAccounts) && outranks(Some(*account_id)),
+        // A ban goes with the account.
+        Change::DeleteAccount { account_id } => {
+            can(ManageAccounts)
+                && outranks(Some(*account_id))
+                && (can(Ban) || access.ban(Some(*account_id), None).is_none())
         }
         // Whoever gets the new key can log in as the bot.
         Change::RenewBotKey { account_id, .. } => account.is_some_and(|actor| {
@@ -1108,6 +1134,7 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
             can(ManageAccounts)
                 && access.may_impersonate(actor, *account_id)
                 && outranks(Some(*profile_id))
+                && (can(Ban) || access.ban(Some(*profile_id), None).is_none())
         }),
         Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
         Change::RenameChannel { channel_id, .. } | Change::SetIcon { channel_id, .. } => {

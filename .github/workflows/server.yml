@@ -7,11 +7,13 @@ on:
   pull_request:
     paths: [server/**, web/**, bots/**, deploy/**, .github/workflows/server.yml]
   workflow_dispatch:
+  workflow_call:  # Nothing is published before these tests have passed.
 
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # github.workflow is the one that calls, whose own group this must not be.
+  group: server-tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,6 +27,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Compare the versions with the tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          server=$(sed -n 's/^version = "\(.*\)"$/\1/p' server/Cargo.toml | head -n 1)
+          client=$(sed -n 's/^project(.* VERSION \([0-9.]*\).*/\1/p' client/CMakeLists.txt)
+          echo "tag $TAG, server $server, client $client"
+          test "$TAG" = "v$server" && test "$TAG" = "v$client"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 26.15.0
