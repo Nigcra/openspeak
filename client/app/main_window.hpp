@@ -49,6 +49,8 @@ public:
     ScreenWindow& screenWindow() { return *screenWindows_.front(); }
     /// Those that show screens right now.
     std::vector<ScreenWindow*> screenWindows() const;
+    /// Whether screens or webcams of others are on show, in a window that is not minimized.
+    bool looksOn() const;
     Sounds& sounds() { return sounds_; }
     /// The webcams of the channel; created when first asked for.
     MeetingWindow* meetingWindow() const { return meeting_.get(); }

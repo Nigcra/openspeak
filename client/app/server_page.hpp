@@ -37,6 +37,8 @@ public:
     /// The same for speaking with priority.
     void setPriorityKey(const QString& name);
     void log(const QString& text);
+    /// Copies a link that brings others to this server.
+    void copyInvitation();
     void clear();
     /// What is being shared, such as "Screen 1 (2560 × 1440)" or a window's title; shown while sharing.
     void setSharedSource(const QString& what, bool window);
@@ -106,6 +108,9 @@ private:
     QPushButton* whisperClear_;
     QString whisperKey_;
     QLabel* hint_;
+    /// Whether we talk although our microphone is off, or did a moment ago.
+    bool unheard_ = false;
+    QElapsedTimer unheardAt_;
     QString transmitHint_;
     /// Who whispers to us, or did a moment ago.
     QString whisperer_;

@@ -92,7 +92,7 @@ ConnectionStatus::ConnectionStatus(ConnectionStats& stats, Connection& connectio
                                   "somebody spoke"));
     lossOut_.widget->setToolTip(tr("Your voice that did not reach the server, as the server reports it while "
                                    "you speak"));
-    idle_.widget->setToolTip(tr("Since you last used keyboard or mouse or spoke"));
+    idle_.widget->setToolTip(tr("Since you last used keyboard or mouse, spoke, or watched a screen or camera"));
 
     connect(&stats_, &ConnectionStats::updated, this, [this] {
         if (isVisible())

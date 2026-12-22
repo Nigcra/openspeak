@@ -9,7 +9,8 @@ write, send files, share their screen and create temporary channels.
 
 - **People** come with a profile that the client creates at its first start: a name and a key,
   without a password. On their first visit the server lists them under *Accounts* with a
-  fingerprint like `7F3A-91C2-4B5D-0E11`; the client shows the same in its settings. Until an
+  fingerprint like `7F3A-91C2-4B5D-0E11`; the client shows the same in its settings
+  while it is connected. Until an
   admin puts the profile into groups, it may do what everybody may do. If the server has a
   password, profiles need it as well.
 - **Accounts with a password** are for the web interface, and for those who want to log in to

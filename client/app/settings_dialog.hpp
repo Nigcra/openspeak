@@ -75,6 +75,8 @@ public:
     void showUpdateStatus(const QString& text);
     /// The name of the profile on this computer.
     void showProfile(const QString& name);
+    /// What the server we are on shows others of the profile; empty if there is none.
+    void showFingerprint(const QString& fingerprint, const QString& server);
 
 Q_SIGNALS:
     void changed(const openspeak::app::Settings& settings);
@@ -127,6 +129,7 @@ private:
     QCheckBox* installUpdates_;
     QLabel* updateStatus_;
     QLabel* profile_;
+    QLabel* fingerprint_;
     QPushButton* exportProfile_;
     QTimer meterTimer_;
 };

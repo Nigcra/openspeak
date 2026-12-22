@@ -55,6 +55,15 @@ struct Recorder {
     std::vector<std::vector<std::byte>> packets;
 };
 
+/// Speaks for `blocks` of 10 ms, in pieces that fit into the buffer of the microphone.
+void speakFor(AudioEngine& engine, int blocks, float volume = 0.5f) {
+    for (int i = 0; i < blocks; ++i) {
+        engine.capture(tone(volume));
+        if (i % 10 == 9)
+            std::this_thread::sleep_for(30ms);
+    }
+}
+
 /// Adds the speaker's id the way the server does.
 std::vector<std::byte> from(std::uint8_t speaker, std::vector<std::byte> rtp) {
     rtp[0] = std::byte{0x81};
@@ -92,6 +101,14 @@ TEST_CASE("the voice gate") {
     settings.mode = TransmitMode::PushToTalk;
     CHECK_FALSE(gate.update(levelDb(loud), 10, settings, false));
     CHECK(gate.update(levelDb(quiet), 10, settings, true));
+    // The last syllable after the key was released.
+    for (int i = 0; i < 19; ++i)
+        CHECK(gate.update(levelDb(loud), 10, settings, false));
+    CHECK_FALSE(gate.update(levelDb(loud), 10, settings, false));
+    // Unless something else takes over.
+    gate.update(levelDb(loud), 10, settings, true);
+    gate.close();
+    CHECK_FALSE(gate.update(levelDb(loud), 10, settings, false));
 }
 
 TEST_CASE("push-to-talk transmits while held and ends cleanly") {
@@ -111,9 +128,45 @@ TEST_CASE("push-to-talk transmits while held and ends cleanly") {
     CHECK_FALSE(parseRtp(spoken[1])->marker);
 
     engine.setPushToTalk(false);
+    speakFor(engine, 40);
+    CHECK(recorder.take().size() == 11);  // 180 ms more, then a faded and a silent frame
+
+    // Turning the microphone off ends it at once.
+    engine.setPushToTalk(true);
     for (int i = 0; i < 10; ++i)
         engine.capture(tone(0.5f));
-    CHECK(recorder.take().size() == 2);  // faded and silent frame
+    recorder.take();
+    engine.setPushToTalk(false);
+    engine.setMuted(true);
+    speakFor(engine, 40);
+    CHECK(recorder.take().size() == 2);
+}
+
+TEST_CASE("talking is noticed while the microphone is off") {
+    AudioEngine engine{unprocessed()};
+    Recorder recorder{engine};
+    const auto hear = [&](float volume, int blocks) {
+        speakFor(engine, blocks, volume);
+        recorder.take();
+        return engine.talkingWhileMuted();
+    };
+    CHECK_FALSE(hear(0.5f, 100));  // Others hear it.
+    engine.setMuted(true);
+    CHECK_FALSE(hear(0.5f, 30));  // As short as a cough
+    CHECK(hear(0.5f, 40));
+    CHECK_FALSE(hear(0, 200));
+    // Typing: loud for a moment, again and again.
+    for (int i = 0; i < 15; ++i) {
+        CHECK_FALSE(hear(0.5f, 2));
+        CHECK_FALSE(hear(0, 12));
+    }
+    // With push-to-talk, only the key says that somebody wants to be heard.
+    engine.setGate({.mode = TransmitMode::PushToTalk});
+    CHECK_FALSE(hear(0.5f, 100));
+    engine.setPushToTalk(true);
+    CHECK(hear(0.5f, 60));
+    engine.setMuted(false);
+    CHECK_FALSE(hear(0.5f, 4));
 }
 
 TEST_CASE("nothing whispered reaches the channel") {

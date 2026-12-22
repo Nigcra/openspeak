@@ -352,6 +352,7 @@ struct AudioEngine::Impl {
         const bool open =
             (audience || priority || gate.update(level, config.frameMs, settings, pushToTalk)) && !silenced;
         guardMs = std::max(0, guardMs - config.frameMs);
+        noticeTalking(level, settings);
         transmitting = open;
         whispering = open && audience;
         prioritySpeaking = open && priority;
@@ -373,6 +374,20 @@ struct AudioEngine::Impl {
         if (send)
             encodeAndSend(frame, starting);
         timestamp += static_cast<std::uint32_t>(frameSamples);
+    }
+
+    /// Speech is loud for much of the time, while keys and clicks are loud only for moments.
+    void noticeTalking(float level, const VoiceGate::Settings& settings) {
+        const bool tries = settings.mode == TransmitMode::PushToTalk
+                               ? pushToTalk || whisperHeld || priorityHeld
+                               : level >= settings.thresholdDb;
+        if (!muted && !deafened)
+            unheardMs = 0;
+        else if (tries)
+            unheardMs = std::min(unheardMs + config.frameMs, 2.0 * kUnheardMs);
+        else
+            unheardMs = std::max(unheardMs - config.frameMs / 4.0, 0.0);
+        talkingWhileMuted = unheardMs >= kUnheardMs;
     }
 
     /// Nothing that was recorded for one audience may reach another. What is running ends with
@@ -426,6 +441,8 @@ struct AudioEngine::Impl {
     Audience audience;
     Audience wanted;
     int guardMs = 0;
+    static constexpr double kUnheardMs = 500;
+    double unheardMs = 0;
     /// Whether what is sent is marked as spoken with priority.
     bool withPriority = false;
     std::uint16_t sequence = 0;
@@ -458,6 +475,7 @@ struct AudioEngine::Impl {
     std::atomic<bool> muted{false};
     std::atomic<bool> deafened{false};
     std::atomic<bool> transmitting{false};
+    std::atomic<bool> talkingWhileMuted{false};
     std::atomic<bool> whispering{false};
     std::atomic<float> microphoneGain{1};
     std::atomic<float> microphoneDb{-120};
@@ -575,6 +593,7 @@ void AudioEngine::setSlots(std::size_t slots) {
 std::size_t AudioEngine::slots() const { return impl_->slots; }
 std::uint32_t AudioEngine::ssrc() const { return impl_->ssrc; }
 bool AudioEngine::transmitting() const { return impl_->transmitting; }
+bool AudioEngine::talkingWhileMuted() const { return impl_->talkingWhileMuted; }
 bool AudioEngine::whispering() const { return impl_->whispering; }
 bool AudioEngine::prioritySpeaking() const { return impl_->prioritySpeaking; }
 float AudioEngine::microphoneDb() const { return impl_->microphoneDb; }

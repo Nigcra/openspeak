@@ -16,6 +16,18 @@ export function Page(props: { title: string; action?: ReactNode; children: React
   );
 }
 
+/// Browsers let pages copy only if they came encrypted or from this computer.
+export function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState<string>();
+  if (!navigator.clipboard) return null;
+  return (
+    <button type="button" onClick={() =>
+      void navigator.clipboard.writeText(text).then(() => setCopied(text), () => setCopied(undefined))}>
+      {copied === text ? t("Copied") : t("Copy")}
+    </button>
+  );
+}
+
 export function ErrorNote({ children }: { children?: string }) {
   return children ? (
     <p className="error" role="alert">

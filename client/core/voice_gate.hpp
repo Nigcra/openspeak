@@ -14,6 +14,8 @@ public:
         TransmitMode mode = TransmitMode::VoiceActivation;
         float thresholdDb = -45.0f;  ///< RMS level relative to full scale.
         double hangoverMs = 300;     ///< Stay open this long after the voice fades.
+        /// And this long after the key is released, which most people do during the last syllable.
+        double releaseMs = 200;
     };
 
     /// `levelDb` is what the microphone picked up in this frame, see levelDb().

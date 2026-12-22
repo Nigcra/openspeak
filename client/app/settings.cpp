@@ -90,6 +90,19 @@ std::optional<ServerAddress> serverOfLink(const QString& link, const QList<Saved
     return address;
 }
 
+QString linkTo(const ServerAddress& server, const QString& certificate) {
+    auto url = parse(server);
+    if (url.isEmpty())
+        return {};
+    if (url.scheme() == QStringLiteral("ws"))
+        url.setQuery(QStringLiteral("tls=0"));
+    url.setScheme(QStringLiteral("openspeak"));
+    url.setPath({});
+    if (isFingerprint(certificate))
+        url.setFragment(certificate);
+    return url.toString(QUrl::FullyEncoded);
+}
+
 QString trustedCertificate(const ServerAddress& server) {
     const auto key = certificateKey(server);
     return key.isEmpty() ? QString{} : QSettings{}.value(key).toString();

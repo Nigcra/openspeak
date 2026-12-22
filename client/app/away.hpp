@@ -9,7 +9,7 @@
 namespace openspeak::app {
 
 /// Decides whether the user is away: when nobody has used keyboard or mouse for a while, or when
-/// they say so. Speaking counts as being there.
+/// they say so. Speaking and watching count as being there.
 class AwayDetector : public QObject {
     Q_OBJECT
 
@@ -26,13 +26,13 @@ public:
 
     /// 0 for never by itself.
     void setMinutes(int minutes);
-    /// Asked once a second.
-    void setSpeaking(std::function<bool()> speaking) { speaking_ = std::move(speaking); }
+    /// Whether the user does something that needs no keyboard or mouse. Asked once a second.
+    void setBusy(std::function<bool()> busy) { busy_ = std::move(busy); }
     /// Away until the user says otherwise, whatever they do.
     void setManual(bool away);
     bool manual() const { return manual_; }
     bool away() const { return away_; }
-    /// Since keyboard, mouse or the voice were last used.
+    /// Since the user was last there.
     Clock::duration idle() const;
     /// Something happened in this program.
     void noteActivity();
@@ -49,7 +49,7 @@ private:
 
     LastInput lastInput_;
     std::function<Clock::time_point()> now_;
-    std::function<bool()> speaking_;
+    std::function<bool()> busy_;
     Clock::time_point active_;
     int minutes_ = 10;
     bool manual_ = false;

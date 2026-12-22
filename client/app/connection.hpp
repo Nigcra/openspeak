@@ -84,6 +84,11 @@ public:
     const ServerState& server() const { return server_; }
     const User* self() const;
 
+    /// A link that brings others here, see serverOfLink().
+    QString invitation() const;
+    /// Whether the server was reached by an address that works only on this computer.
+    bool isLocal() const { return address_.isLocal(); }
+
     void join(std::uint32_t channelId);
     /// The picture of a channel, null without one or until it has arrived.
     QImage iconOf(const Channel& channel) const { return icons_.value(QByteArray::fromStdString(channel.icon)); }

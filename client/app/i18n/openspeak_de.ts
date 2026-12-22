@@ -508,8 +508,8 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Deine Sprache, die den Server nicht erreicht hat, wie der Server es meldet, während du sprichst</translation>
     </message>
     <message>
-        <source>Since you last used keyboard or mouse or spoke</source>
-        <translation>Seit du zuletzt Tastatur oder Maus benutzt oder gesprochen hast</translation>
+        <source>Since you last used keyboard or mouse, spoke, or watched a screen or camera</source>
+        <translation>Seit du zuletzt Tastatur oder Maus benutzt, gesprochen oder einem Bildschirm oder einer Kamera zugesehen hast</translation>
     </message>
     <message numerus="yes">
         <source>Time to the server and back: average and spread over the last %n pings</source>
@@ -1273,6 +1273,18 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Channel erstellen…</translation>
     </message>
     <message>
+        <source>Copy invitation link</source>
+        <translation>Einladungslink kopieren</translation>
+    </message>
+    <message>
+        <source>The invitation link is copied, but works only on this computer. To invite others, connect with the address they use.</source>
+        <translation>Der Einladungslink ist kopiert, funktioniert aber nur auf diesem Computer. Um andere einzuladen, verbinde dich über die Adresse, die sie benutzen.</translation>
+    </message>
+    <message>
+        <source>The invitation link is copied. Send it to others: a click on it brings them to this server.</source>
+        <translation>Der Einladungslink ist kopiert. Schick ihn anderen: Ein Klick darauf bringt sie auf diesen Server.</translation>
+    </message>
+    <message>
         <source>Join channel</source>
         <translation>Channel betreten</translation>
     </message>
@@ -1636,8 +1648,8 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Nie</translation>
     </message>
     <message>
-        <source>When you have not used keyboard or mouse for this long, others see you as away, and the server may move you to its AFK channel.</source>
-        <translation>Wenn du Tastatur und Maus so lange nicht benutzt hast, sehen dich die anderen als abwesend, und der Server verschiebt dich eventuell in seinen AFK-Channel.</translation>
+        <source>When you have not used keyboard or mouse for this long, others see you as away, and the server may move you to its AFK channel. Speaking and watching screens or cameras count as being there.</source>
+        <translation>Wenn du so lange weder Tastatur noch Maus benutzt hast, sehen andere dich als abwesend, und der Server verschiebt dich eventuell in seinen AFK-Channel. Sprechen und das Zuschauen bei Bildschirmen oder Kameras zählen als anwesend.</translation>
     </message>
     <message>
         <source>Away</source>
@@ -1798,6 +1810,14 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Profile and updates</source>
         <translation>Profil und Updates</translation>
+    </message>
+    <message>
+        <source>While you are connected, your fingerprint on that server is shown here. Admins find you by it.</source>
+        <translation>Solange du verbunden bist, steht hier dein Fingerabdruck auf diesem Server. Daran finden dich Admins.</translation>
+    </message>
+    <message>
+        <source>Your fingerprint on %1, by which admins find you: %2</source>
+        <translation>Dein Fingerabdruck auf %1, an dem dich Admins finden: %2</translation>
     </message>
     <message>
         <source>You get a profile when you connect to a server for the first time. Servers recognize you by it, without a password.</source>

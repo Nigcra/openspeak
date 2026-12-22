@@ -321,7 +321,8 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     awayMinutes_->setSpecialValueText(tr("Never"));
     awayMinutes_->setValue(settings.awayMinutes);
     awayMinutes_->setToolTip(tr("When you have not used keyboard or mouse for this long, others see "
-                                "you as away, and the server may move you to its AFK channel."));
+                                "you as away, and the server may move you to its AFK channel. Speaking and "
+                                "watching screens or cameras count as being there."));
     connect(awayMinutes_, &QSpinBox::valueChanged, this, &SettingsDialog::collect);
     auto* away = new QGroupBox{tr("Away")};
     auto* awayForm = new QFormLayout{away};
@@ -437,7 +438,13 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     profileRow->addWidget(exportProfile);
     profileRow->addWidget(importProfile);
     profileRow->addStretch(1);
+    fingerprint_ = new QLabel;
+    fingerprint_->setObjectName("fingerprint");
+    fingerprint_->setWordWrap(true);
+    fingerprint_->setTextFormat(Qt::PlainText);
+    fingerprint_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     profileLayout->addWidget(profile_);
+    profileLayout->addWidget(fingerprint_);
     profileLayout->addLayout(profileRow);
 
     auto* buttons = new QDialogButtonBox{QDialogButtonBox::Close};
@@ -535,6 +542,13 @@ void SettingsDialog::updateMode() {
     keyLabel_->setVisible(pushToTalk);
     key_->setVisible(pushToTalk);
     meter_->setThreshold(activation ? std::optional{threshold_->value()} : std::nullopt);
+}
+
+void SettingsDialog::showFingerprint(const QString& fingerprint, const QString& server) {
+    fingerprint_->setText(fingerprint.isEmpty()
+                              ? tr("While you are connected, your fingerprint on that server is shown here. "
+                                   "Admins find you by it.")
+                              : tr("Your fingerprint on %1, by which admins find you: %2").arg(server, fingerprint));
 }
 
 void SettingsDialog::showProfile(const QString& name) {

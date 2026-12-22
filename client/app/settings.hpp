@@ -51,6 +51,8 @@ struct SavedServer {
 /// `known` keeps how it is reached; others are encrypted unless the link says "?tls=0", which only
 /// counts on this computer.
 std::optional<ServerAddress> serverOfLink(const QString& link, const QList<SavedServer>& known);
+/// Such a link. It brings `certificate` along if that is a key; others need none.
+QString linkTo(const ServerAddress& server, const QString& certificate);
 
 /// The certificate trusted for a server, as Session::Config::trustedKey takes it; empty for none.
 QString trustedCertificate(const ServerAddress& server);

@@ -193,7 +193,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&updates_, &Updates::available, this, [](const Release& release) {
         log::info("OpenSpeak " + release.version.toStdString() + " is available");
     });
-    away_.setSpeaking([this] { return audio_.engine().transmitting(); });
+    away_.setBusy([this] { return audio_.engine().transmitting() || looksOn(); });
     connect(&away_, &AwayDetector::changed, this, [this](bool away) {
         connection_.setAway(away);
         if (connection_.state() == Connection::State::Online)
@@ -598,6 +598,12 @@ std::vector<ScreenWindow*> MainWindow::screenWindows() const {
     return result;
 }
 
+bool MainWindow::looksOn() const {
+    const auto open = [](const QWidget& window) { return window.isVisible() && !window.isMinimized(); };
+    return std::ranges::any_of(screenWindows(), [&](const auto* window) { return open(*window); }) ||
+           (meeting_ && open(*meeting_) && !connection_.cameras().empty());
+}
+
 void MainWindow::showWatching() {
     updateCameras();
     const auto& users = connection_.server().users;
@@ -655,12 +661,21 @@ void MainWindow::openSettings() {
     // Asking for a name belongs to connecting, not to the settings.
     if (!profile_)
         profile_ = loadProfile();
-    dialog.showProfile(profile_ ? QString::fromStdString(profile_->name) : QString{});
+    const auto showProfile = [this, &dialog] {
+        dialog.showProfile(profile_ ? QString::fromStdString(profile_->name) : QString{});
+        // It is another one on every server, so there is none to show without a connection.
+        const auto* self = connection_.self();
+        dialog.showFingerprint(self ? QString::fromStdString(self->fingerprint) : QString{},
+                               QString::fromStdString(connection_.server().serverName));
+    };
+    showProfile();
+    connect(&connection_, &Connection::serverChanged, &dialog, showProfile);
+    connect(&connection_, &Connection::stateChanged, &dialog, showProfile);
     connect(&dialog, &SettingsDialog::exportProfileRequested, this, [this, &dialog] {
         if (profile_)
             exportProfileTo(&dialog, *profile_);
     });
-    connect(&dialog, &SettingsDialog::importProfileRequested, this, [this, &dialog] {
+    connect(&dialog, &SettingsDialog::importProfileRequested, this, [this, &dialog, showProfile] {
         const auto answer = QMessageBox::question(
             &dialog, tr("Import profile"),
             tr("The profile on this computer is replaced, together with the rights it has on servers. "
@@ -670,7 +685,7 @@ void MainWindow::openSettings() {
         if (auto imported = importProfileFrom(&dialog)) {
             profile_ = std::move(*imported);
             saveProfile(*profile_);
-            dialog.showProfile(QString::fromStdString(profile_->name));
+            showProfile();
             log::info("imported a profile");
         }
     });

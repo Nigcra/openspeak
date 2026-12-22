@@ -339,6 +339,12 @@ test("an administrator sets up a bot, whose key works once shown", async ({ page
 test("the overview shows who is there", async ({ page }) => {
   await login(page, "Chef");
   await expect(page.getByText("0 of 64")).toBeVisible();
+  // The link to invite others with one click.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await page.getByRole("link", { name: /^openspeak:/ }).getAttribute("href"));
   const { socket: guest, say, fingerprint } = await person("<i>Guest</i>");
   say("set_state", { muted: true, deafened: false });
   say("create_channel", { name: "Corner", temporary: true });

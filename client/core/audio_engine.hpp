@@ -110,6 +110,8 @@ public:
     std::size_t slots() const;
     std::uint32_t ssrc() const;
     bool transmitting() const;
+    /// Somebody talks into the microphone although it is off, for longer than a cough takes.
+    bool talkingWhileMuted() const;
     /// Transmitting, and that as a whisper.
     bool whispering() const;
     /// Transmitting, and that with priority.

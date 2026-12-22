@@ -61,7 +61,7 @@ AwayDetector::Clock::duration AwayDetector::idle() const {
 }
 
 void AwayDetector::check() {
-    if (speaking_ && speaking_())
+    if (busy_ && busy_())
         noteActivity();
     const auto last = std::max(active_, lastInput_());
     set(manual_ || (minutes_ > 0 && now_() - last >= std::chrono::minutes{minutes_}));

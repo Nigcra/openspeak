@@ -1382,6 +1382,8 @@ private Q_SLOTS:
                            tree->visualItemRect(b.item(QStringLiteral("Anna"))).center().y()});
         QVERIFY(!b.connection().watching().empty() && b.screenWindow().isVisible());
         picture(b.screenWindow(), QStringLiteral("22-screen-waiting"));
+        // Whoever watches is there, even without touching anything.
+        QVERIFY(b.looksOn() && !a.looksOn());
         paint({200, 220, 250});
         QTRY_VERIFY(sees({200, 220, 250}));
         QTRY_VERIFY(a.get<QLabel>("shareText")->text().contains(QStringLiteral("Ben")));
@@ -1416,6 +1418,7 @@ private Q_SLOTS:
         // Closing the window ends it for the watcher.
         b.screenWindow().close();
         QVERIFY(b.connection().watching().empty());
+        QVERIFY(!b.looksOn());
         QTRY_VERIFY(a.connection().watchers().empty() && !a.connection().screen().wanted());
 
         // Sharing something else right away, which must not be taken for the end.
@@ -2088,7 +2091,7 @@ private Q_SLOTS:
         auto input = now;
         bool speaking = false;
         AwayDetector detector{[&] { return input; }, [&] { return now; }};
-        detector.setSpeaking([&] { return speaking; });
+        detector.setBusy([&] { return speaking; });
         QSignalSpy changed{&detector, &AwayDetector::changed};
         detector.setMinutes(10);
         now += 9min;
@@ -2206,6 +2209,92 @@ private Q_SLOTS:
         a.awayDetector().setManual(false);
         QTRY_COMPARE(a.connection().self()->channelId, 1u);
         QVERIFY(!b.connection().server().users.at(anna).away);
+    }
+
+    void invitationsLeadHere() {
+        const QString key(43, u'k');
+        const ServerAddress server{QStringLiteral("Voice.Example.org"), true, {}};
+        const auto link = linkTo(server, key);
+        QCOMPARE(link, QStringLiteral("openspeak://voice.example.org:9870#") + key);
+        const auto back = serverOfLink(link, {});
+        QVERIFY(back && back->sameServer(server) && back->encrypted);
+        QCOMPARE(back->fingerprint, key);
+        // Certificates of authorities need no key.
+        QCOMPARE(linkTo({QStringLiteral("[2001:db8::1]:1234"), true, {}}, QStringLiteral("public")),
+                 QStringLiteral("openspeak://[2001:db8::1]:1234"));
+        QVERIFY(linkTo({QStringLiteral("a/b"), true, {}}, key).isEmpty());
+
+        Window w;
+        w.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(w.connection().voiceReady(), 10000);
+        QVERIFY(w.menu(QStringLiteral("Lobby")).contains(QStringLiteral("Copy invitation link")));
+        QVERIFY(!w.menu(QStringLiteral("Anna (you)")).contains(QStringLiteral("Copy invitation link")));
+        QCOMPARE(w.connection().invitation(), QStringLiteral("openspeak://127.0.0.1:%1?tls=0").arg(port_));
+        const auto local = serverOfLink(w.connection().invitation(), {});
+        QVERIFY(local && !local->encrypted);
+        QVERIFY(w.connection().isLocal());
+    }
+
+    void chatTellsOnlyWhoComesAndGoesHere() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        const auto log = [&] { return a.get<QTextBrowser>("log")->toPlainText(); };
+        a.connection().join(2);
+        QTRY_VERIFY(log().contains(QStringLiteral("You are now in Talk")));
+        // Ben comes to the lobby, where Anna is not.
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady() && a.item(QStringLiteral("Ben")), 10000);
+        QVERIFY(!log().contains(QStringLiteral("Ben")));
+        b.connection().join(2);
+        QTRY_VERIFY(log().contains(QStringLiteral("Ben went to Talk")));
+        b.connection().join(1);
+        QTRY_VERIFY(log().contains(QStringLiteral("Ben went to Lobby")));
+        b.connection().close();
+        QTRY_VERIFY(!a.item(QStringLiteral("Ben")));
+        QVERIFY(!log().contains(QStringLiteral("Ben disconnected")));
+        a.connection().join(1);
+        QTRY_VERIFY(log().contains(QStringLiteral("You are now in Lobby")));
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(log().contains(QStringLiteral("Ben connected")), 10000);
+        b.connection().close();
+        QTRY_VERIFY(log().contains(QStringLiteral("Ben disconnected")));
+    }
+
+    void talkingWithTheMicrophoneOffIsNoticed() {
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        auto* hint = a.get<QLabel>("hint");
+        const auto off = QStringLiteral("Nobody hears you, your microphone is off.");
+        const auto talk = [&] {
+            std::vector<float> loud(kSampleRate / 100);
+            for (std::size_t i = 0; i < loud.size(); ++i)
+                loud[i] = 0.5f * static_cast<float>(std::sin(2 * std::numbers::pi * 300 * static_cast<double>(i) / kSampleRate));
+            for (int i = 0; i < 100; ++i) {
+                a.audio().engine().capture(loud);
+                QTest::qWait(10);
+            }
+        };
+        talk();
+        QVERIFY(hint->text() != off);
+        a.connection().setMuted(true);
+        talk();
+        QTRY_COMPARE(hint->text(), off);
+        a.connection().setMuted(false);
+        QTRY_VERIFY(hint->text() != off);
+    }
+
+    void fingerprintIsShownInTheSettings() {
+        Audio audio{false};
+        SettingsDialog dialog{Settings{}, audio};
+        auto* label = dialog.findChild<QLabel*>(QStringLiteral("fingerprint"));
+        QVERIFY(label);
+        dialog.showFingerprint({}, {});
+        QVERIFY(label->text().contains(QStringLiteral("While you are connected")));
+        dialog.showFingerprint(QStringLiteral("7F3A-91C2-4B5D-0E11"), QStringLiteral("<b>Ours</b>"));
+        QCOMPARE(label->text(), QStringLiteral("Your fingerprint on <b>Ours</b>, by which admins find you: "
+                                               "7F3A-91C2-4B5D-0E11"));
     }
 
     /// Two people who talk, write, move, send files and share their screen for as many minutes as
@@ -2664,10 +2753,10 @@ private Q_SLOTS:
         // Everybody is offered what they may do, and nothing else.
         QTRY_VERIFY(chef.item(QStringLiteral("Anna")) && guest.item(QStringLiteral("Anna")));
         QCOMPARE(guest.menu(QStringLiteral("Anna")).size(), 3);
-        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 4);
+        QCOMPARE(guest.menu(QStringLiteral("Talk")).size(), 5);
         QCOMPARE(chef.menu(QStringLiteral("Anna")).size(), 7);
-        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 5);
-        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 4);
+        QCOMPARE(chef.menu(QStringLiteral("Talk")).size(), 6);
+        QCOMPARE(chef.menu(QStringLiteral("Lobby")).size(), 5);
 
         const auto create = QCoreApplication::translate("openspeak::app::ServerPage", "Create channel…");
         guest.choose(QStringLiteral("Lobby"), create, "8-create-channel", [](QDialog& dialog) {
@@ -2697,7 +2786,7 @@ private Q_SLOTS:
             dialog.findChild<QLineEdit*>()->setText(QStringLiteral("Talk"));
         });
         QTRY_VERIFY(anna.tree().contains(QStringLiteral("Spiele/Schach/Talk: Gast")));
-        QCOMPARE(guest.menu(QStringLiteral("Schach")).size(), 4);
+        QCOMPARE(guest.menu(QStringLiteral("Schach")).size(), 5);
         // Whatever somebody has closed stays closed.
         anna.item(QStringLiteral("Schach"))->setExpanded(false);
         chef.connection().join(2);
@@ -2720,7 +2809,7 @@ private Q_SLOTS:
             json("{'subject': {'kind': 'everyone'}, 'channel_id': 1, 'permission': 'speak', 'allow': false}"));
         QTRY_VERIFY(!anna.connection().can(permission::kSpeak, 1));
         QVERIFY(!anna.get<QLabel>("status")->text().isEmpty());
-        QCOMPARE(anna.menu(QStringLiteral("Spiele")).size(), 1);
+        QCOMPARE(anna.menu(QStringLiteral("Spiele")).size(), 2);
         QTest::qWait(100);
         picture(anna, QStringLiteral("9-permissions"));
 

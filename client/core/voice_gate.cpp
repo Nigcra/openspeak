@@ -22,12 +22,12 @@ bool VoiceGate::update(float levelDb, double frameMs, const Settings& settings, 
     case TransmitMode::Continuous:
         return true;
     case TransmitMode::PushToTalk:
-        return pushToTalkHeld;
     case TransmitMode::VoiceActivation:
         break;
     }
-    if (levelDb >= settings.thresholdDb)
-        remainingMs_ = settings.hangoverMs;
+    const bool key = settings.mode == TransmitMode::PushToTalk;
+    if (key ? pushToTalkHeld : levelDb >= settings.thresholdDb)
+        remainingMs_ = key ? settings.releaseMs : settings.hangoverMs;
     else
         remainingMs_ = std::max(0.0, remainingMs_ - frameMs);
     return remainingMs_ > 0;

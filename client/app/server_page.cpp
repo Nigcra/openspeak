@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCollator>
 #include <QComboBox>
 #include <QDialog>
@@ -98,6 +99,8 @@ constexpr int kNarrowBelow = 440;
 constexpr int kWideFrom = 760;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
 constexpr int kWhispererMs = 3000;
+/// The same for talking although the microphone is off.
+constexpr int kUnheardMs = 3000;
 
 /// Draws the symbols of somebody's groups in a row, at the right edge, and names the one under
 /// the pointer.
@@ -467,17 +470,25 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
                 .arg(QString::fromStdString(user.nickname)));
     });
     connect(&connection_, &Connection::problem, this, &ServerPage::log);
-    connect(&connection_, &Connection::userJoined, this, [this](const User& user) {
-        log(tr("%1 connected").arg(QString::fromStdString(user.nickname)));
+    // Who comes and goes elsewhere shows in the tree, and would bury what people write.
+    const auto isHere = [this](std::uint32_t channel) {
+        const auto* self = connection_.self();
+        return self && self->channelId == channel;
+    };
+    connect(&connection_, &Connection::userJoined, this, [this, isHere](const User& user) {
+        if (isHere(user.channelId))
+            log(tr("%1 connected").arg(QString::fromStdString(user.nickname)));
     });
-    connect(&connection_, &Connection::userLeft, this, [this](const User& user) {
-        log(tr("%1 disconnected").arg(QString::fromStdString(user.nickname)));
+    connect(&connection_, &Connection::userLeft, this, [this, isHere](const User& user) {
+        if (isHere(user.channelId))
+            log(tr("%1 disconnected").arg(QString::fromStdString(user.nickname)));
     });
-    connect(&connection_, &Connection::userMoved, this, [this](const User& user) {
-        log(user.sessionId == connection_.server().ownSessionId
-                ? tr("You are now in %1").arg(channelName(user.channelId))
-                : tr("%1 went to %2", "a person, a channel")
-                      .arg(QString::fromStdString(user.nickname), channelName(user.channelId)));
+    connect(&connection_, &Connection::userMoved, this, [this, isHere](const User& user, std::uint32_t from) {
+        if (user.sessionId == connection_.server().ownSessionId)
+            log(tr("You are now in %1").arg(channelName(user.channelId)));
+        else if (isHere(user.channelId) || isHere(from))
+            log(tr("%1 went to %2", "a person, a channel")
+                    .arg(QString::fromStdString(user.nickname), channelName(user.channelId)));
         updateState();  // Whether we may speak depends on the channel.
     });
     for (const auto signal : {&QPushButton::pressed, &QPushButton::released})
@@ -612,13 +623,17 @@ void ServerPage::updateWhisper() {
 
 void ServerPage::updateHint() {
     const bool whispered = !whisperer_.isEmpty();
-    const auto text = whispered ? tr("%1 is whispering to you").arg(whisperer_) : transmitHint_;
+    const auto text = whispered  ? tr("%1 is whispering to you").arg(whisperer_)
+                      : unheard_ ? tr("Nobody hears you, your microphone is off.")
+                                 : transmitHint_;
     if (hint_->text() == text)
         return;
     hint_->setText(text);
     auto colors = palette();
     if (whispered)
         colors.setColor(QPalette::WindowText, whisperColor());
+    else if (unheard_)
+        colors.setColor(QPalette::WindowText, warningColor());
     hint_->setPalette(colors);
 }
 
@@ -705,6 +720,7 @@ void ServerPage::clear() {
     chat_->clear();
     collapsed_.clear();
     whisperer_.clear();
+    unheard_ = false;
     updateHint();
 }
 
@@ -974,6 +990,13 @@ void ServerPage::updateSpeaking() {
     } else if (!whisperer_.isEmpty() && whisperedAt_.hasExpired(kWhispererMs)) {
         whisperer_.clear();
     }
+    const bool off = connection_.muted() || connection_.deafened();
+    if (off && audio_.engine().talkingWhileMuted() && connection_.state() == Connection::State::Online) {
+        unheard_ = true;
+        unheardAt_.start();
+    } else if (!off || (unheard_ && unheardAt_.hasExpired(kUnheardMs))) {
+        unheard_ = false;
+    }
     updateHint();
     updateWhisper();
     if (audio_.engine().transmitting() && connection_.voiceReady())
@@ -1059,6 +1082,16 @@ void ServerPage::fillMenu(QMenu& menu, const QTreeWidgetItem* item) {
     if (mayCreatePermanent({}) || mayCreateTemporary({}))
         connect(menu.addAction(tr("Create channel…")), &QAction::triggered, this,
                 [this] { askForChannel({}); });
+    if (connection_.state() == Connection::State::Online)
+        connect(menu.addAction(tr("Copy invitation link")), &QAction::triggered, this, &ServerPage::copyInvitation);
+}
+
+void ServerPage::copyInvitation() {
+    QGuiApplication::clipboard()->setText(connection_.invitation());
+    log(connection_.isLocal()
+            ? tr("The invitation link is copied, but works only on this computer. To invite others, connect "
+                 "with the address they use.")
+            : tr("The invitation link is copied. Send it to others: a click on it brings them to this server."));
 }
 
 bool ServerPage::mayCreatePermanent(std::optional<std::uint32_t> parent) const {

@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { type Account, type Group, type Me, call, useData } from "../api";
 import { t } from "../i18n";
-import { Dialog, ErrorNote, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
+import { CopyButton, Dialog, ErrorNote, Loaded, NameField, Page, textOf, useAction, useDialog } from "../ui";
 import { GroupChoice, GroupsDialog, chosenGroups } from "./accounts";
 
 /// Shows a key once: the server keeps only a fingerprint of it.
 function KeyDialog(props: { name: string; secret: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [copied, setCopied] = useState(false);
   useEffect(() => dialog.current?.showModal(), []);
   return (
     <dialog ref={dialog} onClose={props.onClose} aria-labelledby="bot-key-title">
@@ -16,10 +15,7 @@ function KeyDialog(props: { name: string; secret: string; onClose: () => void })
       <input className="key" readOnly value={props.secret} aria-label={t("Key")}
         onFocus={(e) => e.currentTarget.select()} />
       <div className="buttons">
-        <button type="button" onClick={() =>
-          void navigator.clipboard?.writeText(props.secret).then(() => setCopied(true))}>
-          {copied ? t("Copied") : t("Copy")}
-        </button>
+        <CopyButton text={props.secret} />
         <button type="button" className="primary" onClick={() => dialog.current?.close()}>
           {t("Done")}
         </button>

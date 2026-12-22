@@ -1,7 +1,7 @@
 import { type Status, useData } from "../api";
 import { indent, nested } from "../channels";
 import { durationText, locale, t } from "../i18n";
-import { Badges, Loaded, Page } from "../ui";
+import { Badges, CopyButton, Loaded, Page } from "../ui";
 import { ChannelIcon } from "./channel_icon";
 import { Load } from "./load";
 
@@ -45,7 +45,8 @@ export function Overview() {
             <div title={t("Opens OpenSpeak on this computer, which joins the server. Send it to others to invite them.")}>
               <dt>{t("Link to join")}</dt>
               <dd>
-                <a href={joinLink(status.fingerprint)}>{joinLink(status.fingerprint)}</a>
+                <a href={joinLink(status.fingerprint)}>{joinLink(status.fingerprint)}</a>{" "}
+                <CopyButton text={joinLink(status.fingerprint)} />
               </dd>
             </div>
           </dl>

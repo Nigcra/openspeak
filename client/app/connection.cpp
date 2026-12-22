@@ -260,6 +260,8 @@ void Connection::acceptServerAndRetry(const QString& serverId) {
     retry();
 }
 
+QString Connection::invitation() const { return linkTo(address_, trustedCertificate(address_)); }
+
 void Connection::retry() {
     attempts_ = 0;
     audioUse_.emplace(audio_);
