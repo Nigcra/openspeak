@@ -1946,7 +1946,7 @@ private Q_SLOTS:
         a.connection().join(2);
         QTRY_VERIFY(!a.connection().sharing() && bar->isHidden());
         QTRY_VERIFY(b.connection().watching().empty() && !b.screenWindow().isVisible());
-        QVERIFY(b.item(QStringLiteral("Anna"))->icon(1).isNull());
+        QTRY_VERIFY(b.item(QStringLiteral("Anna"))->icon(1).isNull());
 
         // And when the connection does.
         b.connection().join(2);
@@ -3860,7 +3860,16 @@ int main(int argc, char** argv) {
             QIcon{QStringLiteral(":/icons/openspeak.svg")}.pixmap(QSize{size, size}, 1.0)
                 .save(QDir{folder}.filePath(QStringLiteral("icon-%1.png").arg(size)));
     AppTest test;
-    return QTest::qExec(&test, argc, argv);
+    if (argc > 1)
+        return QTest::qExec(&test, argc, argv);
+    // On Windows Qt's own output does not reach a pipe, and ctest could not say what failed.
+    QTemporaryDir folder;
+    const auto path = folder.filePath(QStringLiteral("results.txt"));
+    const auto failed =
+        QTest::qExec(&test, {QString::fromLocal8Bit(argv[0]), QStringLiteral("-o"), path + QStringLiteral(",txt")});
+    if (QFile results{path}; results.open(QIODevice::ReadOnly))
+        std::puts(results.readAll().constData());
+    return failed;
 }
 
 #include "app_test.moc"
