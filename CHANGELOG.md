@@ -3,6 +3,27 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.25
+
+Only the client changes; servers stay as they are.
+
+- **Next to the clock:** OpenSpeak now has an icon in the notification area. It turns red while your
+  microphone or the sound is off; right-click it to turn them on and off or to quit. Closing the
+  window still quits OpenSpeak, unless you choose in Settings → “Window” that it keeps running
+  there. Starting OpenSpeak again then brings the window back.
+- **Servers remember you:** Your name and the channel you went to last are kept for every server,
+  and the password if you tick “Remember password”. It is encrypted for your Windows account. If
+  you like, OpenSpeak connects to the last server when it starts (Settings → “Window”).
+- **Messages for you:** Windows shows a notification when somebody writes to you alone, offers you a
+  file or mentions your name in the channel, while the window is not in front. A click opens the
+  right chat. Nothing is shown while you share a whole screen. Settings → “Keys and sounds”
+  chooses between the message, only who wrote, and nothing. Names of one or two letters need an
+  “@” before them.
+- **Hear yourself:** “Test microphone” in Settings → “Voice” records you for five seconds and plays
+  it back. Meanwhile, the others hear nothing of you.
+- **Closing really closes:** OpenSpeak no longer goes on without its main window when the window of
+  a screen or the webcams was still open.
+
 ## 0.1.24
 
 Please update servers and clients: this version fixes many bugs that a review of the whole program

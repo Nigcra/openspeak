@@ -22,6 +22,8 @@ The order puts technical risk first. Each step should leave something usable.
    - speaking with priority, which turns the others down, with a key of its own (done, 0.1.22)
    - volumes of other people kept across connections, and muting somebody for oneself (done, 0.1.23)
    - a backup of the server every day, and the findings of a review of the whole program (done, 0.1.24)
+   - an icon in the notification area, logins remembered for every server, notifications and a
+     microphone test (done, 0.1.25)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)
