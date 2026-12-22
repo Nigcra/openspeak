@@ -1,8 +1,10 @@
 #pragma once
 
+#include <QByteArray>
 #include <QList>
 #include <QString>
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -36,6 +38,9 @@ struct SavedServer {
     ServerAddress address;
     bool favorite = false;  ///< Kept; the others are the last ones used.
     QString serverName;     ///< What the server calls itself, as of the last connection.
+    QString nickname;       ///< Used there the last time.
+    std::optional<std::uint32_t> channel;  ///< The one last chosen there.
+    QByteArray password;    ///< Of the server, from protect(); empty unless the user wants it kept.
 
     /// The name the user chose, else the server's own; empty if there is neither.
     QString label() const { return name.isEmpty() ? serverName : name; }
@@ -63,7 +68,7 @@ std::map<std::string, std::set<std::string>> knownServers();
 /// Notes that the server with this id was met at a URL, or with the key of a certificate.
 void rememberServer(const std::string& id, const std::vector<std::string>& places);
 
-/// What the user chose, remembered between runs. The server password is not.
+/// What the user chose, remembered between runs. Passwords of servers only if asked to.
 struct Settings {
     ServerAddress server;
     QString nickname;
@@ -95,6 +100,8 @@ struct Settings {
     bool checkUpdates = true;
     bool installUpdates = false;  ///< Downloaded updates are installed on quitting, unasked.
     QString skippedVersion;  ///< Not offered again.
+    bool closeToTray = false;     ///< Closing the window leaves OpenSpeak running.
+    bool connectAtStart = false;  ///< To the server used last.
 
     /// Short sounds for what happens, at this share of the output volume; 0 for none.
     int soundPercent = 50;
@@ -131,6 +138,8 @@ struct Settings {
     static constexpr int kRecentServers = 10;
     /// Puts the server at the top of those used last, or updates its favorite.
     void remember(const ServerAddress& address);
+    /// The entry of a server in the list, or null.
+    SavedServer* saved(const ServerAddress& address);
     /// Notes what a server in the list calls itself; true if that is new.
     bool nameServer(const ServerAddress& address, const QString& serverName);
 

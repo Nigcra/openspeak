@@ -294,6 +294,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Entfernen</translation>
     </message>
     <message>
+        <source>&amp;Remember password</source>
+        <translation>Passwort &amp;merken</translation>
+    </message>
+    <message>
+        <source>Kept on this computer once you are connected, encrypted for your Windows account.</source>
+        <translation>Wird auf diesem Computer gespeichert, sobald du verbunden bist, verschlüsselt für dein Windows-Konto.</translation>
+    </message>
+    <message>
         <source>&amp;Address</source>
         <translation>&amp;Adresse</translation>
     </message>
@@ -600,10 +608,6 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
 <context>
     <name>openspeak::app::MainWindow</name>
     <message>
-        <source>Install when closing</source>
-        <translation>Beim Beenden installieren</translation>
-    </message>
-    <message>
         <source>What is new?</source>
         <translation>Was ist neu?</translation>
     </message>
@@ -704,6 +708,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Trust this server?</source>
         <translation>Diesem Server vertrauen?</translation>
+    </message>
+    <message>
+        <source>Install when quitting</source>
+        <translation>Beim Beenden installieren</translation>
     </message>
     <message>
         <source>This is the first connection to %1. It encrypts with a certificate it made for itself. To be sure it is the right server, compare this key with the one on the overview page of its web interface or in its log:</source>
@@ -818,7 +826,7 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>OpenSpeak %1 wird heruntergeladen…</translation>
     </message>
     <message>
-        <source>OpenSpeak %1 is installed when you close OpenSpeak.</source>
+        <source>OpenSpeak %1 is installed when you quit OpenSpeak.</source>
         <translation>OpenSpeak %1 wird installiert, wenn du OpenSpeak beendest.</translation>
     </message>
     <message>
@@ -1664,6 +1672,30 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Wirkt beim nächsten Verbinden.</translation>
     </message>
     <message>
+        <source>Quits OpenSpeak</source>
+        <translation>Beendet OpenSpeak</translation>
+    </message>
+    <message>
+        <source>Keeps OpenSpeak running in the notification area</source>
+        <translation>Lässt OpenSpeak im Infobereich weiterlaufen</translation>
+    </message>
+    <message>
+        <source>When it keeps running, you stay connected and hear the others. A click on the icon next to the clock opens the window again, a right click quits.</source>
+        <translation>Läuft es weiter, bleibst du verbunden und hörst die anderen. Ein Klick auf das Symbol neben der Uhr öffnet das Fenster wieder, beenden kannst du mit einem Rechtsklick.</translation>
+    </message>
+    <message>
+        <source>Connect to the last server when OpenSpeak starts</source>
+        <translation>Beim Start von OpenSpeak mit dem letzten Server verbinden</translation>
+    </message>
+    <message>
+        <source>Starting and closing</source>
+        <translation>Starten und Schließen</translation>
+    </message>
+    <message>
+        <source>Closing the window</source>
+        <translation>Fenster schließen</translation>
+    </message>
+    <message>
         <source> min</source>
         <translation> Min.</translation>
     </message>
@@ -1768,8 +1800,8 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Fragt einmal am Tag bei GitHub nach, ob es eine neue Version gibt. Sonst wird nichts gesendet.</translation>
     </message>
     <message>
-        <source>Install updates when OpenSpeak is closed, without asking</source>
-        <translation>Updates beim Beenden ohne Nachfrage installieren</translation>
+        <source>Install updates when you quit OpenSpeak, without asking</source>
+        <translation>Updates ohne Nachfrage installieren, wenn du OpenSpeak beendest</translation>
     </message>
     <message>
         <source>New versions are downloaded in the background either way.</source>
@@ -1944,6 +1976,37 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Recording the sound did not start.</source>
         <translation>Die Tonaufnahme ist nicht gestartet.</translation>
+    </message>
+</context>
+<context>
+    <name>openspeak::app::Tray</name>
+    <message>
+        <source>Open OpenSpeak</source>
+        <translation>OpenSpeak öffnen</translation>
+    </message>
+    <message>
+        <source>Microphone off</source>
+        <translation>Mikrofon aus</translation>
+    </message>
+    <message>
+        <source>Sound off</source>
+        <translation>Ton aus</translation>
+    </message>
+    <message>
+        <source>Quit OpenSpeak</source>
+        <translation>OpenSpeak beenden</translation>
+    </message>
+    <message>
+        <source>Connection lost, trying again</source>
+        <translation>Verbindung verloren, neuer Versuch läuft</translation>
+    </message>
+    <message>
+        <source>Sound and microphone are off</source>
+        <translation>Ton und Mikrofon sind aus</translation>
+    </message>
+    <message>
+        <source>Your microphone is off</source>
+        <translation>Dein Mikrofon ist aus</translation>
     </message>
 </context>
 <context>

@@ -22,6 +22,8 @@ public:
     ServerAddress server() const;
     QString nickname() const;
     QString password() const;
+    /// Whether the password shall be kept for the next time.
+    bool rememberPassword() const;
 
     /// Puts this address into the fields, as if it had been chosen in the list.
     void setServer(const ServerAddress& address);
@@ -35,7 +37,7 @@ Q_SIGNALS:
     void connectRequested();
     void cancelRequested();
     void settingsRequested();
-    /// The user changed the list: a favorite, a name, or one less.
+    /// The user changed the list: a favorite, a name, a password not kept any more, or one less.
     void serversChanged(const QList<openspeak::app::SavedServer>& servers);
 
 protected:
@@ -46,6 +48,8 @@ private:
     void updateHints();
     /// Puts the address of the chosen server into the fields.
     void choose(int row);
+    /// Nickname and password as used there the last time, if the server in the fields is known.
+    void fillIn();
     /// Empties the password if it was entered for another server than the one now chosen.
     void forgetPasswordOfOthers();
     void toggleFavorite();
@@ -55,6 +59,7 @@ private:
     QLineEdit* host_;
     QLineEdit* nickname_;
     QLineEdit* password_;
+    QCheckBox* remember_;
     /// The server the password was entered for.
     ServerAddress passwordFor_;
     QLabel* error_;

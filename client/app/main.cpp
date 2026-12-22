@@ -87,6 +87,20 @@ bool passToRunning(const QString& link) {
     return sent;
 }
 
+/// Brings back the window of an OpenSpeak that runs in the notification area only. True if there
+/// was one: whoever starts the program then wants that one, not a second.
+bool wakeRunning() {
+    QLocalSocket socket;
+    socket.connectToServer(linkServerName());
+    if (!socket.waitForConnected(1000))
+        return false;
+#ifdef Q_OS_WIN
+    AllowSetForegroundWindow(ASFW_ANY);
+#endif
+    socket.write("show\n");
+    return socket.waitForBytesWritten(2000) && socket.waitForReadyRead(2000) && socket.readAll().startsWith("shown");
+}
+
 /// Takes links from programs started later, see passToRunning.
 void receiveLinks(QLocalServer& server, openspeak::app::MainWindow& window) {
     server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -102,6 +116,13 @@ void receiveLinks(QLocalServer& server, openspeak::app::MainWindow& window) {
                 if (!socket->canReadLine())
                     return;
                 const auto link = QString::fromUtf8(socket->readLine(4096)).trimmed();
+                if (link == QStringLiteral("show")) {
+                    const bool closed = !window.isVisible();
+                    if (closed)
+                        window.bringToFront();
+                    socket->write(closed ? "shown\n" : "open already\n");
+                    return;
+                }
                 window.openLink(link);
             });
         }
@@ -125,7 +146,7 @@ int main(int argc, char** argv) {
     for (const auto& argument : QApplication::arguments().mid(1))
         if (argument.startsWith(QStringLiteral("openspeak:"), Qt::CaseInsensitive))
             link = argument;
-    if (!link.isEmpty() && passToRunning(link))
+    if (!link.isEmpty() ? passToRunning(link) : argc == 1 && wakeRunning())
         return 0;
     openspeak::app::startLogging();
     if (argc == 3 && std::strcmp(argv[1], "--test-crash") == 0)
@@ -139,12 +160,19 @@ int main(int argc, char** argv) {
                      QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
         QApplication::installTranslator(&qtTexts);
 
+    // The window decides: it may be closed while the program goes on, and other windows may
+    // still be open when it ends.
+    QApplication::setQuitOnLastWindowClosed(false);
     openspeak::app::MainWindow window;
+    QObject::connect(&window, &openspeak::app::MainWindow::quitRequested, &app, &QApplication::quit,
+                     Qt::QueuedConnection);
     window.show();
     QLocalServer links;
     receiveLinks(links, window);
     if (!link.isEmpty())
         QTimer::singleShot(0, &window, [&window, link] { window.openLink(link); });
+    else
+        QTimer::singleShot(0, &window, &openspeak::app::MainWindow::connectAtStart);
     openspeak::app::watchForHangs();
     window.askAboutCrashes(openspeak::app::newCrashReports(openspeak::app::logFolder()));
     const int result = QApplication::exec();

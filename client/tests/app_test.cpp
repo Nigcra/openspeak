@@ -83,6 +83,7 @@
 #include "app/meeting_window.hpp"
 #include "app/chat.hpp"
 #include "app/screen_window.hpp"
+#include "app/secrets.hpp"
 #include "app/server_page.hpp"
 #include "app/profile_store.hpp"
 #include "app/settings_dialog.hpp"
@@ -484,6 +485,115 @@ private Q_SLOTS:
         // A password typed after the address belongs to it.
         password->setText(QStringLiteral("neu"));
         QCOMPARE(page->password(), QStringLiteral("neu"));
+    }
+
+    void serversRememberTheLogin() {
+        {
+            Window w;
+            w.get<QCheckBox>("rememberPassword")->click();
+            w.login(port_, QStringLiteral("anna"));
+            QTRY_COMPARE_WITH_TIMEOUT(w.connection().state(), Connection::State::Online, 10000);
+            const auto lobby = w.connection().self()->channelId;
+            const auto& channels = w.connection().server().channels;
+            const auto talk = std::ranges::find_if(channels, [](const auto& c) { return c.second.name == "Talk"; });
+            QVERIFY(talk != channels.end() && talk->first != lobby);
+            w.connection().join(talk->first);
+            QTRY_COMPARE(w.connection().self()->channelId, talk->first);
+            QTRY_VERIFY(w.settings().servers.first().channel == talk->first);
+        }
+        if (!canProtect())
+            QSKIP("passwords are kept on Windows only");
+        const auto saved = Settings::load().servers.first();
+        QCOMPARE(saved.nickname, QStringLiteral("anna"));
+        QVERIFY(!saved.password.isEmpty() && !saved.password.contains("pw"));
+        QCOMPARE(unprotect(saved.password), QByteArray{"pw"});
+        // Another name used elsewhere does not matter.
+        auto settings = Settings::load();
+        settings.nickname = QStringLiteral("somebody");
+        settings.save();
+        {
+            Window w;
+            QCOMPARE(w.get<QLineEdit>("nickname")->text(), QStringLiteral("anna"));
+            QCOMPARE(w.get<QLineEdit>("password")->text(), QStringLiteral("pw"));
+            // Not without being asked to.
+            w.connectAtStart();
+            QCOMPARE(w.connection().state(), Connection::State::Offline);
+        }
+        settings.connectAtStart = true;
+        settings.save();
+        {
+            Window w;
+            w.connectAtStart();
+            QTRY_COMPARE_WITH_TIMEOUT(w.connection().state(), Connection::State::Online, 10000);
+            QTRY_VERIFY(w.connection().self() && w.connection().self()->channelId == *saved.channel);
+            w.connection().close();
+            // Another server gets neither the password nor the wish to keep one.
+            auto* page = w.findChild<ConnectPage*>();
+            page->setServer({QStringLiteral("other.example"), true, {}});
+            QVERIFY(page->password().isEmpty());
+            QVERIFY(!page->rememberPassword());
+            page->setServer(saved.address);
+            QCOMPARE(page->password(), QStringLiteral("pw"));
+            picture(w, QStringLiteral("connect-remembered"));
+            // Forgotten at once.
+            w.get<QCheckBox>("rememberPassword")->click();
+            QVERIFY(Settings::load().servers.first().password.isEmpty());
+        }
+    }
+
+    void closingQuitsOrKeepsRunning() {
+        Window w;
+        QSignalSpy quits{&w, &MainWindow::quitRequested};
+        w.login(port_, QStringLiteral("anna"));
+        QTRY_COMPARE_WITH_TIMEOUT(w.connection().state(), Connection::State::Online, 10000);
+        QTimer::singleShot(0, &w, [&] {
+            auto* dialog = qobject_cast<SettingsDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto* closing = dialog->findChild<QComboBox*>(QStringLiteral("closing"));
+            QCOMPARE(closing->currentData().toBool(), false);
+            closing->setCurrentIndex(1);
+            dialog->findChild<QTabWidget*>(QStringLiteral("pages"))->setCurrentIndex(2);
+            picture(*dialog, QStringLiteral("settings-closing"));
+            dialog->accept();
+        });
+        Q_EMIT w.findChild<ServerPage*>()->settingsRequested();
+        QVERIFY(Settings::load().closeToTray);
+        QVERIFY(!w.close());
+        QVERIFY(!w.isVisible());
+        QCOMPARE(quits.count(), 0);
+        QCOMPARE(w.connection().state(), Connection::State::Online);
+
+        const auto action = [&](const char* name) {
+            return w.tray().menu().findChild<QAction*>(QLatin1StringView{name});
+        };
+        QVERIFY(action("trayMuted")->isEnabled());
+        action("trayMuted")->trigger();
+        QVERIFY(w.connection().muted());
+        QVERIFY(action("trayMuted")->isChecked());
+        QVERIFY(w.tray().toolTip().contains(QStringLiteral("Testserver")));
+        action("trayDeafened")->trigger();
+        QVERIFY(w.connection().deafened());
+        action("trayMuted")->trigger();
+        QVERIFY(!w.connection().muted() && !w.connection().deafened());
+        QVERIFY(!action("trayMuted")->isChecked() && !action("trayDeafened")->isChecked());
+
+        action("trayOpen")->trigger();
+        QVERIFY(w.isVisible());
+        w.close();
+        action("trayQuit")->trigger();
+        QCOMPARE(quits.count(), 1);
+        // What ends the program closes all windows, which must work now.
+        w.bringToFront();
+        QVERIFY(w.close());
+        QCOMPARE(quits.count(), 1);
+    }
+
+    void closingQuitsByDefault() {
+        Window w;
+        QVERIFY(!w.settings().closeToTray);
+        QSignalSpy quits{&w, &MainWindow::quitRequested};
+        QVERIFY(w.close());
+        QCOMPARE(quits.count(), 1);
     }
 
     void mistakesAreExplained() {
@@ -1126,7 +1236,7 @@ private Q_SLOTS:
         w.installOnQuit();
         QVERIFY(started.isEmpty());
         w.get<QPushButton>("updateOnQuit")->click();
-        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("when you close")));
+        QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("when you quit")));
         QVERIFY(!w.get<QPushButton>("updateOnQuit")->isVisible());
         w.installOnQuit();
         QVERIFY(started.endsWith(QStringLiteral("OpenSpeak-Setup-9.0.0.exe")));

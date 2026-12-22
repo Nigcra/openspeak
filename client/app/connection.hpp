@@ -70,9 +70,10 @@ public:
     explicit Connection(Audio& audio, QObject* parent = nullptr);
     ~Connection() override;
 
-    /// `password` is the server's, if it has one. The server recognizes us by `profile`.
+    /// `password` is the server's, if it has one. The server recognizes us by `profile`. Goes to
+    /// `channel` if that is still there.
     void open(const ServerAddress& server, const QString& nickname, const QString& password,
-              const Profile& profile);
+              const Profile& profile, std::optional<std::uint32_t> channel = std::nullopt);
     void close();
     /// After certificateUnknown(): trusts the certificate with this key from now on, and connects
     /// again as before.
@@ -235,6 +236,8 @@ Q_SIGNALS:
     void userJoined(const openspeak::User& user);
     void userLeft(const openspeak::User& user);
     void userMoved(const openspeak::User& user, std::uint32_t fromChannel);
+    /// We are now in a channel that we went to ourselves, instead of being moved there.
+    void channelChosen(std::uint32_t channelId);
     void messageReceived(const openspeak::TextMessage& message);
     /// Includes our own.
     void fileOffered(const openspeak::FileOffer& offer);
@@ -297,6 +300,7 @@ private:
     bool voiceReady_ = false;
     ServerState server_;
     std::optional<std::uint32_t> wantedChannel_;
+    std::optional<std::uint32_t> chosenChannel_;  ///< By join(), until we are there.
     bool muted_ = false;
     bool deafened_ = false;
     bool away_ = false;

@@ -10,11 +10,7 @@
 
 #include <algorithm>
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <dpapi.h>
-#endif
-
+#include "app/secrets.hpp"
 #include "core/log.hpp"
 
 namespace openspeak::app {
@@ -22,35 +18,6 @@ namespace {
 
 /// lupdate files texts outside of classes under the namespace.
 QString tr(const char* text) { return QCoreApplication::translate("openspeak::app", text); }
-
-QByteArray protect(const QByteArray& plain) {
-#ifdef Q_OS_WIN
-    DATA_BLOB in{static_cast<DWORD>(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.data()))};
-    DATA_BLOB out{};
-    if (!CryptProtectData(&in, L"OpenSpeak profile", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
-        return {};
-    QByteArray sealed{reinterpret_cast<const char*>(out.pbData), static_cast<qsizetype>(out.cbData)};
-    LocalFree(out.pbData);
-    return sealed;
-#else
-    return plain;
-#endif
-}
-
-QByteArray unprotect(const QByteArray& sealed) {
-#ifdef Q_OS_WIN
-    DATA_BLOB in{static_cast<DWORD>(sealed.size()), reinterpret_cast<BYTE*>(const_cast<char*>(sealed.data()))};
-    DATA_BLOB out{};
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
-        return {};
-    QByteArray plain{reinterpret_cast<const char*>(out.pbData), static_cast<qsizetype>(out.cbData)};
-    SecureZeroMemory(out.pbData, out.cbData);
-    LocalFree(out.pbData);
-    return plain;
-#else
-    return sealed;
-#endif
-}
 
 QString defaultName() {
     const auto user = qEnvironmentVariable("USERNAME", qEnvironmentVariable("USER"));

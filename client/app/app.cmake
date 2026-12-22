@@ -21,12 +21,14 @@ add_library(openspeak_ui STATIC
     app/screen_capture.cpp app/screen_capture.hpp
     app/sound_capture.hpp
     app/screen_window.cpp app/screen_window.hpp
+    app/secrets.cpp app/secrets.hpp
     app/server_page.cpp app/server_page.hpp
     app/settings.cpp app/settings.hpp
     app/settings_dialog.cpp app/settings_dialog.hpp
     app/share_dialog.cpp app/share_dialog.hpp
     app/sounds.cpp app/sounds.hpp
     app/theme.cpp app/theme.hpp
+    app/tray.cpp app/tray.hpp
     app/updates.cpp app/updates.hpp
     app/video_view.cpp app/video_view.hpp)
 target_link_libraries(openspeak_ui PUBLIC openspeak_core Qt6::Network Qt6::Svg Qt6::Widgets

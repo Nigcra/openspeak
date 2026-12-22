@@ -315,6 +315,21 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     reconnect->setEnabled(false);
     hearingForm->addRow(reconnect);
 
+    closing_ = new QComboBox;
+    closing_->setObjectName("closing");
+    closing_->addItem(tr("Quits OpenSpeak"), false);
+    closing_->addItem(tr("Keeps OpenSpeak running in the notification area"), true);
+    closing_->setCurrentIndex(settings.closeToTray ? 1 : 0);
+    closing_->setToolTip(tr("When it keeps running, you stay connected and hear the others. A click on the icon next to "
+                            "the clock opens the window again, a right click quits."));
+    connect(closing_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
+    connectAtStart_ = check(tr("Connect to the last server when OpenSpeak starts"), settings.connectAtStart);
+    connectAtStart_->setObjectName("connectAtStart");
+    auto* startAndEnd = new QGroupBox{tr("Starting and closing")};
+    auto* startForm = new QFormLayout{startAndEnd};
+    startForm->addRow(tr("Closing the window"), closing_);
+    startForm->addRow(connectAtStart_);
+
     awayMinutes_ = new QSpinBox;
     awayMinutes_->setRange(0, 240);
     awayMinutes_->setSuffix(tr(" min"));
@@ -391,7 +406,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     checkUpdates_->setChecked(settings.checkUpdates);
     checkUpdates_->setToolTip(tr("Asks GitHub once a day whether there is a new version. Nothing else is sent."));
     connect(checkUpdates_, &QCheckBox::toggled, this, &SettingsDialog::collect);
-    installUpdates_ = new QCheckBox{tr("Install updates when OpenSpeak is closed, without asking")};
+    installUpdates_ = new QCheckBox{tr("Install updates when you quit OpenSpeak, without asking")};
     installUpdates_->setObjectName("installUpdates");
     installUpdates_->setChecked(settings.installUpdates);
     installUpdates_->setToolTip(tr("New versions are downloaded in the background either way."));
@@ -475,7 +490,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     tabs->setObjectName("pages");
     tabs->addTab(page({devices, transmit, processing, hearing}), tr("Voice"));
     tabs->addTab(page({keys, sounds}), tr("Keys and sounds"));
-    tabs->addTab(page({view, away, files, screens}), tr("Window"));
+    tabs->addTab(page({view, startAndEnd, away, files, screens}), tr("Window"));
     tabs->addTab(page({profile, updates}), tr("Profile and updates"));
     auto* layout = new QVBoxLayout{this};
     layout->addWidget(tabs, 1);
@@ -515,6 +530,8 @@ void SettingsDialog::collect() {
     settings_.textPercent = textSize_->currentData().toInt();
     settings_.processing = {echo_->isChecked(), noise_->isChecked(), gain_->isChecked()};
     settings_.slots = slots_->currentData().toInt();
+    settings_.closeToTray = closing_->currentData().toBool();
+    settings_.connectAtStart = connectAtStart_->isChecked();
     settings_.awayMinutes = awayMinutes_->value();
     settings_.uploads = uploads_->value();
     settings_.downloads = downloads_->value();

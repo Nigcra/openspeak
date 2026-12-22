@@ -1,5 +1,6 @@
 #include "app/connect_page.hpp"
 
+#include <QCheckBox>
 #include <QEvent>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -14,6 +15,7 @@
 #include <algorithm>
 
 #include "app/icons.hpp"
+#include "app/secrets.hpp"
 
 namespace openspeak::app {
 
@@ -35,6 +37,11 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     password_->setEchoMode(QLineEdit::Password);
     password_->setObjectName("password");
 
+    remember_ = new QCheckBox{tr("&Remember password")};
+    remember_->setObjectName("rememberPassword");
+    remember_->setToolTip(tr("Kept on this computer once you are connected, encrypted for your Windows account."));
+    remember_->setVisible(canProtect());
+
     form_ = new QWidget;
     auto* form = new QFormLayout{form_};
     form->setContentsMargins({});
@@ -42,6 +49,10 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     form->addRow(tr("&Address"), host_);
     form->addRow(tr("&Nickname"), nickname_);
     form->addRow(tr("&Password"), password_);
+    if (canProtect())
+        form->addRow(QString{}, remember_);
+    else
+        remember_->setParent(this);
 
     error_ = new QLabel;
     error_->setObjectName("error");
@@ -113,6 +124,17 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
         encrypted_ = true;
         fingerprint_.clear();
         forgetPasswordOfOthers();
+        fillIn();
+    });
+    connect(remember_, &QCheckBox::clicked, this, [this](bool checked) {
+        bool changed = false;
+        for (auto& saved : servers_)
+            if (!checked && !saved.password.isEmpty() && saved.address.sameServer(server())) {
+                saved.password.clear();
+                changed = true;
+            }
+        if (changed)
+            Q_EMIT serversChanged(servers_);
     });
     // A password belongs to the server it was entered for, and never goes to another.
     connect(password_, &QLineEdit::textChanged, this, [this] { passwordFor_ = server(); });
@@ -129,6 +151,7 @@ ConnectPage::ConnectPage(const Settings& settings, QWidget* parent)
     setServers(settings.servers);
     setConnecting(false);
     updateHints();
+    fillIn();
     (host_->text().isEmpty() ? host_ : nickname_->text().isEmpty() ? nickname_ : password_)->setFocus();
 }
 
@@ -145,6 +168,7 @@ ServerAddress ConnectPage::server() const {
 }
 QString ConnectPage::nickname() const { return nickname_->text().trimmed(); }
 QString ConnectPage::password() const { return password_->text(); }
+bool ConnectPage::rememberPassword() const { return canProtect() && remember_->isChecked(); }
 
 void ConnectPage::setServers(const QList<SavedServer>& servers) {
     servers_ = servers;
@@ -169,11 +193,30 @@ void ConnectPage::setServer(const ServerAddress& address) {
     encrypted_ = address.encrypted;
     fingerprint_ = address.fingerprint;
     forgetPasswordOfOthers();
+    fillIn();
+}
+
+void ConnectPage::fillIn() {
+    const auto known = std::ranges::find_if(
+        servers_, [this](const SavedServer& s) { return s.address.sameServer(server()); });
+    if (known == servers_.end())
+        return;
+    if (!known->nickname.isEmpty())
+        nickname_->setText(known->nickname);
+    // What was typed for this server counts more than what is kept.
+    if (!password_->text().isEmpty() || known->password.isEmpty())
+        return;
+    if (const auto password = QString::fromUtf8(unprotect(known->password)); !password.isEmpty()) {
+        password_->setText(password);
+        remember_->setChecked(true);
+    }
 }
 
 void ConnectPage::forgetPasswordOfOthers() {
-    if (!password_->text().isEmpty() && !server().sameServer(passwordFor_))
+    if (!password_->text().isEmpty() && !server().sameServer(passwordFor_)) {
         password_->clear();
+        remember_->setChecked(false);
+    }
 }
 
 void ConnectPage::choose(int row) {

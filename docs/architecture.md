@@ -146,6 +146,11 @@ mute state and volumes. It gives up if the server refuses the client, for exampl
 a wrong password. `Audio` opens the microphone only while something needs it: a connection or
 the level meter in the settings.
 
+Passwords of servers are kept only if the user wants that, and only on Windows, where
+`app/secrets.cpp` encrypts them for the Windows account like the secret of the profile. Closing the
+main window emits `quitRequested()` or, if set, hides it and leaves `Tray`; a second start of the
+program then shows the first one again.
+
 `tests/app_test.cpp` operates the real windows against a real server without showing them.
 
 ## Latency

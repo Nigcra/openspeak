@@ -19,6 +19,7 @@
 #include "app/sound_capture.hpp"
 #include "app/settings.hpp"
 #include "app/sounds.hpp"
+#include "app/tray.hpp"
 #include "app/updates.hpp"
 #include "core/profile.hpp"
 
@@ -78,6 +79,18 @@ public:
     /// Joins the server of an "openspeak://" link, asking first unless it is one we know and
     /// nothing else is connected. Returns whether it connects.
     bool openLink(const QString& link);
+    /// At the start of the program: connects to the server used last, if the user wants that.
+    void connectAtStart();
+    /// Shows the window again, whether it is minimized or closed while the program goes on.
+    void bringToFront();
+    Tray& tray() { return tray_; }
+
+Q_SIGNALS:
+    /// The program shall end: the window was closed for good, or an installer replaces it.
+    void quitRequested();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     void offerUpdate(const Release& release, bool asked);
@@ -88,6 +101,7 @@ private:
     enum class UpdateStep { Hidden, Offered, Downloading, Ready, Failed };
     void showUpdate(UpdateStep step, const QString& reason = {});
 
+    void quit();
     void connectToServer();
     /// Asks once whether to trust a certificate the server made for itself.
     void askToTrust(const QString& fingerprint);
@@ -117,6 +131,8 @@ private:
     Connection connection_;
     Sounds sounds_;
     AwayDetector away_;
+    Tray tray_;
+    bool quitting_ = false;  ///< Closing the window must not be refused any more.
     QFont font_;  ///< Of the system, which the chosen text size is a share of.
     bool wasOnline_ = false;
     ScreenCapture capture_;

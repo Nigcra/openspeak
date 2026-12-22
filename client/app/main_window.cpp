@@ -1,6 +1,7 @@
 #include "app/main_window.hpp"
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QDesktopServices>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -24,6 +25,7 @@
 #include "app/meeting_window.hpp"
 #include "app/profile_store.hpp"
 #include "app/screen_window.hpp"
+#include "app/secrets.hpp"
 #include "app/server_page.hpp"
 #include "app/settings_dialog.hpp"
 #include "app/share_dialog.hpp"
@@ -50,6 +52,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       audio_{useDevices},
       connection_{audio_},
       sounds_{audio_, connection_},
+      tray_{connection_},
       font_{QApplication::font()},
       capture_{connection_.screen()},
       soundCapture_{connection_.screenSound()},
@@ -62,7 +65,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       updateText_{new QLabel},
       updateProgress_{new QProgressBar},
       updateNow_{new QPushButton},
-      updateOnQuit_{new QPushButton{tr("Install when closing")}},
+      updateOnQuit_{new QPushButton{tr("Install when quitting")}},
       updateNotes_{new QPushButton{tr("What is new?")}},
       updateLater_{new QPushButton},
       updateSkip_{new QPushButton{tr("Skip this version")}} {
@@ -298,7 +301,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         }
         showUpdate(UpdateStep::Hidden);
     });
-    install_ = [](const QString& path, bool restart) {
+    install_ = [this](const QString& path, bool restart) {
         // The installer remembers whether it was for everybody and asks for the rights it needs,
         // and closes what is still running. Started on quitting, it shows nothing.
         QStringList arguments{restart ? QStringLiteral("/SILENT") : QStringLiteral("/VERYSILENT"),
@@ -309,10 +312,31 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         if (!QProcess::startDetached(path, arguments))
             return false;
         if (restart)
-            QTimer::singleShot(0, qApp, &QApplication::quit);
+            quit();
         return true;
     };
     connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::installOnQuit);
+    // Windows shuts down or an installer wants the program gone: closing must work then.
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this] { quitting_ = true; }, Qt::DirectConnection);
+    connect(&tray_, &Tray::openRequested, this, &MainWindow::bringToFront);
+    connect(&tray_, &Tray::quitRequested, this, &MainWindow::quit);
+    connect(&connection_, &Connection::closed, this, [this](const QString& reason) {
+        if (!reason.isEmpty() && !isVisible())
+            tray_.tell(reason);
+    });
+    connect(&connection_, &Connection::channelChosen, this, [this](std::uint32_t id) {
+        const auto& channels = connection_.server().channels;
+        const auto channel = channels.find(id);
+        auto* saved = settings_.saved(settings_.server);
+        // A temporary one is gone the next time.
+        if (!saved || saved->channel == id || channel == channels.end() || channel->second.temporary)
+            return;
+        saved->channel = id;
+        settings_.save();
+        connectPage_->setServers(settings_.servers);
+    });
+    if (useDevices_)
+        tray_.show();
     applySettings(settings_);
     showState();
 }
@@ -342,10 +366,7 @@ void MainWindow::askAboutCrashes(const QStringList& reports) {
 
 bool MainWindow::openLink(const QString& link) {
     log::info("link opened: " + link.toStdString());
-    if (isMinimized())
-        showNormal();
-    raise();
-    activateWindow();
+    bringToFront();
     const auto address = serverOfLink(link, settings_.servers);
     if (!address) {
         showPlain(this, QMessageBox::Warning, tr("Link"), tr("This link does not lead to a server:\n%1").arg(link),
@@ -463,6 +484,38 @@ void MainWindow::askAboutKnownServer(const QString& serverId, const QStringList&
     }
 }
 
+void MainWindow::closeEvent(QCloseEvent* event) {
+    // Without a place for the icon, there would be no way back.
+    if (!quitting_ && settings_.closeToTray && (!useDevices_ || QSystemTrayIcon::isSystemTrayAvailable())) {
+        event->ignore();
+        hide();
+        return;
+    }
+    event->accept();
+    if (!quitting_)
+        quit();
+}
+
+void MainWindow::quit() {
+    quitting_ = true;
+    Q_EMIT quitRequested();
+}
+
+void MainWindow::bringToFront() {
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+    show();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::connectAtStart() {
+    if (!settings_.connectAtStart || !settings_.saved(settings_.server) || connectPage_->nickname().isEmpty() ||
+        connection_.state() != Connection::State::Offline)
+        return;
+    log::info("connecting to the last server, as set");
+    connectToServer();
+}
+
 void MainWindow::connectToServer() {
     settings_.server = connectPage_->server();
     settings_.nickname = connectPage_->nickname();
@@ -470,7 +523,9 @@ void MainWindow::connectToServer() {
     serverPage_->clear();
     if (!profile_)
         profile_ = ensureProfile(this);
-    connection_.open(settings_.server, settings_.nickname, connectPage_->password(), *profile_);
+    const auto* saved = settings_.saved(settings_.server);
+    connection_.open(settings_.server, settings_.nickname, connectPage_->password(), *profile_,
+                     saved ? saved->channel : std::nullopt);
 }
 
 void MainWindow::askWhatToShare() {
@@ -871,7 +926,7 @@ void MainWindow::showUpdate(UpdateStep step, const QString& reason) {
         updateProgress_->setRange(0, 0);
         break;
     case UpdateStep::Ready:
-        updateText_->setText(installOnQuit_ ? tr("OpenSpeak %1 is installed when you close OpenSpeak.").arg(version)
+        updateText_->setText(installOnQuit_ ? tr("OpenSpeak %1 is installed when you quit OpenSpeak.").arg(version)
                                             : tr("OpenSpeak %1 is ready to be installed. You have %2.")
                                                   .arg(version, QStringLiteral(OPENSPEAK_VERSION)));
         updateNow_->setText(tr("Install now"));
@@ -888,6 +943,12 @@ void MainWindow::showState() {
     // A server that worked goes to the top of the list.
     if (state == Connection::State::Online && !std::exchange(wasOnline_, true)) {
         settings_.remember(settings_.server);
+        if (auto* saved = settings_.saved(settings_.server)) {
+            saved->nickname = settings_.nickname;
+            const auto password = connectPage_->password();
+            saved->password = connectPage_->rememberPassword() && !password.isEmpty() ? protect(password.toUtf8())
+                                                                                      : QByteArray{};
+        }
         settings_.nameServer(settings_.server, QString::fromStdString(connection_.server().serverName));
         settings_.save();
         connectPage_->setServers(settings_.servers);

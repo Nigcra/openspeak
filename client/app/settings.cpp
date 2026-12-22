@@ -187,6 +187,8 @@ Settings Settings::load() {
     s.checkUpdates = flag("updates/check", true);
     s.installUpdates = flag("updates/install", false);
     s.skippedVersion = text("updates/skipped", QString{});
+    s.closeToTray = flag("window/closeToTray", false);
+    s.connectAtStart = flag("server/connectAtStart", false);
     s.muteCode = number("keys/muteCode", 0, 0, 0xffff);
     s.muteName = text("keys/muteName");
     s.deafenCode = number("keys/deafenCode", 0, 0, 0xffff);
@@ -219,6 +221,10 @@ Settings Settings::load() {
         server.address.encrypted = reader.value(QStringLiteral("encrypted"), true).toBool();
         server.favorite = reader.value(QStringLiteral("favorite"), false).toBool();
         server.serverName = reader.value(QStringLiteral("serverName")).toString();
+        server.nickname = reader.value(QStringLiteral("nickname")).toString();
+        if (const auto channel = reader.value(QStringLiteral("channel")); channel.isValid())
+            server.channel = channel.toUInt();
+        server.password = QByteArray::fromBase64(reader.value(QStringLiteral("password")).toByteArray());
         if (!server.address.host.isEmpty())
             s.servers.append(server);
     }
@@ -259,6 +265,8 @@ void Settings::save() const {
     set("updates/check", checkUpdates);
     set("updates/install", installUpdates);
     set("updates/skipped", skippedVersion);
+    set("window/closeToTray", closeToTray);
+    set("server/connectAtStart", connectAtStart);
     set("keys/muteCode", muteCode);
     set("keys/muteName", muteName);
     set("keys/deafenCode", deafenCode);
@@ -290,20 +298,28 @@ void Settings::save() const {
         store.setValue(QStringLiteral("encrypted"), servers[i].address.encrypted);
         store.setValue(QStringLiteral("favorite"), servers[i].favorite);
         store.setValue(QStringLiteral("serverName"), servers[i].serverName);
+        store.setValue(QStringLiteral("nickname"), servers[i].nickname);
+        if (servers[i].channel)
+            store.setValue(QStringLiteral("channel"), *servers[i].channel);
+        if (!servers[i].password.isEmpty())
+            store.setValue(QStringLiteral("password"), servers[i].password.toBase64());
     }
     store.endArray();
 }
 
-bool Settings::nameServer(const ServerAddress& address, const QString& serverName) {
+SavedServer* Settings::saved(const ServerAddress& address) {
     const auto host = address.host.trimmed();
-    if (serverName.isEmpty())
+    const auto found = std::ranges::find_if(
+        servers, [&](const SavedServer& s) { return s.address.host.compare(host, Qt::CaseInsensitive) == 0; });
+    return found == servers.end() ? nullptr : &*found;
+}
+
+bool Settings::nameServer(const ServerAddress& address, const QString& serverName) {
+    auto* entry = saved(address);
+    if (serverName.isEmpty() || !entry || entry->serverName == serverName)
         return false;
-    for (auto& server : servers)
-        if (server.address.host.compare(host, Qt::CaseInsensitive) == 0 && server.serverName != serverName) {
-            server.serverName = serverName;
-            return true;
-        }
-    return false;
+    entry->serverName = serverName;
+    return true;
 }
 
 void Settings::remember(const ServerAddress& address) {

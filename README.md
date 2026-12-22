@@ -73,6 +73,10 @@ And also:
   fingerprint
 - a list of recent and favorite servers, and links like `openspeak://voice.example.org#<key>` that
   join a server with one click
+- name, channel and, if you like, the password remembered for every server, and connecting to the
+  last one at the start
+- an icon in the notification area; the settings decide whether closing the window quits OpenSpeak
+  or leaves it running there
 - keys for muting the microphone and the sound in every program, and sounds for coming, going and
   messages
 - whoever leaves the computer alone for a while is shown as away, moved to the AFK channel, and back

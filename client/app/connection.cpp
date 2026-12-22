@@ -124,6 +124,8 @@ struct Connection::Listener : SessionListener {
             if (self)
                 c.wantedChannel_ = user.channelId;
             Q_EMIT c.userMoved(user, before.channelId);
+            if (self && std::exchange(c.chosenChannel_, std::nullopt) == user.channelId)
+                Q_EMIT c.channelChosen(user.channelId);
         });
     }
     void onPong(double milliseconds) override {
@@ -220,7 +222,8 @@ Connection::~Connection() {
 }
 
 void Connection::open(const ServerAddress& server, const QString& nickname,
-                      const QString& password, const Profile& profile) {
+                      const QString& password, const Profile& profile,
+                      std::optional<std::uint32_t> channel) {
     stop();
     address_ = server;
     // A link brings the key of the certificate the server made for itself, which counts for a
@@ -233,7 +236,8 @@ void Connection::open(const ServerAddress& server, const QString& nickname,
     config_.password = password.toStdString();
     config_.profile = profile;
     config_.trustedKey = trustedCertificate(server).toStdString();
-    wantedChannel_.reset();
+    wantedChannel_ = channel;
+    chosenChannel_.reset();
     attempts_ = 0;
     audioUse_.emplace(audio_);
     const auto& trusted = config_.trustedKey;
@@ -287,6 +291,7 @@ const User* Connection::self() const {
 
 void Connection::join(std::uint32_t channelId) {
     wantedChannel_ = channelId;
+    chosenChannel_ = channelId;
     if (session_)
         session_->join(channelId);
 }
