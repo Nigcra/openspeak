@@ -1332,6 +1332,20 @@ private Q_SLOTS:
         QVERIFY(QFileInfo{folder.filePath(QStringLiteral("vier.bin"))}.size() == content.size());
         a.connection().setTransferLimits(3, 3);
 
+        // Whoever never connects does not keep the place of others, on either side.
+        const auto lastOf = [](Window& w) { return w.connection().transfers().back(); };
+        offers.clear();
+        a.findChild<Chat*>()->sendFiles({source});
+        QTRY_COMPARE(offers.size(), 1u);
+        a.connection().setConnectTimeout(std::chrono::milliseconds{0});
+        const auto sent = a.connection().transfers().size();
+        b.connection().acceptFile(offers[0], folder.filePath(QStringLiteral("nie.bin")));
+        QTRY_COMPARE(a.connection().transfers().size(), sent + 1);
+        QTRY_VERIFY(lastOf(a).status == Transfer::Status::Failed);
+        QTRY_VERIFY(lastOf(b).status == Transfer::Status::Failed);
+        a.connection().setConnectTimeout(std::chrono::seconds{60});
+        a.connection().clearTransfers();
+
         // The same thing saved twice comes twice, one after the other.
         offers.clear();
         a.findChild<Chat*>()->sendFiles({source});
@@ -1359,10 +1373,26 @@ private Q_SLOTS:
         QVERIFY(b.connection().transfers().back().status == Transfer::Status::Cancelled);
         QVERIFY(!QFileInfo::exists(folder.filePath(QStringLiteral("doch nicht.bin.part"))));
 
-        // An offer that is taken back cannot be accepted any more.
+        // Accepted by somebody who leaves at once, it ends as well.
+        a.connection().clearTransfers();
         offered = 0;
-        a.findChild<Chat*>()->sendFiles({source});
+        {
+            Window c;
+            c.login(port_, QStringLiteral("Clara"));
+            QTRY_VERIFY(c.connection().filesSupported());
+            std::uint32_t theirs = 0;
+            connect(&c.connection(), &Connection::fileOffered, this, [&](const FileOffer& offer) { theirs = offer.offerId; });
+            a.findChild<Chat*>()->sendFiles({source});
+            QTRY_VERIFY(theirs);
+            c.connection().acceptFile(theirs, folder.filePath(QStringLiteral("weg.bin")));
+            c.connection().close();
+            QTRY_COMPARE(a.connection().transfers().size(), 1u);
+            QTRY_VERIFY(a.connection().transfers()[0].status == Transfer::Status::Failed);
+        }
+
+        // An offer that is taken back cannot be accepted any more.
         QTRY_VERIFY(offered);
+        QVERIFY(b.connection().offer(offered));
         a.connection().close();
         QTRY_VERIFY(!b.connection().offer(offered));
     }
@@ -1499,6 +1529,7 @@ private Q_SLOTS:
         w.installOnQuit();
         QCOMPARE(installers, 1);
 
+
         // Changed while it waited, it is not started, and fetched again when asked for.
         {
             QFile changed{started};
@@ -1521,6 +1552,19 @@ private Q_SLOTS:
         w.get<QPushButton>("updateNow")->click();
         QVERIFY(w.get<QLabel>("updateText")->text().contains(QStringLiteral("could not be installed")));
         QVERIFY(bar->isVisible());
+
+        // Nor is one started when Windows shuts down, which would end it halfway.
+        w.setInstaller([&](const QString&, bool) {
+            ++installers;
+            return true;
+        });
+        w.get<QPushButton>("updateOnQuit")->click();
+        QSessionManager* none = nullptr;
+        void* arguments[] = {nullptr, static_cast<void*>(none)};
+        const auto shutdown = QMetaMethod::fromSignal(&QGuiApplication::commitDataRequest);
+        qApp->qt_metacall(QMetaObject::InvokeMetaMethod, shutdown.methodIndex(), arguments);
+        w.installOnQuit();
+        QCOMPARE(installers, 2);
     }
 
     void serversAskForUpdates() {

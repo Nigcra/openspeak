@@ -10,11 +10,13 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <memory>
 #include <string>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+// After windows.h, which it needs.
+#include <shellapi.h>
 #endif
 
 #include "app/log_file.hpp"
@@ -47,10 +49,32 @@ int printVersion() {
     return missing ? 1 : 0;
 }
 
-/// For the test of crash reports: breaks down the way named.
-int crashOnPurpose(const char* how) {
-    openspeak::log::info(std::string{"crashing on purpose: "} + how);
-    if (std::strcmp(how, "abort") == 0)
+/// What the program was started with, without its own name.
+QStringList givenArguments(int argc, char** argv) {
+    QStringList given;
+#ifdef Q_OS_WIN
+    int count = 0;
+    if (auto** all = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 1; i < count; ++i)
+            given << QString::fromWCharArray(all[i]);
+        LocalFree(all);
+    }
+    (void)argc, (void)argv;
+#else
+    for (int i = 1; i < argc; ++i)
+        given << QString::fromLocal8Bit(argv[i]);
+#endif
+    return given;
+}
+
+/// For the test of crash reports: breaks down the way named, with something on the stack that the
+/// report must not contain.
+int crashOnPurpose(const QString& how) {
+    openspeak::log::info("crashing on purpose: " + how.toStdString());
+    volatile unsigned char secret[32];
+    for (unsigned char i = 0; i < 32; ++i)
+        secret[i] = static_cast<unsigned char>(0xa5 ^ i * 7);
+    if (secret[0] == 0xa5 && how == QStringLiteral("abort"))
         std::abort();
     *static_cast<volatile int*>(nullptr) = 1;
     return 0;
@@ -135,22 +159,26 @@ int main(int argc, char** argv) {
     QApplication::setOrganizationName(QStringLiteral("OpenSpeak"));
     QApplication::setApplicationName(QStringLiteral("OpenSpeak"));
     applyScale();
-    QApplication app{argc, argv};
+    // Whoever makes a link decides about more than one argument. Qt must not see any: some make it
+    // load parts of the program from other folders.
+    const auto given = givenArguments(argc, argv);
+    int own = 1;
+    QApplication app{own, argv};
     QApplication::setApplicationVersion(QStringLiteral(OPENSPEAK_VERSION));
     QApplication::setWindowIcon(QIcon{QStringLiteral(":/icons/openspeak.svg")});
-    if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
+    if (given == QStringList{QStringLiteral("--version")})
         return printVersion();
     // Windows starts "openspeak.exe <link>" for a link like openspeak://voice.example.org. If
     // OpenSpeak runs already, that one joins; before logging, whose file a new start replaces.
     QString link;
-    for (const auto& argument : QApplication::arguments().mid(1))
-        if (argument.startsWith(QStringLiteral("openspeak:"), Qt::CaseInsensitive))
-            link = argument;
-    if (!link.isEmpty() ? passToRunning(link) : argc == 1 && wakeRunning())
+    if (given.size() == 1 && given[0].startsWith(QStringLiteral("openspeak:"), Qt::CaseInsensitive))
+        link = given[0];
+    if (!link.isEmpty() ? passToRunning(link) : given.isEmpty() && wakeRunning())
         return 0;
     openspeak::app::startLogging();
-    if (argc == 3 && std::strcmp(argv[1], "--test-crash") == 0)
-        return crashOnPurpose(argv[2]);
+    if (given.size() == 2 && given[0] == QStringLiteral("--test-crash"))
+        return crashOnPurpose(given[1]);
+    openspeak::app::removeUnfilteredReports(openspeak::app::logFolder());
 
     QTranslator texts, qtTexts;
     if (texts.load(QLocale{}, QStringLiteral("openspeak"), QStringLiteral("_"), QStringLiteral(":/i18n")))
@@ -163,18 +191,19 @@ int main(int argc, char** argv) {
     // The window decides: it may be closed while the program goes on, and other windows may
     // still be open when it ends.
     QApplication::setQuitOnLastWindowClosed(false);
-    openspeak::app::MainWindow window;
-    QObject::connect(&window, &openspeak::app::MainWindow::quitRequested, &app, &QApplication::quit,
+    // Not on the stack, which goes into crash reports: it knows the secret of the profile.
+    const auto window = std::make_unique<openspeak::app::MainWindow>();
+    QObject::connect(window.get(), &openspeak::app::MainWindow::quitRequested, &app, &QApplication::quit,
                      Qt::QueuedConnection);
-    window.show();
+    window->show();
     QLocalServer links;
-    receiveLinks(links, window);
+    receiveLinks(links, *window);
     if (!link.isEmpty())
-        QTimer::singleShot(0, &window, [&window, link] { window.openLink(link); });
+        QTimer::singleShot(0, window.get(), [&window, link] { window->openLink(link); });
     else
-        QTimer::singleShot(0, &window, &openspeak::app::MainWindow::connectAtStart);
+        QTimer::singleShot(0, window.get(), &openspeak::app::MainWindow::connectAtStart);
     openspeak::app::watchForHangs();
-    window.askAboutCrashes(openspeak::app::newCrashReports(openspeak::app::logFolder()));
+    window->askAboutCrashes(openspeak::app::newCrashReports(openspeak::app::logFolder()));
     const int result = QApplication::exec();
     openspeak::log::info("OpenSpeak ended");
     return result;

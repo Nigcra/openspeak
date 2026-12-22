@@ -388,6 +388,17 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await login(page, "Chef");
   const clara = await person("Clara");
   const david = await person("David");
+
+  // Handing over a profile cannot be undone, so nobody is chosen from the start.
+  await open(page, "Accounts");
+  await row(page, "Clara").getByRole("button", { name: "Hand over" }).click();
+  const handOver = page.getByRole("dialog");
+  await expect(handOver.getByLabel("New profile")).toHaveValue("");
+  await handOver.getByRole("button", { name: "Hand over" }).click();
+  await expect(handOver.getByLabel("New profile")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(handOver).toHaveCount(0);
+
   await open(page, "Server");
   await heading(page, "Server");
   const tree = page.getByRole("list", { name: "Channels and people" });

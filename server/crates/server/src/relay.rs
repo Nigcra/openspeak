@@ -73,7 +73,7 @@ impl Relay {
         };
         let server = Server::new(ServerConfig {
             conn_configs: vec![ConnConfig {
-                conn: Arc::new(socket),
+                conn: Arc::new(Steady(socket)),
                 relay_addr_generator: Box::new(generator),
             }],
             realm: "openspeak".into(),
@@ -321,6 +321,57 @@ impl RelayAddressGenerator for Ports {
     }
 }
 
+/// Waits for the next datagram, past errors: `turn` would stop reading for good at the first one.
+/// Windows reports some for a single datagram, such as one sent before that nobody took, or one
+/// that is larger than `buf`.
+async fn receive(socket: &UdpSocket, buf: &mut [u8]) -> (usize, SocketAddr) {
+    let mut errors = 0;
+    loop {
+        match socket.recv_from(buf).await {
+            Ok(received) => return received,
+            Err(_) if errors < 100 => errors += 1,
+            Err(e) => {
+                tracing::warn!("reading from the port for files keeps failing: {e}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+/// The port clients talk to, which goes on after errors.
+struct Steady(UdpSocket);
+
+#[async_trait]
+impl Conn for Steady {
+    async fn connect(&self, addr: SocketAddr) -> webrtc_util::Result<()> {
+        Conn::connect(&self.0, addr).await
+    }
+    async fn recv(&self, buf: &mut [u8]) -> webrtc_util::Result<usize> {
+        Ok(receive(&self.0, buf).await.0)
+    }
+    async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
+        Ok(receive(&self.0, buf).await)
+    }
+    async fn send(&self, buf: &[u8]) -> webrtc_util::Result<usize> {
+        Conn::send(&self.0, buf).await
+    }
+    async fn send_to(&self, buf: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
+        Conn::send_to(&self.0, buf, target).await
+    }
+    fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
+        Conn::local_addr(&self.0)
+    }
+    fn remote_addr(&self) -> Option<SocketAddr> {
+        Conn::remote_addr(&self.0)
+    }
+    async fn close(&self) -> webrtc_util::Result<()> {
+        Conn::close(&self.0).await
+    }
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        self
+    }
+}
+
 /// Relays only to other relays of this server: both sides of a transfer get one, so that is
 /// enough. Otherwise anyone logged in could reach whatever listens on the server itself or in
 /// its network, or send to the internet in its name.
@@ -372,7 +423,7 @@ impl Conn for Filtered {
     }
     async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
         loop {
-            let (size, source) = Conn::recv_from(&self.socket, buf).await?;
+            let (size, source) = receive(&self.socket, buf).await;
             if let Some(source) = self.outside(source) {
                 return Ok((size, source));
             }
@@ -494,6 +545,28 @@ mod tests {
 
         // Coming back works again.
         assert!(allocate(&relay).await.1);
+    }
+
+    #[tokio::test]
+    async fn the_port_survives_what_windows_reports_as_errors() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let _relay = Relay::start(socket, address, None).await.unwrap();
+        let mut request = vec![0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42];
+        request.extend([7; 12]);
+        // Gone before the answer comes, and a datagram larger than any of STUN.
+        for _ in 0..20 {
+            let gone = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            gone.send_to(&request, address).await.unwrap();
+        }
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client.send_to(&[0; 9000], address).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        client.send_to(&request, address).await.unwrap();
+        let mut answer = [0; 512];
+        let received = client.recv_from(&mut answer);
+        tokio::time::timeout(Duration::from_secs(5), received).await.unwrap().unwrap();
+        assert_eq!(answer[..2], [1, 1]);
     }
 
     #[tokio::test]

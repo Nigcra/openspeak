@@ -25,6 +25,10 @@ const STEAL_AFTER: Duration = Duration::from_millis(300);
 /// in the meantime (mute, channel change) do not look like network loss.
 const REBASE_AFTER: Duration = Duration::from_millis(1000);
 const RTP_CLOCK_PER_MS: u128 = 48;
+/// Packets missing in a row that still count as loss. Listeners only see the lower 16 bits of a
+/// number and guess the rest: after larger gaps they could guess wrong, and would not be able to
+/// decrypt anything in this slot any more.
+pub const MAX_GAP: u64 = 1000;
 
 /// Outgoing RTP numbering for a forwarded packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +120,10 @@ impl SlotMap {
         let idle = slot.last.map(|l| now.saturating_duration_since(l.at));
         let restarted = match slot.source {
             Some(s) => {
+                let out = seq as i64 + s.seq_offset;
                 (s.speaker, s.stretch) != (speaker, stretch)
                     || idle.is_some_and(|d| d >= REBASE_AFTER)
+                    || slot.last.is_some_and(|l| out > (l.seq + MAX_GAP) as i64)
             }
             None => true,
         };
@@ -280,6 +286,20 @@ mod tests {
         let a = m.rewrite(1, false, 0, 100, 0, t).unwrap();
         let b = m.rewrite(1, false, 0, 400, 288_000, t + Duration::from_secs(6)).unwrap();
         assert_eq!(b.seq, a.seq + 1);
+    }
+
+    #[test]
+    fn listeners_do_not_see_leaps() {
+        let (mut m, t) = (map(1), Instant::now());
+        let mut last = m.rewrite(1, false, 0, 100, 0, t).unwrap().seq;
+        for (i, seq) in [40_000, 80_000, 1 << 40].into_iter().enumerate() {
+            let out = m.rewrite(1, false, 0, seq, 960, t + FRAME * i as u32).unwrap();
+            assert!(out.restarted);
+            assert_eq!(out.seq, last + 1);
+            last = out.seq;
+        }
+        let gap = m.rewrite(1, false, 0, (1 << 40) + MAX_GAP, 1920, t + 4 * FRAME).unwrap();
+        assert_eq!((gap.restarted, gap.seq), (false, last + MAX_GAP), "this is loss");
     }
 
     #[test]

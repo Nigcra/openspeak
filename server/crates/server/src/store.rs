@@ -1006,6 +1006,9 @@ fn check(change: &Change, access: &Access) -> Result<(), Refusal> {
         {
             invalid("no authenticator app is set up")
         }
+        Change::Ban { minutes: Some(0), .. } => {
+            invalid("a ban lasts at least a minute, or forever without a time")
+        }
         Change::HandOver { account_id, profile_id } => {
             let profile = |id| access.accounts.get(id).is_some_and(Account::profile);
             if account_id == profile_id || !profile(account_id) || !profile(profile_id) {

@@ -454,6 +454,7 @@ const de = {
   "Own picture": "Eigenes Bild",
   "Or drag it here, or paste it with Ctrl+V.": "Oder zieh es hierher, oder füge es mit Strg+V ein.",
   "No picture chosen yet.": "Noch kein Bild ausgewählt.",
+  "Choose a profile": "Wähle ein Profil",
   "Choose a picture first.": "Wähle zuerst ein Bild aus.",
   "That is no picture. Copy the picture itself, not its address.":
     "Das ist kein Bild. Kopiere das Bild selbst, nicht seine Adresse.",
@@ -514,6 +515,8 @@ const de = {
     "Profile melden sich mit ihrem Schlüssel an, nicht mit einem Passwort",
   "a profile can only be handed over to another profile":
     "Ein Profil lässt sich nur an ein anderes Profil übergeben",
+  "a ban lasts at least a minute, or forever without a time":
+    "Ein Bann dauert mindestens eine Minute, oder ohne Zeitangabe für immer",
   "only bots have keys":
     "Nur Bots haben Schlüssel",
   "at most 1000 in 1 to 3600 seconds, or 0 for no limit":

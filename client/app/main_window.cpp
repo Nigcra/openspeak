@@ -317,7 +317,10 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     };
     connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::installOnQuit);
     // Windows shuts down or an installer wants the program gone: closing must work then.
-    connect(qApp, &QGuiApplication::commitDataRequest, this, [this] { quitting_ = true; }, Qt::DirectConnection);
+    // An update waits until the next time then: Windows would end the installer halfway.
+    connect(
+        qApp, &QGuiApplication::commitDataRequest, this, [this] { quitting_ = sessionEnding_ = true; },
+        Qt::DirectConnection);
     connect(&tray_, &Tray::openRequested, this, &MainWindow::bringToFront);
     connect(&tray_, &Tray::quitRequested, this, &MainWindow::quit);
     connect(&connection_, &Connection::closed, this, [this](const QString& reason) {
@@ -892,7 +895,7 @@ void MainWindow::offerUpdate(const Release& release, bool asked) {
 }
 
 void MainWindow::installOnQuit() {
-    if (!installOnQuit_ || installer_.isEmpty() || !offered_)
+    if (sessionEnding_ || !installOnQuit_ || installer_.isEmpty() || !offered_)
         return;
     installOnQuit_ = false;
     const auto intact = lockInstaller(installer_, offered_->sha256);

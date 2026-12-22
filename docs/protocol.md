@@ -60,7 +60,7 @@ Losing the media connection ends the session as well.
 | `delete_channel` | `channel_id` | Includes its subchannels |
 | `move_user` | `session_id`, `channel_id` | |
 | `kick` | `session_id`, `reason` (optional) | |
-| `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes` |
+| `ban` | `session_id`, `reason`, `minutes` (both optional) | Forever without `minutes`, otherwise at least 1 |
 | `mute_user` | `session_id`, `muted` | Keeps somebody from being heard until they leave, or lets them be heard again |
 | `get_channel_icons` | `icons`: [`icon` of a Channel or badge] | Each is answered with `channel_icon`, once per connection; unknown ones are not |
 
@@ -250,7 +250,7 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
    those it went to then get `file_cancelled`.
 2. A recipient who wants the file sends `accept_file`. Both sides get `file_peer`, the sender with
    `sending` true. `ice` lists the STUN and TURN service of the server, with credentials that are
-   valid for 6 hours.
+   valid for 6 hours. The same person can accept the same file 5 times in 20 seconds.
 3. The receiver waits for the data channel that the sender opens. The two exchange the session
    description (`{"type", "sdp"}`) and candidates (`{"candidate", "mid"}`) in `file_signal`, which
    the server passes on without looking inside: `signal` is a string, which contains the JSON. It refuses signals of more than 16 KiB or 32 values.

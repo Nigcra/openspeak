@@ -186,6 +186,22 @@ async fn withdrawn_offers_end_but_running_transfers_go_on() {
 }
 
 #[tokio::test]
+async fn nobody_makes_a_sender_connect_without_end() {
+    let server = start_server(None).await;
+    let (mut anna, _) = enter(server, "anna").await;
+    let (mut ben, ben_id) = enter(server, "ben").await;
+    anna.send(&offer(None, Some(ben_id), "a.txt")).await;
+    let id = offers(&received(&mut anna).await)[0].0;
+    for _ in 0..12 {
+        ben.send(&ClientMessage::AcceptFile { offer_id: id }).await;
+    }
+    assert_eq!(ben.error().await, ErrorCode::InvalidRequest);
+    let peers = received(&mut anna).await;
+    let peers = peers.iter().filter(|m| matches!(m, ServerMessage::FilePeer { .. })).count();
+    assert_eq!(peers, 5);
+}
+
+#[tokio::test]
 async fn offers_must_make_sense() {
     let server = start_server(None).await;
     let (mut anna, anna_id) = enter(server, "anna").await;

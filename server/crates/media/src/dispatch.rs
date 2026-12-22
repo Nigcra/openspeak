@@ -21,6 +21,8 @@ const DATAGRAMS_PER_TURN: usize = 64;
 /// Datagrams that may wait for a shard. Beyond, new ones are dropped, as the system does when a
 /// socket is not read quickly enough: late sound is worth nothing, and memory is not endless.
 const MAX_WAITING: usize = 4096;
+/// As large as datagrams get: Windows reports an error for one that does not fit.
+const MAX_DATAGRAM: usize = 65_536;
 /// The log says at most this often that datagrams are dropped.
 const WARN_EVERY: Duration = Duration::from_secs(10);
 
@@ -137,7 +139,8 @@ pub struct Dispatcher {
 
 impl Dispatcher {
     pub async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
-        let mut buf = vec![0u8; 2048];
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        let mut errors = 0;
         loop {
             tokio::select! {
                 // Route changes go first so that nobody is heard after leaving.
@@ -148,6 +151,7 @@ impl Dispatcher {
                 },
                 received = self.socket.recv_from(&mut buf) => match received {
                     Ok((len, source)) => {
+                        errors = 0;
                         self.datagram(&buf[..len], source);
                         for _ in 1..DATAGRAMS_PER_TURN {
                             match self.socket.try_recv_from(&mut buf) {
@@ -160,9 +164,13 @@ impl Dispatcher {
                     // Windows reports an ICMP "port unreachable" of an earlier
                     // send here. It says nothing about the socket itself.
                     Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                    // A single one may be about one datagram, and must not hold up the others.
                     Err(e) => {
-                        warn!("reading from the media socket failed: {e}");
-                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        errors += 1;
+                        if errors > 10 {
+                            warn!("reading from the media socket keeps failing: {e}");
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
                     }
                 },
             }

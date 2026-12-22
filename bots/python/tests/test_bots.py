@@ -443,7 +443,9 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(FFMPEG and Path(LISTENER).exists(), "needs ffmpeg and the client built")
     async def test_a_real_client_hears_the_bot_in_stereo(self):
-        bot = await self.started(Bot(f"127.0.0.1:{self.port}", key=self.keys["Radio"], tls=False))
+        # As the web interface shows it when it is opened without encryption on this computer.
+        link = f"openspeak://127.0.0.1:{self.port}?tls=0#" + "A" * 43
+        bot = await self.started(Bot(link, key=self.keys["Radio"]))
         listener = await asyncio.create_subprocess_exec(
             LISTENER, "--listen", f"ws://127.0.0.1:{self.port}/ws", "8", stdout=asyncio.subprocess.PIPE)
         try:

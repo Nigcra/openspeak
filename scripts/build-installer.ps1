@@ -78,6 +78,17 @@ under the GNU Lesser General Public License version 3, see LGPL-3.0.txt and GPL-
 You may replace them with your own build of the same version. The source code of Qt is at
 https://download.qt.io/official_releases/qt/6.10/6.10.3/single/
 "@
+# Comes with Qt Multimedia, for webcams.
+$ffmpeg = '7.1.3'
+$content = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $files 'avutil-59.dll')))
+if (-not $content.Contains("FFmpeg-n$ffmpeg")) { throw "Qt brings another FFmpeg than ${ffmpeg}: correct the version here" }
+Set-Content -Encoding ascii (Join-Path $licenses 'FFmpeg.txt') @"
+OpenSpeak uses libraries of the FFmpeg project (https://ffmpeg.org), version $ffmpeg, as they come
+with Qt: avcodec-61.dll, avformat-61.dll, avutil-59.dll, swresample-5.dll and swscale-8.dll.
+They are under the GNU Lesser General Public License version 2.1 or later, here version 3, see
+LGPL-3.0.txt and GPL-3.0.txt. You may replace them with your own build of the same version. The
+source code is at https://ffmpeg.org/releases/ffmpeg-$ffmpeg.tar.xz
+"@
 
 $arguments = @('/Q', "/DVersion=$version", "/DSource=$files", "/DRoot=$root", "/O$(Join-Path $build 'installer')")
 if ($env:OPENSPEAK_SIGN) {

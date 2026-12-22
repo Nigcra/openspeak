@@ -92,6 +92,7 @@ struct Connection::Listener : SessionListener {
     void onUserLeft(const User& user) override {
         post([user](Connection& c) {
             c.server_.users.erase(user.sessionId);
+            c.endTransfersWith(user.sessionId);
             c.checkWhisper();
             c.checkWatching();
             Q_EMIT c.serverChanged();
@@ -685,7 +686,7 @@ void Connection::startWaiting() {
             Q_EMIT transfersChanged();
             return true;
         }
-        t->status = Transfer::Status::Connecting;
+        expectConnection(*t);
         session_->acceptFile(offerId);
         Q_EMIT transfersChanged();
         return true;
@@ -719,6 +720,16 @@ void Connection::onFilePeer(const FilePeer& peer) {
         const auto own = ownOffers_.find(peer.offerId);
         if (own == ownOffers_.end())
             return;
+        // Asked again before the two were connected: the new attempt takes the place of the old one,
+        // which would keep others waiting.
+        const auto before = std::ranges::find_if(transfers_, [&](const Transfer& t) {
+            return t.sending && t.offerId == peer.offerId && t.peer == peer.sessionId &&
+                   (t.status == Transfer::Status::Waiting || t.status == Transfer::Status::Connecting);
+        });
+        if (before != transfers_.end()) {
+            drop(*before);
+            transfers_.erase(before);
+        }
         Transfer transfer;
         transfer.id = ++lastTransfer_;
         transfer.offerId = peer.offerId;
@@ -805,7 +816,7 @@ void Connection::begin(std::uint64_t id, FilePeer peer) {
     auto* t = transfer(id);
     if (!t)
         return;
-    t->status = Transfer::Status::Connecting;
+    expectConnection(*t);
     // Events come from network threads. Once the transfer is destroyed, none come any more,
     // and those still queued find nothing.
     const auto later = [this, id](auto handler) {
@@ -917,7 +928,7 @@ void Connection::onFileSignal(std::uint32_t offerId, std::uint32_t from, const s
             }
             if (const auto running = running_.find(it->id); running != running_.end()) {
                 if (it->status == Transfer::Status::Waiting) {
-                    it->status = Transfer::Status::Connecting;
+                    expectConnection(*it);
                     Q_EMIT transfersChanged();
                 }
                 running->second->signal(signal);
@@ -957,6 +968,7 @@ void Connection::onTransferEnded(std::uint64_t id, const std::string& error) {
         discard(*t);
     }
     measured_.erase(id);
+    expectations_.erase(id);
     if (error.empty())
         log::info("file transfer " + std::to_string(id) + " is done");
     else
@@ -999,7 +1011,44 @@ void Connection::drop(Transfer& t) {
     running_.erase(t.id);
     waitingPeers_.erase(t.id);
     measured_.erase(t.id);
+    expectations_.erase(t.id);
     discard(t);
+}
+
+void Connection::expectConnection(Transfer& t) {
+    t.status = Transfer::Status::Connecting;
+    const auto expectation = expectations_[t.id] = ++lastExpectation_;
+    QTimer::singleShot(connectTimeout_, this, [this, id = t.id, expectation] {
+        auto* t = transfer(id);
+        const auto latest = expectations_.find(id);
+        if (!t || t->status != Transfer::Status::Connecting || latest == expectations_.end() ||
+            latest->second != expectation)
+            return;
+        log::warning("file transfer " + std::to_string(id) + " failed: no connection in time");
+        if (session_ && state_ == State::Online)
+            session_->sendFileSignal(t->offerId, t->peer, R"({"cancelled":true})");
+        t->status = Transfer::Status::Failed;
+        t->error = QStringLiteral("no connection to the other side");
+        drop(*t);
+        Q_EMIT transfersChanged();
+        startWaiting();
+    });
+}
+
+void Connection::endTransfersWith(std::uint32_t peer) {
+    bool ended = false;
+    for (auto& t : transfers_)
+        // Those that are connected go on by themselves.
+        if (t.peer == peer && (t.status == Transfer::Status::Waiting || t.status == Transfer::Status::Connecting)) {
+            t.status = Transfer::Status::Failed;
+            t.error = QStringLiteral("the other side has left");
+            drop(t);
+            ended = true;
+        }
+    if (!ended)
+        return;
+    Q_EMIT transfersChanged();
+    startWaiting();
 }
 
 void Connection::clearTransfers() {
@@ -1021,6 +1070,7 @@ void Connection::endTransfers() {
     waitingPeers_.clear();
     waitingAccepts_.clear();
     measured_.clear();
+    expectations_.clear();
     pendingOffers_.clear();
     ownOffers_.clear();
     offers_.clear();

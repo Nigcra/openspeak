@@ -156,6 +156,7 @@ private:
     QString installer_;    ///< Downloaded and checked.
     bool installNow_ = false;    ///< Installs as soon as the download is done.
     bool installOnQuit_ = false;
+    bool sessionEnding_ = false;  ///< Windows shuts down, or ends this program for an installer.
     std::function<bool(const QString&, bool)> install_;
     QWidget* updateBar_;
     QLabel* updateText_;

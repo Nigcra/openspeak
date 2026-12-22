@@ -42,6 +42,10 @@ private:
 /// the start.
 void startLogging();
 
+/// Once, deletes the reports from before 0.1.28: they can hold the secret of the profile, and must
+/// not be given to anybody.
+void removeUnfilteredReports(const QString& folder);
+
 /// Crash reports in `folder` that earlier calls did not return yet, also those of times the
 /// window stopped responding. Keeps the newest five of each.
 QStringList newCrashReports(const QString& folder);

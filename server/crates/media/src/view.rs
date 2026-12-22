@@ -2,6 +2,8 @@
 
 use openspeak_protocol::{H264_PAYLOAD_TYPE, SessionId};
 
+use crate::slots::MAX_GAP;
+
 /// Whether a packet is the first of a picture that can be decoded without any other.
 ///
 /// For VP9 the bits are those of the payload descriptor, RFC 9628: P (inter-picture
@@ -56,6 +58,12 @@ impl View {
     /// Returns the outgoing sequence number, or `None` if the packet is of no use: every
     /// sharer has to begin with a keyframe.
     pub fn rewrite(&mut self, sharer: SessionId, seq: u64, keyframe_start: bool) -> Option<u64> {
+        // After a leap, the client could not decrypt what comes; see `MAX_GAP`. So much is
+        // missing then that it needs a keyframe anyway.
+        let most = (self.last_seq + MAX_GAP) as i64;
+        if self.source.is_some_and(|s| s.sharer == sharer && seq as i64 + s.seq_offset > most) {
+            self.restart();
+        }
         let source = match self.source.filter(|s| s.sharer == sharer) {
             Some(source) => source,
             None if keyframe_start => {
@@ -117,5 +125,18 @@ mod tests {
         view.restart();
         assert_eq!(view.rewrite(2, 9002, false), None);
         assert_eq!(view.rewrite(2, 9003, true), Some(5));
+    }
+
+    #[test]
+    fn clients_do_not_see_leaps() {
+        let mut view = View::default();
+        assert_eq!(view.rewrite(1, 1, true), Some(1));
+        assert_eq!(view.rewrite(1, 1 + MAX_GAP, false), Some(1 + MAX_GAP), "this is loss");
+        assert_eq!(view.rewrite(1, 40_000, false), None);
+        assert!(view.waiting());
+        assert_eq!(view.rewrite(1, 40_001, false), None);
+        assert_eq!(view.rewrite(1, 80_000, true), Some(2 + MAX_GAP));
+        assert_eq!(view.rewrite(1, 1 << 40, true), Some(3 + MAX_GAP));
+        assert!(!view.waiting());
     }
 }

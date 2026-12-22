@@ -346,8 +346,10 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
             if (finished || !checked || !written.empty())
                 return;
             try {
-                const auto list = json::parse(std::exchange(listed, {}) + text).at("files");
-                if (list.empty() || list.size() > kMaxItems)
+                // By reference: copying what is nested very deeply would overflow the stack.
+                const auto message = json::parse(std::exchange(listed, {}) + text);
+                const auto& list = message.at("files");
+                if (!list.is_array() || list.empty() || list.size() > kMaxItems)
                     throw std::runtime_error{"too many files"};
                 std::uint64_t total = 0;
                 for (const auto& entry : list) {
@@ -436,6 +438,13 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                 // The next file, past those that are empty.
                 while (!in.is_open() && current < files.items.size()) {
                     left = files.items[current].size;
+                    // Its beginning alone would arrive as if it were the whole file.
+                    std::error_code unreadable;
+                    const auto now = std::filesystem::file_size(files.items[current].file, unreadable);
+                    if (!unreadable && now != left) {
+                        error = "the file has changed since it was offered";
+                        break;
+                    }
                     if (left > 0) {
                         in.open(files.items[current].file, std::ios::binary);
                         if (!in.is_open())
@@ -445,7 +454,8 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                     }
                 }
                 if (!in.is_open()) {
-                    error = "the file cannot be read any more";
+                    if (error.empty())
+                        error = "the file cannot be read any more";
                     break;
                 }
                 const auto wanted = static_cast<std::streamsize>(std::min<std::uint64_t>(kChunk, left));

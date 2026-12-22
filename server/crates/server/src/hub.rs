@@ -39,6 +39,10 @@ const MAX_OFFERS: usize = 64;
 /// Changes everybody is told about, such as muting or sharing a screen: more would flood all
 /// others, so whoever goes beyond is disconnected. People toggle a few times; scripts more.
 pub const CHANGE_RATE: Rate = Rate { count: 20, seconds: 10 };
+/// How often one person may accept the same file. Every time makes the sender's client connect.
+const ACCEPT_RATE: Rate = Rate { count: 5, seconds: 20 };
+const TOO_MANY_ACCEPTS: Refusal =
+    refuse(ErrorCode::InvalidRequest, "you have accepted this file too often, wait a moment");
 const TOO_MANY_CHANGES: Refusal =
     refuse(ErrorCode::Flooding, "too many changes in a short time, disconnected");
 const TOO_MANY_CHANNEL_CHANGES: Refusal = refuse(
@@ -86,7 +90,8 @@ struct Offer {
     /// Who may accept it: those it was offered to at that time.
     recipients: BTreeSet<SessionId>,
     /// Who has accepted it, and may therefore exchange signals with the sender.
-    accepted: BTreeSet<SessionId>,
+    /// With the time until which their attempts count, see ACCEPT_RATE.
+    accepted: BTreeMap<SessionId, Instant>,
     /// Withdrawn: nobody can accept it any more, but running transfers go on.
     cancelled: bool,
 }
@@ -889,7 +894,7 @@ impl Hub {
             *mine = Some(token);
         }
         self.send(&mut state, &message, |user| user.session_id == by);
-        let offer = Offer { from: by, recipients, accepted: BTreeSet::new(), cancelled: false };
+        let offer = Offer { from: by, recipients, accepted: BTreeMap::new(), cancelled: false };
         state.offers.insert(offer_id, offer);
         self.settle(&mut state);
         Ok(())
@@ -903,7 +908,9 @@ impl Hub {
         if offer.cancelled || !offer.recipients.contains(&by) {
             return Err(UNKNOWN_OFFER);
         }
-        offer.accepted.insert(by);
+        if !allow(offer.accepted.entry(by).or_insert_with(Instant::now), ACCEPT_RATE) {
+            return Err(TOO_MANY_ACCEPTS);
+        }
         let from = offer.from;
         let relay = self.relay.as_ref().expect("offers need the relay");
         for (to, session_id, sending) in [(from, by, true), (by, from, false)] {
@@ -939,8 +946,8 @@ impl Hub {
         }
         let mut state = self.lock();
         let offer = state.offers.get(&offer_id).ok_or(UNKNOWN_OFFER)?;
-        let paired = (offer.from == by && offer.accepted.contains(&to))
-            || (offer.from == to && offer.accepted.contains(&by));
+        let paired = (offer.from == by && offer.accepted.contains_key(&to))
+            || (offer.from == to && offer.accepted.contains_key(&by));
         if !paired {
             return Err(UNKNOWN_OFFER);
         }

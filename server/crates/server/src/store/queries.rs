@@ -306,7 +306,11 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
                 .bind(key_hash)
         }
         Change::SetDisabled { account_id, disabled } => {
-            sqlx::query("UPDATE account SET disabled = $2 WHERE id = $1")
+            // Logins to the web interface end for good, not only until it is enabled again.
+            sqlx::query(
+                "UPDATE account SET disabled = $2, password_version = password_version + 1
+                 WHERE id = $1",
+            )
                 .bind(account_id.cast_signed())
                 .bind(disabled)
         }

@@ -3,6 +3,8 @@
 
 #include <doctest/doctest.h>
 
+#include <rtc/rtc.hpp>
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -15,6 +17,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "core/file_transfer.hpp"
 
@@ -239,6 +243,72 @@ TEST_CASE("what does not fit the offer is refused") {
         CHECK(result->first != "");
         CHECK(result->second != "");
     }
+}
+
+TEST_CASE("a file that has changed since it was offered is not sent") {
+    TempFolder from, to;
+    write(from.path / "a.log", "123456");
+    // Its beginning alone would look like the whole file.
+    for (const std::uint64_t offered : {5u, 7u}) {
+        const std::vector<FileTransfer::Item> items{{"", from.path / "a.log", offered}};
+        FileTransfer::Files received;
+        received.place = [&](const std::string&) { return to.path / "a.log"; };
+        Pair pair{{items, {}}, offered, std::move(received), offered};
+        const auto result = pair.run();
+        REQUIRE(result);
+        CHECK(result->first == "the file has changed since it was offered");
+        CHECK(result->second != "");
+    }
+}
+
+TEST_CASE("a list of files nested very deeply is refused") {
+    // Another program than ours, which sends what it wants.
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::string ended;
+    FileTransfer::Events events;
+    auto other = std::make_shared<rtc::PeerConnection>();
+    events.signal = [&](const std::string& text) {
+        const auto message = nlohmann::json::parse(text);
+        if (message.contains("sdp"))
+            other->setRemoteDescription({message["sdp"].get<std::string>(), message["type"].get<std::string>()});
+        else
+            other->addRemoteCandidate({message["candidate"].get<std::string>(), message["mid"].get<std::string>()});
+    };
+    events.connected = [](bool) {};
+    events.progress = [](std::uint64_t) {};
+    events.finished = [&](const std::string& error) {
+        const std::lock_guard lock{mutex};
+        ended = error;
+        wake.notify_all();
+    };
+    FileTransfer::Files files;
+    files.place = [](const std::string&) { return fs::path{}; };
+    FileTransfer receiver{FileTransfer::Direction::Receive, std::move(files), 5, {}, std::move(events)};
+    other->onLocalDescription([&](const rtc::Description& d) {
+        receiver.signal(nlohmann::json{{"sdp", std::string{d}}, {"type", d.typeString()}}.dump());
+    });
+    other->onLocalCandidate([&](const rtc::Candidate& c) {
+        receiver.signal(nlohmann::json{{"candidate", std::string{c}}, {"mid", c.mid()}}.dump());
+    });
+    rtc::DataChannelInit init;
+    init.protocol = "openspeak-file/2";
+    const auto channel = other->createDataChannel("file", init);
+    channel->onOpen([&] {
+        const std::string piece(100'000, '[');
+        channel->send("manifest-part {\"files\":" + piece);
+        for (int i = 0; i < 9; ++i)
+            channel->send("manifest-part " + piece);
+        for (int i = 0; i < 9; ++i)
+            channel->send("manifest-part " + std::string(100'000, ']'));
+        channel->send("manifest " + std::string(100'000, ']') + "}");
+    });
+    {
+        std::unique_lock lock{mutex};
+        CHECK(wake.wait_for(lock, 30s, [&] { return !ended.empty(); }));
+        CHECK(ended.find("makes no sense") != std::string::npos);
+    }
+    other->close();
 }
 
 TEST_CASE("a folder that is too big to list is refused") {

@@ -199,7 +199,9 @@ export function Accounts({ me }: { me: Me }) {
           <Field label={t("New profile")}
             hint={t("Compare the fingerprint with the one the person sees in the settings of their client.")}>
             {(a) => (
-              <select {...a} name="profile" required>
+              <select {...a} name="profile" required defaultValue="">
+                {/* Nobody is given away by a click too many: it cannot be undone. */}
+                <option value="" disabled>{t("Choose a profile")}</option>
                 {profiles.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} · {p.fingerprint}

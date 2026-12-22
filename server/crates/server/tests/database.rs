@@ -488,6 +488,15 @@ async fn nobody_can_raise_their_own_rights(kind: Kind) {
     let again = json!({ "name": "FRIEND", "password": PASSWORD });
     assert_eq!(helper.err("POST", "/accounts", again).await, "name_taken");
     helper.ok("PATCH", &format!("/accounts/{friend}"), json!({ "password": "new password" })).await;
+    // Whoever is disabled has to log in again once enabled.
+    helper.ok("PATCH", &format!("/accounts/{friend}"), json!({ "password": PASSWORD })).await;
+    let theirs = Api::login(server, "Friend").await;
+    theirs.ok("GET", "/me", Value::Null).await;
+    for disabled in [true, false] {
+        helper.ok("PATCH", &format!("/accounts/{friend}"), json!({ "disabled": disabled })).await;
+    }
+    assert_eq!(theirs.err("GET", "/me", Value::Null).await, "not_authenticated");
+    Api::login(server, "Friend").await.ok("GET", "/me", Value::Null).await;
     // Their own only with the old one, so that a stolen token is not enough.
     let own = format!("/accounts/{helper_id}");
     let code = helper.err("PATCH", &own, json!({ "password": "taken over" })).await;
@@ -1672,6 +1681,8 @@ async fn the_web_interface_moderates_who_is_connected(kind: Kind) {
     api.ok("POST", &format!("/sessions/{}/kick", ben.id), json!({ "reason": "go" })).await;
     assert_eq!(ben.ws.error().await, ErrorCode::Kicked);
     let path = format!("/sessions/{}/ban", anna.id);
+    let nothing = json!({ "reason": "x", "minutes": 0 });
+    assert_eq!(api.err("POST", &path, nothing).await, "invalid_request");
     api.ok("POST", &path, json!({ "reason": "", "minutes": 5 })).await;
     assert_eq!(anna.ws.error().await, ErrorCode::Banned);
     let path = format!("/sessions/{}/kick", admin.id);

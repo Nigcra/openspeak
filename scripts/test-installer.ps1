@@ -46,7 +46,7 @@ function Test-Mode([string]$Mode) {
         Test-That ((Install $Mode $folder $log @('/NOUPDATECHECK')) -eq 0) 'installs'
         $program = Join-Path $folder 'openspeak.exe'
         foreach ($file in 'openspeak.exe', 'Qt6Core.dll', 'platforms\qwindows.dll', 'iconengines\qsvgicon.dll',
-                'vcruntime140.dll', 'msvcp140.dll', 'translations\qt_de.qm', 'LICENSE.txt', 'licenses\Qt.txt',
+                'vcruntime140.dll', 'msvcp140.dll', 'translations\qt_de.qm', 'LICENSE.txt', 'licenses\Qt.txt', 'licenses\FFmpeg.txt',
                 'licenses\opus.txt', 'unins000.exe') {
             Test-That (Test-Path (Join-Path $folder $file)) "with $file"
         }

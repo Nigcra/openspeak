@@ -364,7 +364,8 @@ class Bot:
 
     async def _session(self) -> None:
         async with connect(self.url, ssl=self._ssl, max_size=MAX_MESSAGE, open_timeout=10) as connection:
-            if self.fingerprint:
+            # Without encryption, which only this computer can do, there is no certificate.
+            if self.fingerprint and self._ssl:
                 certificate = connection.transport.get_extra_info("ssl_object").getpeercert(True)
                 if key_fingerprint(certificate) != self.fingerprint:
                     raise BotError("certificate_changed",

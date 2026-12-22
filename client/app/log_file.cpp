@@ -25,8 +25,10 @@
 
 #include <atomic>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <iterator>
 #endif
@@ -71,8 +73,126 @@ void fromQt(QtMsgType type, const QMessageLogContext& context, const QString& me
 
 wchar_t crashFolder[MAX_PATH];
 
+/// Overwrites the values in a report that do not show where a thread was. False if it is not as
+/// expected. No allocations, see writeCrashReport().
+bool removeValues(std::uint8_t* report, std::uint64_t size) {
+    const auto inside = [size](std::uint64_t at, std::uint64_t length) { return at <= size && length <= size - at; };
+    if (!inside(0, sizeof(MINIDUMP_HEADER)))
+        return false;
+    const auto stream = [&](ULONG type, std::size_t least) -> std::uint8_t* {
+        const auto* header = reinterpret_cast<const MINIDUMP_HEADER*>(report);
+        if (!inside(header->StreamDirectoryRva, std::uint64_t{header->NumberOfStreams} * sizeof(MINIDUMP_DIRECTORY)))
+            return nullptr;
+        const auto* entries = reinterpret_cast<const MINIDUMP_DIRECTORY*>(report + header->StreamDirectoryRva);
+        for (ULONG i = 0; i < header->NumberOfStreams; ++i)
+            if (entries[i].StreamType == type && entries[i].Location.DataSize >= least &&
+                inside(entries[i].Location.Rva, entries[i].Location.DataSize))
+                return report + entries[i].Location.Rva;
+        return nullptr;
+    };
+    const auto* modules = reinterpret_cast<const MINIDUMP_MODULE_LIST*>(stream(ModuleListStream, 4));
+    const auto* threads = reinterpret_cast<const MINIDUMP_THREAD_LIST*>(stream(ThreadListStream, 4));
+    const auto* memory = reinterpret_cast<const MINIDUMP_MEMORY_LIST*>(stream(MemoryListStream, 4));
+    const auto rva = [report](const void* at) {
+        return static_cast<std::uint64_t>(static_cast<const std::uint8_t*>(at) - report);
+    };
+    if (!modules || !threads || !memory ||
+        !inside(rva(modules->Modules), std::uint64_t{modules->NumberOfModules} * sizeof(MINIDUMP_MODULE)) ||
+        !inside(rva(threads->Threads), std::uint64_t{threads->NumberOfThreads} * sizeof(MINIDUMP_THREAD)) ||
+        !inside(rva(memory->MemoryRanges), std::uint64_t{memory->NumberOfMemoryRanges} * sizeof(MINIDUMP_MEMORY_DESCRIPTOR)))
+        return false;
+    const auto inModule = [&](std::uint64_t address) {
+        for (ULONG i = 0; i < modules->NumberOfModules; ++i)
+            if (address - modules->Modules[i].BaseOfImage < modules->Modules[i].SizeOfImage)
+                return true;
+        return false;
+    };
+    const auto inStack = [&](std::uint64_t address) {
+        for (ULONG i = 0; i < threads->NumberOfThreads; ++i)
+            if (address - threads->Threads[i].Stack.StartOfMemoryRange < threads->Threads[i].Stack.Memory.DataSize)
+                return true;
+        return false;
+    };
+    const auto clean = [&](const MINIDUMP_MEMORY_DESCRIPTOR& range) {
+        if (inModule(range.StartOfMemoryRange))
+            return true;  // A piece of the program itself.
+        if (!inside(range.Memory.Rva, range.Memory.DataSize))
+            return false;
+        // Addresses lie at multiples of 8; what is before and after goes as well.
+        const ULONG before = std::min<ULONG>(static_cast<ULONG>((8 - range.StartOfMemoryRange % 8) % 8), range.Memory.DataSize);
+        auto* at = report + range.Memory.Rva;
+        std::memset(at, 0, before);
+        ULONG offset = before;
+        for (; range.Memory.DataSize - offset >= 8; offset += 8) {
+            std::uint64_t value = 0;
+            std::memcpy(&value, at + offset, 8);
+            if (!inModule(value) && !inStack(value))
+                std::memset(at + offset, 0, 8);
+        }
+        std::memset(at + offset, 0, range.Memory.DataSize - offset);
+        return true;
+    };
+    // Of the registers, those that code moves data with. The others are needed.
+    const auto cleanRegisters = [&](const MINIDUMP_LOCATION_DESCRIPTOR& context) {
+        if (!inside(context.Rva, context.DataSize))
+            return false;
+#ifdef _M_X64
+        constexpr ULONG from = offsetof(CONTEXT, FltSave), to = offsetof(CONTEXT, DebugControl);
+        if (context.DataSize < to)
+            return false;
+        std::memset(report + context.Rva + from, 0, to - from);
+        // More of them may follow after the usual ones.
+        if (context.DataSize > sizeof(CONTEXT))
+            std::memset(report + context.Rva + sizeof(CONTEXT), 0, context.DataSize - sizeof(CONTEXT));
+#endif
+        return true;
+    };
+    for (ULONG i = 0; i < memory->NumberOfMemoryRanges; ++i)
+        if (!clean(memory->MemoryRanges[i]))
+            return false;
+    for (ULONG i = 0; i < threads->NumberOfThreads; ++i)
+        if (!clean(threads->Threads[i].Stack) || !cleanRegisters(threads->Threads[i].ThreadContext))
+            return false;
+    if (const auto* exception = reinterpret_cast<const MINIDUMP_EXCEPTION_STREAM*>(
+            stream(ExceptionStream, sizeof(MINIDUMP_EXCEPTION_STREAM))))
+        return cleanRegisters(exception->ThreadContext);
+    return true;
+}
+
+/// Writes where each thread is to `path`. People give reports to others, so nothing else is in them,
+/// such as the secret of the profile, passwords or messages: the stacks would hold all of that.
+/// (MiniDumpFilterMemory leaves the stack of the thread that crashed as it is.)
+bool writeReport(const wchar_t* path, MINIDUMP_EXCEPTION_INFORMATION* exception) {
+    // Only once nothing private is in it any more, it gets its name.
+    wchar_t unfinished[MAX_PATH + 48];
+    if (std::swprintf(unfinished, std::size(unfinished), L"%ls.tmp", path) < 0)
+        return false;
+    const HANDLE file = CreateFileW(unfinished, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    LARGE_INTEGER size{};
+    bool clean = false;
+    if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
+                          static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules),
+                          exception, nullptr, nullptr) &&
+        GetFileSizeEx(file, &size)) {
+        if (const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, 0, nullptr)) {
+            if (void* view = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0)) {
+                clean = removeValues(static_cast<std::uint8_t*>(view), static_cast<std::uint64_t>(size.QuadPart));
+                UnmapViewOfFile(view);
+            }
+            CloseHandle(mapping);
+        }
+    }
+    CloseHandle(file);
+    if (clean && MoveFileExW(unfinished, path, MOVEFILE_REPLACE_EXISTING))
+        return true;
+    DeleteFileW(unfinished);
+    return false;
+}
+
 /// Runs while the program is breaking down: no allocations, no locks it may already hold.
-/// The report holds the stacks of all threads, which may contain bits of what was on screen.
 [[noreturn]] void writeCrashReport(EXCEPTION_POINTERS* exception, UINT exitCode) {
     static std::atomic_flag busy;
     if (!busy.test_and_set()) {
@@ -81,15 +201,8 @@ wchar_t crashFolder[MAX_PATH];
         wchar_t path[MAX_PATH + 32];
         std::swprintf(path, std::size(path), L"%ls\\crash-%04u%02u%02u-%02u%02u%02u.dmp", crashFolder,
                       now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
-        const HANDLE file =
-            CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file != INVALID_HANDLE_VALUE) {
-            MINIDUMP_EXCEPTION_INFORMATION information{GetCurrentThreadId(), exception, FALSE};
-            MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
-                              static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules),
-                              exception ? &information : nullptr, nullptr, nullptr);
-            CloseHandle(file);
-        }
+        MINIDUMP_EXCEPTION_INFORMATION information{GetCurrentThreadId(), exception, FALSE};
+        writeReport(path, exception ? &information : nullptr);
     }
     // Ends here instead of in Windows' own error reporting, which would only ask to close.
     TerminateProcess(GetCurrentProcess(), exitCode);
@@ -195,7 +308,20 @@ void startLogging() {
                   .toStdString());
 }
 
+void removeUnfilteredReports(const QString& folder) {
+    QSettings settings;
+    const auto key = QStringLiteral("crashes/filtered");
+    if (settings.value(key, false).toBool())
+        return;
+    for (const auto& report : QDir{folder}.entryInfoList({kCrashPattern, kHangPattern}, QDir::Files))
+        QFile::remove(report.filePath());
+    settings.setValue(key, true);
+}
+
 QStringList newCrashReports(const QString& folder) {
+    // Left behind by a report that broke down itself, so what is private may still be in it.
+    for (const auto& unfinished : QDir{folder}.entryInfoList({QStringLiteral("*.dmp.tmp")}, QDir::Files))
+        QFile::remove(unfinished.filePath());
     QFileInfoList reports;
     for (const auto& pattern : {kCrashPattern, kHangPattern}) {
         auto some = QDir{folder}.entryInfoList({pattern}, QDir::Files, QDir::Time);
@@ -255,16 +381,11 @@ void watchForHangs(int seconds) {
             std::swprintf(name, std::size(name), L"\\hang-%04u%02u%02u-%02u%02u%02u.dmp", time.wYear, time.wMonth,
                           time.wDay, time.wHour, time.wMinute, time.wSecond);
             const auto path = folder + name;
-            const HANDLE file =
-                CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (file != INVALID_HANDLE_VALUE) {
-                MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
-                                  static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules),
-                                  nullptr, nullptr, nullptr);
-                CloseHandle(file);
-            }
+            const bool written = writeReport(path.c_str(), nullptr);
             log::error("the window has not answered for " + std::to_string(seconds) +
-                       " seconds; wrote a report of all threads: " + QString::fromStdWString(path).toStdString());
+                       (written ? " seconds; wrote a report of all threads: "
+                                : " seconds; could not write a report of all threads: ") +
+                       QString::fromStdWString(path).toStdString());
         }
     }}.detach();
 #else

@@ -195,6 +195,8 @@ public:
     void clearTransfers();
     /// For tests, which have no other way to try the relay of the server.
     void setRelayOnly(bool relayOnly) { relayOnly_ = relayOnly; }
+    /// For tests, which do not wait that long.
+    void setConnectTimeout(std::chrono::milliseconds timeout) { connectTimeout_ = timeout; }
 
     void writeToChannel(const QString& text);  ///< The one we are in.
     void writeTo(std::uint32_t sessionId, const QString& text);
@@ -335,6 +337,9 @@ private:
     bool offer(OwnFile file, std::optional<std::uint32_t> to);
     /// Ends what is left of a transfer that is over.
     void drop(Transfer& t);
+    /// It connects from now on, and fails if that takes too long: the other side may never answer.
+    void expectConnection(Transfer& t);
+    void endTransfersWith(std::uint32_t peer);
     /// Starts a transfer, or lets it wait if as many are running as allowed.
     void begin(std::uint64_t id, FilePeer peer);
     void startWaiting();
@@ -365,6 +370,9 @@ private:
     std::map<std::uint64_t, std::unique_ptr<FileTransfer>> running_;
     std::uint64_t lastTransfer_ = 0;
     bool relayOnly_ = false;
+    std::chrono::milliseconds connectTimeout_{60'000};
+    std::uint64_t lastExpectation_ = 0;
+    std::map<std::uint64_t, std::uint64_t> expectations_;  ///< The latest of each transfer.
     std::uint64_t attempt_ = 0;  ///< Counts connections, whose sessions have numbers of their own.
 
     bool wantsToShare_ = false;
