@@ -129,6 +129,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Nachrichten</translation>
     </message>
     <message>
+        <source>Shift+Enter begins a new line. Files and pictures can be pasted.</source>
+        <translation>Umschalt+Eingabe beginnt eine neue Zeile. Dateien und Bilder kannst du einfügen.</translation>
+    </message>
+    <message>
         <source>Message</source>
         <translation>Nachricht</translation>
     </message>
@@ -181,8 +185,44 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Nachricht an %1</translation>
     </message>
     <message>
+        <source>The message is too long: %1 of at most %2 characters.</source>
+        <translation>Die Nachricht ist zu lang: %1 von höchstens %2 Zeichen.</translation>
+    </message>
+    <message>
         <source>%1 cannot be sent: it is empty or cannot be read</source>
         <translation>%1 kann nicht gesendet werden: Die Datei ist leer oder nicht lesbar</translation>
+    </message>
+    <message>
+        <source>You cannot send files here.</source>
+        <translation>Hier kannst du keine Dateien senden.</translation>
+    </message>
+    <message>
+        <source>everyone in %1</source>
+        <translation>alle in %1</translation>
+    </message>
+    <message>
+        <source>Send %1 to %2?</source>
+        <translation>%1 an %2 senden?</translation>
+    </message>
+    <message>
+        <source>Nothing was sent, as you are somewhere else now.</source>
+        <translation>Es wurde nichts gesendet, weil du inzwischen woanders bist.</translation>
+    </message>
+    <message>
+        <source>%1 files</source>
+        <translation>%1 Dateien</translation>
+    </message>
+    <message>
+        <source>this picture (%1 × %2)</source>
+        <translation>Dieses Bild (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>Picture</source>
+        <translation>Bild</translation>
+    </message>
+    <message>
+        <source>The picture could not be saved in order to send it.</source>
+        <translation>Das Bild konnte zum Senden nicht gespeichert werden.</translation>
     </message>
     <message>
         <source>Send files</source>

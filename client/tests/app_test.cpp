@@ -36,6 +36,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QScrollBar>
 #include <QSlider>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -81,6 +82,7 @@
 #include "app/connection_status.hpp"
 #include "app/main_window.hpp"
 #include "app/meeting_window.hpp"
+#include "app/message_input.hpp"
 #include "app/chat.hpp"
 #include "app/screen_window.hpp"
 #include "app/secrets.hpp"
@@ -176,6 +178,11 @@ struct FakeWeb : QTcpServer {
                      .arg(url(QStringLiteral("/") + name), QString::fromLatin1(hash.toHex()))
                      .toUtf8()};
     }
+};
+
+/// Reaches what the clipboard would.
+struct Paster : MessageInput {
+    using MessageInput::insertFromMimeData;
 };
 
 struct Window : MainWindow {
@@ -855,14 +862,14 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
         QTRY_VERIFY(a.item(QStringLiteral("B&n")));
 
-        const auto write = [](QLineEdit* input, const QString& text) {
+        const auto write = [](MessageInput* input, const QString& text) {
             QVERIFY(input && input->isEnabled());
             input->setText(text);
             QTest::keyClick(input, Qt::Key_Return);
             QVERIFY(input->text().isEmpty());
         };
         const auto text = [](Window& w) { return w.get<QTextBrowser>("log")->toPlainText(); };
-        write(a.get<QLineEdit>("message"),
+        write(a.get<MessageInput>("message"),
               QStringLiteral("<b>hi</b>  see https://example.org/?a=1&b=2, \U0001F469\u200D\U0001F467"));
         for (auto* w : {&a, &b})
             QTRY_VERIFY2(text(*w).contains(QStringLiteral(
@@ -871,30 +878,30 @@ private Q_SLOTS:
         const auto html = b.get<QTextBrowser>("log")->toHtml();
         QVERIFY(html.contains(QStringLiteral("href=\"https://example.org/?a=1&amp;b=2\"")));
         // Script and file addresses stay text.
-        write(a.get<QLineEdit>("message"), QStringLiteral("javascript:x file:///c:/x"));
+        write(a.get<MessageInput>("message"), QStringLiteral("javascript:x file:///c:/x"));
         QTRY_VERIFY(text(b).contains(QStringLiteral("file:///")));
         QCOMPARE(b.get<QTextBrowser>("log")->toHtml().count(QStringLiteral("href=")), 1);
 
         // A private message opens a tab, without taking away the one in use.
         auto* aTabs = a.get<QTabWidget>("conversations");
         auto* bTabs = b.get<QTabWidget>("conversations");
-        a.get<QLineEdit>("message")->setText(QStringLiteral("half written"));
+        a.get<MessageInput>("message")->setText(QStringLiteral("half written"));
         for (const auto& [id, user] : a.connection().server().users)
             if (user.nickname == "B&n")
                 a.findChild<Chat*>()->openConversation(user);
         QCOMPARE(aTabs->currentIndex(), 1);
-        write(aTabs->currentWidget()->findChild<QLineEdit*>(), QStringLiteral("psst"));
+        write(aTabs->currentWidget()->findChild<MessageInput*>(), QStringLiteral("psst"));
         QTRY_COMPARE(bTabs->count(), 2);
         QCOMPARE(bTabs->currentIndex(), 0);
         QCOMPARE(bTabs->tabText(1), QStringLiteral("● Anna"));
         bTabs->setCurrentIndex(1);
         QCOMPARE(bTabs->tabText(1), QStringLiteral("Anna"));
-        write(bTabs->currentWidget()->findChild<QLineEdit*>(), QStringLiteral("what is it?"));
+        write(bTabs->currentWidget()->findChild<MessageInput*>(), QStringLiteral("what is it?"));
         auto* aView = aTabs->widget(1)->findChild<QTextBrowser*>();
         QTRY_VERIFY(aView->toPlainText().contains(QStringLiteral("B&n: what is it?")));
         QVERIFY(aView->toPlainText().contains(QStringLiteral("Anna: psst")));
         QVERIFY(!text(b).contains(QStringLiteral("psst")));
-        QCOMPARE(a.get<QLineEdit>("message")->text(), QStringLiteral("half written"));
+        QCOMPARE(a.get<MessageInput>("message")->text(), QStringLiteral("half written"));
         QCOMPARE(aTabs->tabText(1), QStringLiteral("B&&n"));
         picture(a, QStringLiteral("11-private"));
         aTabs->setCurrentIndex(0);
@@ -902,7 +909,7 @@ private Q_SLOTS:
 
         // Somebody who is gone cannot be written to, nor can a guest who takes the name.
         b.connection().close();
-        auto* input = aTabs->widget(1)->findChild<QLineEdit*>();
+        auto* input = aTabs->widget(1)->findChild<MessageInput*>();
         QTRY_VERIFY(!input->isEnabled());
         Window c;
         c.login(port_, QStringLiteral("B&n"));
@@ -911,6 +918,113 @@ private Q_SLOTS:
         Q_EMIT aTabs->tabCloseRequested(1);
         Q_EMIT aTabs->tabCloseRequested(0);
         QCOMPARE(aTabs->count(), 1);
+    }
+
+    void messagesHaveSeveralLines() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
+        auto* input = a.get<MessageInput>("message");
+        const auto log = [](Window& w) { return w.get<QTextBrowser>("log")->toPlainText(); };
+        const int one = input->height();
+        QTest::keyClicks(input, QStringLiteral("first"));
+        QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClicks(input, QStringLiteral("second"));
+        QCOMPARE(input->text(), QStringLiteral("first\nsecond"));
+        QTRY_VERIFY(input->height() > one);
+        const int two = input->height();
+        // Pasted text keeps its lines, and is never formatted.
+        QMimeData text;
+        text.setHtml(QStringLiteral("<b>third</b>"));
+        text.setText(QStringLiteral("\nthird\r\n\tfourth"));
+        // What Ctrl+V does, without the clipboard that all programs share.
+        const auto paste = [&](const QMimeData& data) { (input->*&Paster::insertFromMimeData)(&data); };
+        paste(text);
+        QCOMPARE(input->text(), QStringLiteral("first\nsecond\nthird\n\tfourth"));
+        QTRY_VERIFY(input->height() > two);
+        // Everything written is to be seen, in every look.
+        const auto seen = [&] {
+            const auto* around = input->parentWidget();
+            const auto* below = a.get<QPushButton>("microphone");
+            return around->rect().contains(input->geometry()) && below->height() >= below->minimumSizeHint().height() && !input->verticalScrollBar()->isVisible() &&
+                   input->verticalScrollBar()->maximum() == 0 && input->firstLineShown() == 0;
+        };
+        QTRY_VERIFY(seen());
+        picture(a, QStringLiteral("chat-lines"));
+        for (const auto theme : {Theme::NightBlue, Theme::TealLight}) {
+            applyTheme(theme, QApplication::font());
+            QTRY_VERIFY(seen());
+            picture(a, QStringLiteral("chat-lines-%1").arg(static_cast<int>(theme)));
+        }
+        applyTheme(Theme::Native, QApplication::font());
+        QTRY_VERIFY(seen());
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(input->text().isEmpty());
+        QTRY_COMPARE(input->height(), one);
+        QTRY_VERIFY2(log(b).contains(QStringLiteral("Anna: first\nsecond\nthird\n")), qPrintable(log(b)));
+        // It does not grow without end.
+        input->setText(QString(40, u'\n'));
+        QTRY_VERIFY(input->height() > two);
+        QVERIFY(input->height() < 8 * one);
+        // Only with something to say, and not more than the server takes.
+        QTest::keyClick(input, Qt::Key_Return);
+        input->setText(QString(2001, u'x'));
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(input->text().size(), 2001);
+        QVERIFY(log(a).contains(QStringLiteral("2001")));
+        input->clear();
+
+        // A picture and files are asked about before anybody gets them.
+        const auto answer = [&](bool send) {
+            QTimer::singleShot(0, &a, [&a, send] {
+                QTimer::singleShot(50, &a, [send] {
+                    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                    QVERIFY(box);
+                    QVERIFY2(box->text().contains(QStringLiteral("everyone in Lobby")), qPrintable(box->text()));
+                    picture(*box, box->iconPixmap().isNull() || box->text().contains(QStringLiteral("got"))
+                                      ? QStringLiteral("chat-paste-file") : QStringLiteral("chat-paste"));
+                    for (auto* button : box->buttons())
+                        if ((box->buttonRole(button) == QMessageBox::AcceptRole) == send)
+                            return button->click();
+                });
+            });
+        };
+        QSignalSpy offered{&b.connection(), &Connection::fileOffered};
+        QImage screenshot{800, 500, QImage::Format_RGB32};
+        screenshot.fill(QColor{0x20, 0x60, 0xa0});
+        QMimeData image;
+        image.setImageData(screenshot);
+        answer(false);
+        paste(image);
+        QTest::qWait(300);
+        QCOMPARE(offered.count(), 0);
+        QVERIFY(!log(a).contains(QStringLiteral(".png")));
+        answer(true);
+        paste(image);
+        QTRY_COMPARE(offered.count(), 1);
+        const auto offer = offered[0][0].value<FileOffer>();
+        QVERIFY(QString::fromStdString(offer.name).endsWith(QStringLiteral(".png")));
+        QTemporaryDir folder;
+        const auto saved = folder.filePath(QStringLiteral("got.png"));
+        b.connection().acceptFile(offer.offerId, saved);
+        QTRY_VERIFY_WITH_TIMEOUT(!b.connection().transfers().empty() &&
+                                     b.connection().transfers().front().status == Transfer::Status::Done, 20000);
+        QCOMPARE(QImage{saved}.convertToFormat(QImage::Format_RGB32), screenshot);
+
+        QMimeData files;
+        files.setUrls({QUrl::fromLocalFile(saved)});
+        answer(true);
+        paste(files);
+        QTRY_COMPARE(offered.count(), 2);
+        QCOMPARE(offered[1][0].value<FileOffer>().name, std::string{"got.png"});
+        // Text and a picture of it, as from a spreadsheet, is text.
+        QMimeData cells;
+        cells.setText(QStringLiteral("1\t2"));
+        cells.setImageData(screenshot);
+        paste(cells);
+        QCOMPARE(input->text(), QStringLiteral("1\t2"));
     }
 
     void namesAreFoundInMessages() {

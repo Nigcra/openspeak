@@ -75,6 +75,7 @@ And also:
   join a server with one click
 - name, channel and, if you like, the password remembered for every server, and connecting to the
   last one at the start
+- messages with several lines, and screenshots and files pasted into the chat
 - a microphone test in the settings that plays back how the others hear you
 - an icon in the notification area; the settings decide whether closing the window quits OpenSpeak
   or leaves it running there

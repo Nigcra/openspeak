@@ -98,7 +98,7 @@ openspeak--app--Chat QTabWidget::tab-bar { left: 12px; }
 openspeak--app--Chat QToolButton { border: none; border-radius: 6px; padding: 7px; }
 openspeak--app--Chat QToolButton:hover { background: @chosen; }
 #compose { margin: 8px 16px 14px 16px; background: @window; border: 1px solid @edge; border-radius: 9px; }
-#compose QLineEdit { background: transparent; border: none; padding: 7px 4px; }
+#compose QPlainTextEdit { background: transparent; border: none; padding: 0; }
 #connectTitle { font-weight: 600; }
 #footer { border: none; border-top: 1px solid @line; }
 #connectionStatus { background: @base; border: 1px solid @line; }

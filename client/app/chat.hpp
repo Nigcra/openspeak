@@ -1,15 +1,18 @@
 #pragma once
 
+#include <QImage>
+#include <QPixmap>
 #include <QPointer>
+#include <QTemporaryDir>
 #include <QWidget>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
 #include "app/connection.hpp"
 
 class QLabel;
-class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QTabWidget;
@@ -18,6 +21,8 @@ class QToolButton;
 class QVBoxLayout;
 
 namespace openspeak::app {
+
+class MessageInput;
 
 /// Turns a name that somebody else chose into one that can be saved on this system.
 QString safeFileName(const QString& name);
@@ -69,7 +74,7 @@ private:
     struct Page {
         QWidget* widget = nullptr;
         QTextBrowser* view = nullptr;
-        QLineEdit* input = nullptr;
+        MessageInput* input = nullptr;
         QToolButton* file = nullptr;
         QToolButton* folder = nullptr;
         QPushButton* submit = nullptr;  ///< Not in the native look, where the enter key does it.
@@ -84,6 +89,10 @@ private:
     void show(const TextMessage& message);
     void showOffer(const FileOffer& offer);
     void save(std::uint32_t offerId);
+    /// Asks before pasted files or a pasted picture go to everybody in the tab.
+    void paste(const QStringList& paths);
+    void paste(const QImage& image);
+    bool askToSend(const QString& what, const QPixmap& preview = {});
     void chooseFiles();
     void chooseFolder();
     /// Whether files can be sent from the current tab, and where they would go.
@@ -102,6 +111,8 @@ private:
 
     Connection& connection_;
     QTabWidget* tabs_;
+    /// Pasted pictures, which have to be there for as long as they are offered.
+    std::unique_ptr<QTemporaryDir> pasted_;
     QPointer<QWidget> attention_;  ///< The tab of what attentionWanted() told last.
     std::vector<Page> pages_;  ///< In any order, except that the channel comes first.
 

@@ -1,6 +1,7 @@
 #include "app/chat.hpp"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -9,8 +10,8 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QLocale>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QProgressBar>
 #include <QPushButton>
@@ -32,11 +33,12 @@
 #include <cmath>
 
 #include "app/icons.hpp"
+#include "app/message_input.hpp"
 
 namespace openspeak::app {
 namespace {
 
-constexpr int kMaxLength = 2000;  // Of the server.
+constexpr qsizetype kMaxLength = 2000;  // Of the server, in characters.
 constexpr int kMaxLines = 1000;
 /// Links in the log that save an offered file.
 const QString kOfferScheme = QStringLiteral("openspeak-file");
@@ -209,6 +211,7 @@ void Chat::clear() {
     pages_.front().view->clear();
     pages_.front().lines.clear();
     pages_.front().input->clear();
+    pasted_.reset();  // Nothing is offered any more.
     setUnread(pages_.front().widget, false);
 }
 
@@ -226,11 +229,15 @@ Chat::Page Chat::createPage(const QString& name) {
         else if (url.scheme() == kOfferScheme)
             save(url.path().toUInt());
     });
-    page.input = new QLineEdit;
-    page.input->setMaxLength(kMaxLength);
+    page.input = new MessageInput;
+    page.input->setToolTip(tr("Shift+Enter begins a new line. Files and pictures can be pasted."));
     page.input->setAccessibleName(tr("Message"));
-    connect(page.input, &QLineEdit::returnPressed, this,
-            [this, widget = page.widget] { send(widget); });
+    connect(page.input, &MessageInput::submitted, this, [this, widget = page.widget] { send(widget); });
+    // Later, as the input is still busy with the clipboard.
+    connect(page.input, &MessageInput::filesPasted, this, qOverload<const QStringList&>(&Chat::paste),
+            Qt::QueuedConnection);
+    connect(page.input, &MessageInput::imagePasted, this, qOverload<const QImage&>(&Chat::paste),
+            Qt::QueuedConnection);
     page.file = new QToolButton;
     page.file->setText(tr("File…"));
     page.file->setToolTip(tr("Send a file. You can also drop files and folders here."));
@@ -251,9 +258,9 @@ Chat::Page Chat::createPage(const QString& name) {
     compose->setObjectName("compose");
     auto* inputRow = new QHBoxLayout{compose};
     inputRow->addWidget(page.input, 1);
-    inputRow->addWidget(page.file);
-    inputRow->addWidget(page.folder);
-    inputRow->addWidget(page.submit);
+    // They stay at the bottom while the text grows.
+    for (auto* button : std::initializer_list<QWidget*>{page.file, page.folder, page.submit})
+        inputRow->addWidget(button, 0, Qt::AlignBottom);
     layout->addWidget(compose);
     tabs_->addTab(page.widget, tabTitle(name));
     dress(page);
@@ -432,6 +439,11 @@ void Chat::send(QWidget* widget) {
     const auto text = page->input->text().trimmed();
     if (text.isEmpty())
         return;
+    if (const auto length = text.toUcs4().size(); length > kMaxLength) {
+        add(*page, Line::Kind::Event,
+            escaped(tr("The message is too long: %1 of at most %2 characters.").arg(length).arg(kMaxLength)));
+        return;
+    }
     if (page == pages_.begin())
         connection_.writeToChannel(text);
     else
@@ -465,6 +477,69 @@ void Chat::sendFiles(const QStringList& paths) {
         if (!connection_.offerFile(path, to))
             add(*page, Line::Kind::Event,
                 escaped(tr("%1 cannot be sent: it is empty or cannot be read").arg(QFileInfo{path}.fileName())));
+}
+
+bool Chat::askToSend(const QString& what, const QPixmap& preview) {
+    const auto* page = currentPage();
+    if (!page)
+        return false;
+    if (!mayDropFiles()) {
+        add(*currentPage(), Line::Kind::Event, escaped(tr("You cannot send files here.")));
+        return false;
+    }
+    const bool toChannel = page == &pages_.front();
+    const auto target = [&, widget = page->widget]() -> std::uint32_t {
+        // It may be another one, or none, when the question is answered.
+        const auto* now = currentPage();
+        const auto* self = connection_.self();
+        return !now || now->widget != widget || !self ? 0 : toChannel ? self->channelId : now->sessionId;
+    };
+    const auto before = target();
+    const auto name = toChannel ? tr("everyone in %1").arg(
+                                      QString::fromStdString(connection_.server().channels.at(before).name))
+                                : page->name;
+    QMessageBox box{QMessageBox::Question, tr("Send"), tr("Send %1 to %2?").arg(what, name), QMessageBox::NoButton, this};
+    box.setObjectName("pasteBox");
+    box.setTextFormat(Qt::PlainText);
+    if (!preview.isNull())
+        box.setIconPixmap(preview);
+    auto* yes = box.addButton(tr("Send"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(yes);
+    box.exec();
+    if (box.clickedButton() != yes)
+        return false;
+    if (before == 0 || target() != before || !mayDropFiles()) {
+        addEvent(tr("Nothing was sent, as you are somewhere else now."));
+        return false;
+    }
+    return true;
+}
+
+void Chat::paste(const QStringList& paths) {
+    const auto what = paths.size() == 1 ? QFileInfo{paths.front()}.fileName() : tr("%1 files").arg(paths.size());
+    if (askToSend(what))
+        sendFiles(paths);
+}
+
+void Chat::paste(const QImage& image) {
+    const QSize most{360, 240};
+    const auto preview = image.width() > most.width() || image.height() > most.height()
+                             ? image.scaled(most, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                             : image;
+    if (!askToSend(tr("this picture (%1 × %2)").arg(image.width()).arg(image.height()), QPixmap::fromImage(preview)))
+        return;
+    if (!pasted_)
+        pasted_ = std::make_unique<QTemporaryDir>(QDir::temp().filePath(QStringLiteral("openspeak-pasted-XXXXXX")));
+    const auto name = tr("Picture") + QDateTime::currentDateTime().toString(QStringLiteral(" yyyy-MM-dd HH-mm-ss"));
+    auto path = pasted_->filePath(name + QStringLiteral(".png"));
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = pasted_->filePath(QStringLiteral("%1 (%2).png").arg(name).arg(n));
+    if (!pasted_->isValid() || !image.save(path)) {
+        addEvent(tr("The picture could not be saved in order to send it."));
+        return;
+    }
+    sendFiles({path});
 }
 
 void Chat::chooseFiles() {
