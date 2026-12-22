@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
@@ -29,6 +30,10 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Of all messages of a client, whatever they are, against flooding. Far more than people
 /// cause, also with many file transfers starting at once; beyond, the connection ends.
 const MESSAGE_RATE: Rate = Rate { count: 200, seconds: 10 };
+/// Of the packets of sound a bot sends. The shortest ones last 2.5 ms, which makes 400 a second.
+const SOUND_RATE: Rate = Rate { count: 5000, seconds: 10 };
+/// The largest packet Opus can produce for one frame.
+const MAX_SOUND: usize = 1275;
 const TOO_MANY_MESSAGES: Refusal =
     refuse(ErrorCode::TooManyMessages, "too many messages in a short time, disconnected");
 
@@ -137,9 +142,10 @@ async fn read(
     replies: &mpsc::WeakSender<ServerMessage>,
 ) {
     let mut paid_until = std::time::Instant::now();
+    let mut sound_until = paid_until;
     let mut sent_icons = HashSet::new();
     while let Some(frame) = next_frame(stream).await {
-        // The sound of bots comes many times a second, and is limited by the media part.
+        // The sound of bots comes many times a second, and has a limit of its own.
         let sound = bot && matches!(frame, Frame::Binary(_));
         if !sound && !allow(&mut paid_until, MESSAGE_RATE) {
             warn!(session = id, "too many messages, disconnected");
@@ -149,8 +155,15 @@ async fn read(
         let text = match frame {
             Frame::Text(text) => text,
             // Bots have no media connection and send their sound here, packet by packet.
+            // The media part refuses what is faster than it plays, but only once it has seen it:
+            // a flood must not get that far, as its queues have no end.
             Frame::Binary(packet) if bot => {
-                server.hub.media().bot_sound(id, packet);
+                let media = server.hub.media();
+                if packet.len() <= MAX_SOUND && allow(&mut sound_until, SOUND_RATE) {
+                    media.bot_sound(id, packet);
+                } else {
+                    media.stats().packets_rejected.fetch_add(1, Relaxed);
+                }
                 continue;
             }
             Frame::Binary(_) => {

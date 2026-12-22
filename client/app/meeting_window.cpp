@@ -20,6 +20,8 @@ QString nameIn(const std::vector<MeetingWindow::Person>& people, std::uint32_t i
 }  // namespace
 
 MeetingWindow::MeetingWindow() {
+    // The program ends with its main window, whatever else is open.
+    setAttribute(Qt::WA_QuitOnClose, false);
     setWindowTitle(tr("Cameras"));
     setMinimumSize(320, 240);
     resize(960, 600);

@@ -84,6 +84,7 @@
 #include "app/chat.hpp"
 #include "app/screen_window.hpp"
 #include "app/server_page.hpp"
+#include "app/profile_store.hpp"
 #include "app/settings_dialog.hpp"
 #include "app/sounds.hpp"
 #include "app/share_dialog.hpp"
@@ -601,6 +602,74 @@ private Q_SLOTS:
         QCOMPARE(trustedCertificate(address), QString(43, u'B'));
     }
 
+    void serversDoNotPassForOthers() {
+        Window a;
+        const ServerAddress address{QStringLiteral("127.0.0.1:%1").arg(port_), true, {}};
+        bool accept = true;
+        int asked = 0;
+        QString text;
+        QTimer answer;
+        connect(&answer, &QTimer::timeout, &a, [&] {
+            for (auto* box : a.findChildren<QMessageBox*>()) {
+                if (!box->isVisible())
+                    continue;
+                if (box->objectName() == QStringLiteral("knownServerBox")) {
+                    ++asked;
+                    text = box->text();
+                    if (!accept)
+                        return box->button(QMessageBox::Cancel)->click();
+                }
+                for (auto* button : box->buttons())
+                    if (box->buttonRole(button) == QMessageBox::AcceptRole)
+                        return button->click();
+            }
+        });
+        answer.start(50);
+        const auto enter = [&] {
+            a.findChild<ConnectPage*>()->setServer(address);
+            a.get<QLineEdit>("nickname")->setText(QStringLiteral("Anna"));
+            a.get<QLineEdit>("password")->setText(QStringLiteral("pw"));
+            a.get<QPushButton>("connect")->click();
+        };
+        const auto leave = [&] {
+            a.connection().close();
+            QTRY_COMPARE(a.connection().state(), Connection::State::Offline);
+        };
+        enter();
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        leave();
+        // Where it was met is remembered: the address and the key.
+        const auto known = knownServers();
+        QCOMPARE(known.size(), 1u);
+        const auto id = known.begin()->first;
+        QVERIFY(known.begin()->second.contains(address.url().toStdString()));
+        QVERIFY(known.begin()->second.contains(trustedCertificate(address).toStdString()));
+        enter();
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        leave();
+        QCOMPARE(asked, 0);
+
+        // As if that id belonged to a server somewhere else: no login without asking.
+        const auto key = QStringLiteral("identities/") + QString::fromStdString(id);
+        QSettings{}.setValue(key, QStringList{QStringLiteral("wss://voice.example.org:9870/ws"), QString(43, u'A')});
+        accept = false;
+        enter();
+        QTRY_COMPARE_WITH_TIMEOUT(asked, 1, 10000);
+        QTRY_COMPARE(a.connection().state(), Connection::State::Offline);
+        QVERIFY2(text.contains(QStringLiteral("voice.example.org:9870")), qPrintable(text));
+        QVERIFY(a.error().contains(QStringLiteral("claims to be another")));
+        QCOMPARE(knownServers()[id].size(), 2u);
+        // Whoever knows that it is the same is asked only once.
+        accept = true;
+        enter();
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(asked, 2);
+        leave();
+        enter();
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QCOMPARE(asked, 2);
+    }
+
     void peopleMeetInChannels() {
         Window a, b;
         a.login(port_, QStringLiteral("Anna"));
@@ -1006,6 +1075,17 @@ private Q_SLOTS:
         w.installOnQuit();
         QVERIFY(started.endsWith(QStringLiteral("OpenSpeak-Setup-9.0.0.exe")));
         QVERIFY(!restart);
+
+        // Installed at once after all, only one installer runs, not another one on quitting.
+        w.get<QPushButton>("updateOnQuit")->click();
+        int installers = 0;
+        w.setInstaller([&](const QString&, bool) {
+            ++installers;
+            return true;
+        });
+        w.get<QPushButton>("updateNow")->click();
+        w.installOnQuit();
+        QCOMPARE(installers, 1);
         QFile::remove(started);
 
         // An installer that cannot be started stays offered.
@@ -1601,6 +1681,8 @@ private Q_SLOTS:
                            tree->visualItemRect(c.item(QStringLiteral("Anna"))).center().y()});
         auto* meeting = c.meetingWindow();
         QVERIFY(meeting && meeting->isVisible());
+        // It does not keep the program, and with it the microphone, on after the main window.
+        QVERIFY(!meeting->testAttribute(Qt::WA_QuitOnClose));
         QTRY_VERIFY(meeting->shown() == std::vector<std::uint32_t>{anna});
         QTRY_VERIFY_WITH_TIMEOUT(a.connection().cameraWatchers().contains(carla), 10000);
         // The test picture has a red corner, so it arrives the right way round.
@@ -2433,6 +2515,11 @@ private Q_SLOTS:
         QVERIFY(!w.get<QLabel>("status")->text().isEmpty());
         QTRY_VERIFY(w.get<QLabel>("status")->width() >= w.get<QLabel>("status")->sizeHint().width());
         picture(w, QStringLiteral("5-reconnecting"));
+        // The key works meanwhile, or the microphone would be on afterwards.
+        Q_EMIT w.audio().muteKeyPressed();
+        QVERIFY(!w.connection().muted());
+        Q_EMIT w.audio().muteKeyPressed();
+        QVERIFY(w.connection().muted());
         startServer();
         QTRY_VERIFY_WITH_TIMEOUT(w.connection().voiceReady(), 30000);
         QTRY_VERIFY(w.tree().contains(QStringLiteral("Talk: Anna")));
@@ -2762,6 +2849,31 @@ private Q_SLOTS:
         QCOMPARE(QApplication::font(), font);
     }
 
+    void closingAWindowEndsAllItsScreens() {
+        Window a, b, c, d;
+        a.login(port_, QStringLiteral("Anna"));
+        b.login(port_, QStringLiteral("Ben"));
+        c.login(port_, QStringLiteral("Carla"));
+        d.login(port_, QStringLiteral("Dora"));
+        for (auto* w : {&a, &b, &c, &d})
+            QTRY_VERIFY_WITH_TIMEOUT(w->connection().voiceReady(), 10000);
+        if (d.connection().maxWatched() < 3)
+            QSKIP("the server allows fewer screens");
+        if (!d.settings().screensTogether)
+            d.screenWindow().togetherRequested(true);
+        for (auto* w : {&a, &b, &c}) {
+            w->connection().startSharing({});
+            QTRY_VERIFY(d.connection().mayWatch(*w->connection().self()));
+            d.connection().watch(w->connection().self()->sessionId);
+        }
+        QCOMPARE(d.screenWindow().screens().size(), 3u);
+        d.screenWindow().close();
+        QVERIFY(d.connection().watching().empty());
+        for (auto* w : {&a, &b, &c})
+            QTRY_VERIFY(w->connection().watchers().empty());
+        QVERIFY(!d.screenWindow().isVisible());
+    }
+
     void encoderFollowsTheSettings() {
         // Windows' own H.264 encoder stands in for a graphics card.
         _putenv_s("OPENSPEAK_H264_SOFTWARE", "1");
@@ -2799,8 +2911,19 @@ private Q_SLOTS:
             });
             Q_EMIT a.findChild<ServerPage*>()->settingsRequested();
         };
+        // The webcam as well.
+        a.connection().startCamera();
+        QTRY_VERIFY(b.connection().mayWatchCamera(*a.connection().self()));
+        b.connection().watchCameras(QStringLiteral("test"), {anna});
+        const auto camera = [&](VideoCodec codec) {
+            auto& engine = a.connection().camera();
+            engine.submit(desk.constBits(), static_cast<std::size_t>(desk.bytesPerLine()), desk.width(), desk.height());
+            return engine.stats().framesSent > 0 && engine.stats().codec == codec;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(camera(VideoCodec::H264), 15000);
         choose(1);
         QTRY_VERIFY_WITH_TIMEOUT(shown("VP9 (processor)"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(camera(VideoCodec::Vp9), 15000);
         choose(0);
         QTRY_VERIFY_WITH_TIMEOUT(shown("H.264 (graphics card)"), 15000);
         QTRY_VERIFY_WITH_TIMEOUT(b.connection().screen().codecOf(anna) == VideoCodec::H264, 15000);
@@ -2819,6 +2942,40 @@ private Q_SLOTS:
         });
         window.findChild<QPushButton*>(QStringLiteral("settings"))->click();
         QVERIFY(opened);
+    }
+
+    void settingsKeepWhatChangedMeanwhile() {
+        Window w;
+        const SavedServer added{QStringLiteral("New"), {QStringLiteral("new.example.org"), true, {}}, true, {}};
+        QTimer::singleShot(0, &w, [&] {
+            auto* dialog = qobject_cast<SettingsDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            // As when a connection comes up behind the dialog.
+            Q_EMIT w.findChild<ConnectPage*>()->serversChanged({added});
+            dialog->findChild<QComboBox*>(QStringLiteral("encoding"))->setCurrentIndex(1);
+            dialog->accept();
+        });
+        w.get<QPushButton>("settings")->click();
+        QVERIFY(!w.settings().screenHardware);
+        QCOMPARE(w.settings().servers.size(), 1);
+        QCOMPARE(w.settings().servers.first().name, added.name);
+        QCOMPARE(Settings::load().servers.size(), 1);
+    }
+
+    void profilesAreExplainedInGerman() {
+        QTranslator german;
+        QVERIFY(german.load(QStringLiteral(":/i18n/openspeak_de.qm")));
+        QCoreApplication::installTranslator(&german);
+        QString title;
+        QTimer::singleShot(0, this, [&] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                title = dialog->windowTitle();
+                dialog->accept();
+            }
+        });
+        ensureProfile(nullptr);
+        QCoreApplication::removeTranslator(&german);
+        QCOMPARE(title, QStringLiteral("Willkommen bei OpenSpeak"));
     }
 
     void logFileStartsOver() {

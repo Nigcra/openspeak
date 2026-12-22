@@ -268,7 +268,7 @@ class Bot:
         await self._send("move_user", session_id=session_id, channel_id=channel_id)
 
     async def kick(self, session_id: int, reason: str | None = None) -> None:
-        await self._send("kick", session_id=session_id, reason=reason)
+        await self._send("kick", session_id=session_id, reason=reason or "")
 
     def play(self, source: str | os.PathLike[str]) -> asyncio.Task[None]:
         """Plays a file, or an http(s) link such as web radio, in the bot's channel. Needs

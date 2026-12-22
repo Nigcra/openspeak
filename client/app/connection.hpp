@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QElapsedTimer>
 #include <QObject>
+#include <QStringList>
 #include <QTimer>
 
 #include <algorithm>
@@ -75,6 +76,8 @@ public:
     /// After certificateUnknown(): trusts the certificate with this key from now on, and connects
     /// again as before.
     void trustAndRetry(const QString& fingerprint);
+    /// After serverKnownElsewhere(): takes the server for that one from now on, and connects again.
+    void acceptServerAndRetry(const QString& serverId);
 
     State state() const { return state_; }
     bool voiceReady() const { return voiceReady_; }
@@ -241,12 +244,16 @@ Q_SIGNALS:
     /// The server's certificate is not trusted yet; closed() comes first. The user may compare
     /// `fingerprint` with what the server shows, and trust it with trustAndRetry().
     void certificateUnknown(const QString& fingerprint);
+    /// The server says it is one we know, but from other places than this one; closed() comes
+    /// first. If the user knows better, acceptServerAndRetry() goes on.
+    void serverKnownElsewhere(const QString& serverId, const QStringList& hosts);
 
 private:
     struct Listener;
 
     void start();
     void stop();
+    void retry();
     void setState(State state);
     void sendState();
     void sendWhisper();

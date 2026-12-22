@@ -19,7 +19,7 @@ mod view;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use openspeak_protocol::{ChannelId, SessionId};
 use tokio::net::UdpSocket;
@@ -180,6 +180,7 @@ impl MediaHandle {
         for (index, ((command_tx, command_rx), (work_tx, work_rx))) in
             channels.into_iter().enumerate()
         {
+            let waiting = Arc::new(AtomicUsize::new(0));
             let shard = engine::Shard::new(engine::ShardSetup {
                 index,
                 socket: socket.clone(),
@@ -187,13 +188,14 @@ impl MediaHandle {
                 max_screen_kbps,
                 directory: directory.clone(),
                 shards: engine::Peers { work: work.clone() },
+                waiting: waiting.clone(),
                 events: event_tx.clone(),
                 stats: stats.clone(),
             });
             tokio::spawn(shard.run(command_rx, work_rx));
-            inboxes.push(dispatch::ShardInbox { commands: command_tx, work: work_tx });
+            inboxes.push(dispatch::ShardInbox { commands: command_tx, work: work_tx, waiting });
         }
-        let dispatcher = dispatch::Dispatcher { socket, directory, shards: inboxes };
+        let dispatcher = dispatch::Dispatcher { socket, directory, shards: inboxes, warned: None };
         tokio::spawn(dispatcher.run(command_rx));
         (Self { commands, stats }, events)
     }

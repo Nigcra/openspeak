@@ -80,6 +80,8 @@ public:
 private:
     void offerUpdate(const Release& release, bool asked);
     void installUpdate();
+    /// From the settings dialog, which only knows what the rest was when it was opened.
+    void applyDialog(Settings chosen);
     /// The bar above everything else that tells about a new version.
     enum class UpdateStep { Hidden, Offered, Downloading, Ready, Failed };
     void showUpdate(UpdateStep step, const QString& reason = {});
@@ -87,6 +89,8 @@ private:
     void connectToServer();
     /// Asks once whether to trust a certificate the server made for itself.
     void askToTrust(const QString& fingerprint);
+    /// Asks whether a server may be one that is known from other addresses.
+    void askAboutKnownServer(const QString& serverId, const QStringList& hosts);
     /// Whether a key from a link may replace the one trusted so far; trusts it if so.
     bool askToTrustLink(const ServerAddress& address);
     void openSettings();

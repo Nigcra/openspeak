@@ -7,7 +7,7 @@ use anyhow::{Context, ensure};
 use clap::{Parser, Subcommand};
 use openspeak_server::access::Access;
 use openspeak_server::store::{self, Actor, Change, Store};
-use openspeak_server::tls::{Acceptor, Identity, Tls};
+use openspeak_server::tls::{Acceptor, Identity, Tls, close_silent};
 use openspeak_server::{Config, FileRelay, app, detect_ip, new_bot_key, password};
 use tokio::net::UdpSocket;
 use tracing::{info, warn};
@@ -421,7 +421,7 @@ async fn main() -> anyhow::Result<()> {
         info!("certificate key {fingerprint}");
         info!("link to join: openspeak://{host}:{}#{fingerprint}", args.listen.port());
     }
-    axum_server::bind(args.listen)
+    close_silent(axum_server::bind(args.listen))
         .acceptor(Acceptor { tls })
         .handle(handle)
         .serve(app)

@@ -123,6 +123,7 @@ pub struct Shard {
     max_screen_kbps: u32,
     directory: Arc<Directory>,
     shards: Peers,
+    waiting: Arc<AtomicUsize>,
     peers: HashMap<SessionId, Peer>,
     /// Of every session, not only those of this shard. Kept apart from `peers`: a route may be
     /// set before media connects.
@@ -278,6 +279,8 @@ pub struct ShardSetup {
     pub max_screen_kbps: u32,
     pub directory: Arc<Directory>,
     pub shards: Peers,
+    /// Datagrams in the queue of work, see `ShardInbox`.
+    pub waiting: Arc<AtomicUsize>,
     pub events: mpsc::UnboundedSender<MediaEvent>,
     pub stats: Arc<MediaStats>,
 }
@@ -291,6 +294,7 @@ impl Shard {
             max_screen_kbps,
             directory,
             shards,
+            waiting,
             events,
             stats,
         } = setup;
@@ -301,6 +305,7 @@ impl Shard {
             max_screen_kbps,
             directory,
             shards,
+            waiting,
             peers: HashMap::new(),
             routes: HashMap::new(),
             bots: HashMap::new(),
@@ -345,7 +350,11 @@ impl Shard {
                         }
                     }
                 }
-                () = tokio::time::sleep_until(wake_at.into()) => self.handle_timeouts(),
+                () = tokio::time::sleep_until(wake_at.into()) => {}
+            }
+            // Here instead of above, as that branch gets no turn while there is work all the time.
+            if wake_at <= Instant::now() {
+                self.handle_timeouts();
             }
             self.drive_dirty();
             self.outbox.send(&self.socket).await;
@@ -359,7 +368,10 @@ impl Shard {
 
     fn handle_work(&mut self, item: Work) {
         match item {
-            Work::Datagram(data, source) => self.handle_datagram(&data, source),
+            Work::Datagram(data, source) => {
+                self.waiting.fetch_sub(1, Relaxed);
+                self.handle_datagram(&data, source);
+            }
             Work::Sound(sound) => self.play(sound),
             Work::Picture(picture) => self.show(&picture),
             Work::Keyframe(sharer) => self.request_keyframe(sharer, Instant::now()),

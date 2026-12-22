@@ -357,6 +357,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Achtung: Das Zertifikat dieses Servers hat sich geändert. Vielleicht versucht jemand mitzuhören. Verbinde dich nur über einen neuen Link von der Person, die den Server betreibt.</translation>
     </message>
     <message>
+        <source>Warning: this server claims to be another one that you know. It may be trying to log in there as you.</source>
+        <translation>Achtung: Dieser Server gibt sich als ein anderer aus, den du kennst. Vielleicht versucht er, sich dort als du anzumelden.</translation>
+    </message>
+    <message>
         <source>Warning: this server used to have a certificate of an authority, and now has one it made itself. Somebody may be trying to listen in. Connect only with a new link from whoever runs the server.</source>
         <translation>Achtung: Dieser Server hatte bisher ein Zertifikat einer Zertifizierungsstelle und hat jetzt ein selbst ausgestelltes. Vielleicht versucht jemand mitzuhören. Verbinde dich nur über einen neuen Link von der Person, die den Server betreibt.</translation>
     </message>
@@ -676,6 +680,18 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Trust the new key</source>
         <translation>Neuem Schlüssel vertrauen</translation>
+    </message>
+    <message>
+        <source>Is this the same server?</source>
+        <translation>Ist das derselbe Server?</translation>
+    </message>
+    <message>
+        <source>%1 says it is a server that you know from another address: %2. That is right if the same server can be reached in both ways. If not, it is trying to log in to the other server as you, with all your rights there. Connect only if whoever runs the server told you about this address.</source>
+        <translation>%1 gibt sich als ein Server aus, den du unter einer anderen Adresse kennst: %2. Das ist in Ordnung, wenn derselbe Server auf beiden Wegen erreichbar ist. Wenn nicht, versucht er, sich mit all deinen Rechten als du bei dem anderen Server anzumelden. Verbinde dich nur, wenn dir die Person, die den Server betreibt, diese Adresse genannt hat.</translation>
+    </message>
+    <message>
+        <source>It is the same server</source>
+        <translation>Es ist derselbe Server</translation>
     </message>
     <message>
         <source>Trust this server?</source>

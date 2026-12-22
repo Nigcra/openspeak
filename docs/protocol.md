@@ -19,6 +19,11 @@ server logs and shows in its web interface and in links: `openspeak://host:port#
 such a key, clients ask the user once; afterwards they refuse another key, and a certificate of
 the server's own where an authority had signed one before.
 
+The challenge below names the server by an id. As the server it comes from could have got it from
+another one, to log in there with the answer, clients remember at which addresses and with which
+keys they met an id. They do not answer for a known id from another address with another key, unless
+the user confirms that it is the same server.
+
 Clients before 0.1.6 that connect without TLS from another computer get only `error` with
 `unsupported_version` and `client` set to `0.1.6`, and the connection closes.
 
@@ -244,7 +249,7 @@ to end (DTLS). The server only introduces the two sides and never stores anythin
    valid for 6 hours.
 3. The receiver waits for the data channel that the sender opens. The two exchange the session
    description (`{"type", "sdp"}`) and candidates (`{"candidate", "mid"}`) in `file_signal`, which
-   the server passes on without looking inside.
+   the server passes on without looking inside. It refuses signals of more than 16 KiB or 32 values.
 4. On a data channel with the protocol `openspeak-file/2`, the sender first sends the text
    `manifest {"files": [{"path", "size"}]}`. A lone file has one entry with an empty `path`; the
    files of a folder each have a `path` inside it, with `/` between folders. The sizes add up to

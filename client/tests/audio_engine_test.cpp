@@ -251,6 +251,40 @@ TEST_CASE("speakers are decoded, mixed and individually adjustable") {
     CHECK(receiver.speakers().size() == 2);
 }
 
+TEST_CASE("somebody who spoke before is heard at once on a new connection") {
+    AudioEngine sender{unprocessed()};
+    AudioEngine receiver{unprocessed()};
+    Recorder recorder{sender};
+    sender.setGate({.mode = TransmitMode::Continuous});
+    for (std::size_t i = 0; i < 20; ++i)
+        sender.capture(tone(0.25f, i * kBlock));
+    const auto packets = recorder.take();
+    REQUIRE(packets.size() == 10);
+
+    // The server numbers the packets of every connection from 1 on, in a stream of its own.
+    const auto loudest = [&](std::uint8_t connection, int first) {
+        auto sequence = first;
+        for (auto packet : packets) {
+            packet[2] = static_cast<std::byte>(sequence >> 8);
+            packet[3] = static_cast<std::byte>(sequence & 0xff);
+            packet[8] = std::byte{connection};
+            ++sequence;
+            receiver.receive(0, from(7, packet));
+        }
+        std::this_thread::sleep_for(50ms);  // initial buffering
+        float level = -120;
+        std::vector<float> out(kBlock);
+        for (int i = 0; i < 40; ++i) {
+            receiver.render(out);
+            level = std::max(level, levelDb(out));
+        }
+        return level;
+    };
+    CHECK(loudest(1, 3000) > -20);
+    CHECK(loudest(1, 1) < -60);  // On the same connection these are only late.
+    CHECK(loudest(2, 1) > -20);
+}
+
 TEST_CASE("speaking with priority turns the others down, but not whispers") {
     AudioEngine sender{unprocessed()};
     AudioEngine receiver{unprocessed()};

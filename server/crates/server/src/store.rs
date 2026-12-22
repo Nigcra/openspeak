@@ -1032,14 +1032,19 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
             actor == *account_id
                 || can(ManageAccounts) && access.may_impersonate(actor, *account_id)
         }),
-        Change::SetDisabled { account_id, .. }
-        | Change::DeleteAccount { account_id }
-        | Change::RenewBotKey { account_id, .. } => {
+        Change::SetDisabled { account_id, .. } | Change::DeleteAccount { account_id } => {
             can(ManageAccounts) && outranks(Some(*account_id))
         }
-        Change::HandOver { account_id, profile_id } => {
-            can(ManageAccounts) && outranks(Some(*account_id)) && outranks(Some(*profile_id))
-        }
+        // Whoever gets the new key can log in as the bot.
+        Change::RenewBotKey { account_id, .. } => account.is_some_and(|actor| {
+            can(ManageAccounts) && access.may_impersonate(actor, *account_id)
+        }),
+        // The profile may be the actor's own, who then is that account.
+        Change::HandOver { account_id, profile_id } => account.is_some_and(|actor| {
+            can(ManageAccounts)
+                && access.may_impersonate(actor, *account_id)
+                && outranks(Some(*profile_id))
+        }),
         Change::CreateChannel { parent_id, .. } => access.can(account, ManageChannels, *parent_id),
         Change::RenameChannel { channel_id, .. } | Change::SetIcon { channel_id, .. } => {
             access.can(account, ManageChannels, Some(*channel_id))

@@ -101,6 +101,36 @@ void trustCertificate(const ServerAddress& server, const QString& certificate) {
         QSettings{}.setValue(key, certificate);
 }
 
+std::map<std::string, std::set<std::string>> knownServers() {
+    std::map<std::string, std::set<std::string>> known;
+    QSettings store;
+    store.beginGroup(QStringLiteral("identities"));
+    for (const auto& id : store.childKeys())
+        for (const auto& place : store.value(id).toStringList())
+            known[id.toStdString()].insert(place.toStdString());
+    return known;
+}
+
+void rememberServer(const std::string& id, const std::vector<std::string>& places) {
+    // Every server makes up 16 random bytes for itself. Others cannot be a server worth
+    // pretending to be, and would not do as names of settings.
+    if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos)
+        return;
+    // Certificates of authorities get a new key every few months.
+    constexpr qsizetype kPlaces = 20;
+    QSettings store;
+    const auto key = QStringLiteral("identities/") + QString::fromStdString(id);
+    const auto before = store.value(key).toStringList();
+    auto now = before;
+    for (const auto& place : places)
+        if (const auto text = QString::fromStdString(place); !text.isEmpty() && !now.contains(text))
+            now.append(text);
+    while (now.size() > kPlaces)
+        now.removeFirst();
+    if (now != before)
+        store.setValue(key, now);
+}
+
 bool ServerAddress::isLocal() const {
     const auto name = parse(*this).host();
     return name == QStringLiteral("localhost") || QHostAddress{name}.isLoopback();

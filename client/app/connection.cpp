@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QUrl>
 
 #include <algorithm>
 #include <array>
@@ -247,9 +248,21 @@ void Connection::trustAndRetry(const QString& fingerprint) {
         return;
     trustCertificate(address_, fingerprint);
     config_.trustedKey = fingerprint.toStdString();
+    log::info("trusting the certificate with key " + config_.trustedKey + " from now on");
+    retry();
+}
+
+void Connection::acceptServerAndRetry(const QString& serverId) {
+    if (state_ != State::Offline || config_.url.empty())
+        return;
+    rememberServer(serverId.toStdString(), {config_.url});
+    log::warning("taking " + config_.url + " for the known server " + serverId.toStdString() + " from now on");
+    retry();
+}
+
+void Connection::retry() {
     attempts_ = 0;
     audioUse_.emplace(audio_);
-    log::info("trusting the certificate with key " + config_.trustedKey + " from now on");
     setState(State::Connecting);
     start();
 }
@@ -1036,6 +1049,7 @@ void Connection::start() {
     ownOffers_.clear();
     offers_.clear();
     accepted_.clear();
+    config_.knownServers = knownServers();
     listener_ = std::make_unique<Listener>(*this);
     try {
         session_ = std::make_unique<Session>(config_, audio_.engine(), *listener_, &screen_, &sound_, &camera_);
@@ -1077,6 +1091,9 @@ void Connection::onWelcome(const ServerState& server) {
         trustCertificate(address_, certificate);
         config_.trustedKey = certificate.toStdString();
     }
+    // Without a certificate it is a server on this computer.
+    if (const auto identity = session_ ? session_->identity() : Session::Identity{}; !identity.key.empty())
+        rememberServer(identity.id, {config_.url, identity.key});
     log::info("welcome from \"" + server.serverName + "\": " + std::to_string(server.users.size()) +
               " user(s), " + std::to_string(server.channels.size()) + " channel(s)");
     attempts_ = 0;
@@ -1170,6 +1187,13 @@ void Connection::onClosed(const Closed& closed) {
     if (closed.reason == CloseReason::Untrusted && closed.code == "unknown_certificate" &&
         !closed.fingerprint.empty())
         Q_EMIT certificateUnknown(QString::fromStdString(closed.fingerprint));
+    if (closed.reason == CloseReason::Untrusted && closed.code == "server_elsewhere") {
+        QStringList hosts;
+        for (const auto& place : config_.knownServers[closed.serverId])
+            if (const QUrl url{QString::fromStdString(place)}; !url.host().isEmpty())
+                hosts << url.authority();
+        Q_EMIT serverKnownElsewhere(QString::fromStdString(closed.serverId), hosts);
+    }
     const auto client = QString::fromStdString(closed.client);
     if (isNewer(client, QStringLiteral(OPENSPEAK_VERSION)))
         Q_EMIT updateNeeded(client);
@@ -1200,6 +1224,9 @@ QString Connection::explain(const Closed& closed) const {
             return tr("Warning: this server used to have a certificate of an authority, and now "
                       "has one it made itself. Somebody may be trying to listen in. Connect only "
                       "with a new link from whoever runs the server.");
+        if (closed.code == "server_elsewhere")
+            return tr("Warning: this server claims to be another one that you know. It may be trying to log in "
+                      "there as you.");
         return tr("No secure connection is possible: the server does not use encryption, or its "
                   "certificate is not valid.");
     case CloseReason::ProtocolMismatch:

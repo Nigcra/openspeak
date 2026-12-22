@@ -52,10 +52,12 @@ private:
     void onFrame(const QVideoFrame& frame);
     void deliver(const QImage& original);
     void testPicture();
+    void fail(unsigned run, const QString& reason);
     QImage turned(const QImage& picture) const;
 
     ScreenEngine& engine_;
     bool running_ = false;
+    unsigned run_ = 0;  ///< Counts starts and stops, to tell apart what belongs to an earlier one.
     std::unique_ptr<QCamera> camera_;
     std::unique_ptr<QMediaCaptureSession> session_;
     std::unique_ptr<QVideoSink> sink_;

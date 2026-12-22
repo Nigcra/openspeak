@@ -3,7 +3,11 @@
 #include <QList>
 #include <QString>
 
+#include <map>
 #include <optional>
+#include <set>
+#include <string>
+#include <vector>
 
 #include "app/theme.hpp"
 #include "core/voice_gate.hpp"
@@ -51,6 +55,11 @@ std::optional<ServerAddress> serverOfLink(const QString& link, const QList<Saved
 /// The certificate trusted for a server, as Session::Config::trustedKey takes it; empty for none.
 QString trustedCertificate(const ServerAddress& server);
 void trustCertificate(const ServerAddress& server, const QString& certificate);
+
+/// Where servers were met before, as Session::Config::knownServers takes it.
+std::map<std::string, std::set<std::string>> knownServers();
+/// Notes that the server with this id was met at a URL, or with the key of a certificate.
+void rememberServer(const std::string& id, const std::vector<std::string>& places);
 
 /// What the user chose, remembered between runs. The server password is not.
 struct Settings {

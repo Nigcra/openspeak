@@ -63,6 +63,7 @@ both!(
     only_real_profiles_get_in,
     names_of_profiles_with_rights_are_protected,
     a_new_profile_takes_over_an_old_one,
+    new_keys_are_no_way_to_more_rights,
     administrators_are_marked,
     groups_have_icons,
     the_web_interface_moderates_who_is_connected,
@@ -949,6 +950,19 @@ async fn bots_play_sound_to_their_channel(kind: Kind) {
     elsewhere.ws.send_sound(&frame(1)).await;
     assert_eq!(elsewhere.ws.error().await, ErrorCode::BadMessage);
 
+    // Nor does a flood keep others from being heard, or the bot afterwards.
+    for _ in 0..20_000 {
+        bot.send_sound(&[0; 2000]).await;
+        bot.send_sound(&[]).await;
+    }
+    elsewhere.join(LOBBY).await;
+    elsewhere.speak(b"still here");
+    let from = elsewhere.id;
+    elsewhere.run_for(Duration::from_millis(50)).await;
+    listener.run_for(Duration::from_millis(500)).await;
+    assert_eq!(std::mem::take(&mut listener.heard), [(from, b"still here".to_vec())]);
+    elsewhere.join(TALK).await;
+
     // Not without the permission to speak.
     let bot_subject = json!({ "kind": "account", "id": id });
     api.rule(bot_subject, None, "speak", json!(false)).await;
@@ -1326,6 +1340,46 @@ async fn a_new_profile_takes_over_an_old_one(kind: Kind) {
     let mut ws = Signaling::open(server).await;
     let refused = ws.profile_login("Ben", None, &profile_key("old pc")).await;
     assert_eq!(error_code(refused), ErrorCode::AccountRequired);
+}
+
+async fn new_keys_are_no_way_to_more_rights(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let helper_id = account(&store, "Helper", None).await;
+    let server = start_server_with(None, Some(store)).await;
+    let admin = Api::login(server, "Admin").await;
+    let helper = Api::login(server, "Helper").await;
+    let subject = |id: u64| json!({ "kind": "account", "id": id });
+    admin.rule(subject(helper_id.into()), None, "manage_accounts", json!(true)).await;
+
+    let bot = admin.ok("POST", "/bots", json!({ "name": "Radio" })).await["id"].as_u64().unwrap();
+    for name in ["ben", "helpers own"] {
+        let mut ws = Signaling::open(server).await;
+        welcome_of(ws.profile_login(name, None, &profile_key(name)).await);
+    }
+    let accounts = admin.get("/accounts").await;
+    let id_of = |name: &str| {
+        let mut accounts = accounts.as_array().unwrap().iter();
+        accounts.find(|a| a["name"] == name).unwrap()["id"].as_u64().unwrap()
+    };
+    let (ben, own) = (id_of("ben"), id_of("helpers own"));
+    let renew = format!("/bots/{bot}/key");
+    let hand_over = format!("/accounts/{ben}/hand-over");
+
+    // A right in a single channel is enough: with the key, the helper would have it as well.
+    admin.rule(subject(bot), Some(TALK), "manage_channels", json!(true)).await;
+    admin.rule(subject(ben), Some(TALK), "manage_channels", json!(true)).await;
+    assert_eq!(helper.err("POST", &renew, Value::Null).await, "permission_denied");
+    let to_own = json!({ "profile_id": own });
+    assert_eq!(helper.err("POST", &hand_over, to_own.clone()).await, "permission_denied");
+
+    // Without it, both are what managing accounts is for.
+    admin.rule(subject(bot), Some(TALK), "manage_channels", Value::Null).await;
+    admin.rule(subject(ben), Some(TALK), "manage_channels", Value::Null).await;
+    helper.ok("POST", &renew, Value::Null).await;
+    helper.ok("POST", &hand_over, to_own).await;
+    db.drop().await;
 }
 
 async fn administrators_are_marked(kind: Kind) {

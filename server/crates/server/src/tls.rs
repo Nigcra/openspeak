@@ -27,6 +27,20 @@ pub const KEY: &str = "tls.key";
 pub const CERTIFICATE: &str = "tls.certificate";
 pub const UNTIL: &str = "tls.until";
 
+/// How long a new connection may take until its first request is there.
+const FIRST_REQUEST: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a connection may wait for its next request. Browsers simply open another one.
+const NEXT_REQUEST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Closes connections that ask for nothing, or somebody could use up all the server can have
+/// without logging in. WebSockets are not affected once they are open.
+pub fn close_silent<A: axum_server::Address, Acc>(
+    mut server: axum_server::Server<A, Acc>,
+) -> axum_server::Server<A, Acc> {
+    server.http_builder().http1().header_read_timeout(NEXT_REQUEST);
+    server.first_request_timeout(FIRST_REQUEST)
+}
+
 /// How long a certificate is valid. Clients check the key, not the dates.
 const VALID: Duration = Duration::days(3650);
 /// Renewed this long before it ends.

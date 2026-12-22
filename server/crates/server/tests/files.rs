@@ -133,6 +133,13 @@ async fn offers_reach_the_channel_and_accepting_connects_two() {
     anna.send(&ClientMessage::FileSignal { offer_id: id, session_id: ben_id, signal }).await;
     assert_eq!(ben.recv_until(signals).await.1, anna_id);
 
+    // Nothing larger than what connecting takes, also not a list that is only short as text.
+    for large in [json!("x".repeat(20_000)), json!(vec![0; 1000]), json!([[[vec![0; 40]]]])] {
+        let signal = ClientMessage::FileSignal { offer_id: id, session_id: ben_id, signal: large };
+        anna.send(&signal).await;
+        assert_eq!(anna.error().await, ErrorCode::InvalidRequest);
+    }
+
     // The STUN server tells a client its address.
     let stun = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let mut request = vec![0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42];

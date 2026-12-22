@@ -203,12 +203,17 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     serverPage_->setIdleSource(
         [this] { return std::chrono::duration_cast<std::chrono::seconds>(away_.idle()); });
     // The same as the buttons, from any program.
-    connect(&audio_, &Audio::muteKeyPressed, this, [this] {
-        if (connection_.state() == Connection::State::Online)
+    // Also while reconnecting: whoever mutes then must not be heard afterwards.
+    const auto connected = [this] {
+        return connection_.state() == Connection::State::Online ||
+               connection_.state() == Connection::State::Reconnecting;
+    };
+    connect(&audio_, &Audio::muteKeyPressed, this, [this, connected] {
+        if (connected())
             connection_.setMuted(!connection_.muted() && !connection_.deafened());
     });
-    connect(&audio_, &Audio::deafenKeyPressed, this, [this] {
-        if (connection_.state() == Connection::State::Online)
+    connect(&audio_, &Audio::deafenKeyPressed, this, [this, connected] {
+        if (connected())
             connection_.setDeafened(!connection_.deafened());
     });
     connect(connectPage_, &ConnectPage::serversChanged, this, [this](const QList<SavedServer>& servers) {
@@ -228,6 +233,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     // A server that needs a newer version: fetch it right away, even if it was skipped.
     connect(&connection_, &Connection::updateNeeded, this, [this] { checkForUpdates(true); });
     connect(&connection_, &Connection::certificateUnknown, this, &MainWindow::askToTrust);
+    connect(&connection_, &Connection::serverKnownElsewhere, this, &MainWindow::askAboutKnownServer);
     connect(&updates_, &Updates::progress, this, [this](qint64 bytes, qint64 total) {
         updateProgress_->setRange(0, 1000);
         updateProgress_->setValue(total > 0 ? static_cast<int>(bytes * 1000 / total) : 0);
@@ -418,6 +424,25 @@ void MainWindow::askToTrust(const QString& fingerprint) {
     }
 }
 
+void MainWindow::askAboutKnownServer(const QString& serverId, const QStringList& hosts) {
+    QMessageBox box{QMessageBox::Warning, tr("Is this the same server?"),
+                    tr("%1 says it is a server that you know from another address: %2. That is right if the "
+                       "same server can be reached in both ways. If not, it is trying to log in to the other "
+                       "server as you, with all your rights there. Connect only if whoever runs the server "
+                       "told you about this address.")
+                        .arg(settings_.server.host, hosts.join(QStringLiteral(", "))),
+                    QMessageBox::NoButton, this};
+    box.setObjectName("knownServerBox");
+    box.setTextFormat(Qt::PlainText);
+    auto* accept = box.addButton(tr("It is the same server"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    if (box.clickedButton() == accept) {
+        connectPage_->showError({});
+        connection_.acceptServerAndRetry(serverId);
+    }
+}
+
 void MainWindow::connectToServer() {
     settings_.server = connectPage_->server();
     settings_.nickname = connectPage_->nickname();
@@ -533,7 +558,9 @@ ScreenWindow* MainWindow::newScreenWindow() {
     if (screenWindows_.size() > 1)
         window->setAttribute(Qt::WA_DontShowOnScreen, screenWindows_.front()->testAttribute(Qt::WA_DontShowOnScreen));
     connect(window, &ScreenWindow::closedByUser, this, [this, window] {
-        for (const auto& screen : window->screens())
+        // A copy, as each one that ends changes what the window shows.
+        const auto screens = window->screens();
+        for (const auto& screen : screens)
             connection_.stopWatching(screen.sharer);
     });
     connect(window, &ScreenWindow::stopRequested, this,
@@ -623,7 +650,7 @@ void MainWindow::showWatching() {
 
 void MainWindow::openSettings() {
     SettingsDialog dialog{settings_, audio_, this};
-    connect(&dialog, &SettingsDialog::changed, this, &MainWindow::applySettings);
+    connect(&dialog, &SettingsDialog::changed, this, &MainWindow::applyDialog);
     connect(&dialog, &SettingsDialog::updateCheckRequested, this, [this] { checkForUpdates(true); });
     // Asking for a name belongs to connecting, not to the settings.
     if (!profile_)
@@ -659,6 +686,20 @@ void MainWindow::openSettings() {
     settings_.save();
 }
 
+void MainWindow::applyDialog(Settings chosen) {
+    // Everything the dialog has no control for may have changed in the meantime, for example by
+    // a connection that came up, or by a link.
+    chosen.server = settings_.server;
+    chosen.servers = settings_.servers;
+    chosen.nickname = settings_.nickname;
+    chosen.skippedVersion = settings_.skippedVersion;
+    chosen.screensTogether = settings_.screensTogether;
+    chosen.pipCorner = settings_.pipCorner;
+    chosen.pipLarge = settings_.pipLarge;
+    chosen.pipHidden = settings_.pipHidden;
+    applySettings(chosen);
+}
+
 void MainWindow::applySettings(const Settings& settings) {
     settings_ = settings;
     audio_.apply(settings_);
@@ -669,6 +710,7 @@ void MainWindow::applySettings(const Settings& settings) {
     away_.setMinutes(useDevices_ ? settings_.awayMinutes : 0);
     connection_.setTransferLimits(settings_.uploads, settings_.downloads);
     connection_.screen().setHardware(settings_.screenHardware);
+    connection_.camera().setHardware(settings_.screenHardware);
     connection_.screen().setDecodeOnCard(settings_.screenHardware && ScreenWindow::canDrawFromCard());
     for (const auto& window : screenWindows_)
         window->setGpu(settings_.screenHardware);
@@ -749,8 +791,12 @@ void MainWindow::installUpdate() {
         }
     }
     log::info("starting the installer of OpenSpeak " + offered_->version.toStdString());
-    if (!install_(installer_, true))
+    if (!install_(installer_, true)) {
         showUpdate(UpdateStep::Failed, tr("the installer could not be started"));
+        return;
+    }
+    // It ends this program, which must not start another one on the way out.
+    installOnQuit_ = false;
 }
 
 void MainWindow::showUpdate(UpdateStep step, const QString& reason) {

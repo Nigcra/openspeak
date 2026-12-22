@@ -133,6 +133,8 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         cls.database_url = "sqlite://" + Path(cls.folder, "test.db").as_posix()
         cls.keys = {name: cls.server_command("account", "bot", name).strip().splitlines()[-1]
                     for name in ("Dice", "Greeter", "Radio", "Music")}
+        cls.keys["Guard"] = cls.server_command(
+            "account", "bot", "Guard", "--group", "Moderator").strip().splitlines()[-1]
         cls.port = free_port()
         cls.server = None
 
@@ -231,6 +233,16 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await anna.say(lobby, "!roll d2")
         answer = await anna.heard("channel_message", lambda d: d["from"] == dice.session_id)
         self.assertTrue(answer["text"].startswith("Anna rolls"), answer)
+
+    async def test_kicks_with_and_without_a_reason(self):
+        guard = await self.started(Bot(f"ws://127.0.0.1:{self.port}/ws", self.keys["Guard"]))
+        for reason in (None, "Too loud"):
+            anna = await Person.join(self.port, "Anna")
+            await guard.kick(anna.session_id, *([reason] if reason else []))
+            error = await anna.heard("error")
+            self.assertEqual(error["code"], "kicked")
+            if reason:
+                self.assertIn(reason, error["message"])
 
     async def test_connects_again_and_paces_messages(self):
         connections = []

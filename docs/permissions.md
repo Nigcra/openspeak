@@ -109,11 +109,13 @@ previous channel.
 ## Protection against taking over
 
 - Kicking, banning, disabling or deleting somebody needs every server-wide permission that
-  person has. Resetting a password needs their permissions in all channels as well.
+  person has. Resetting a password, giving a bot a new key and handing an account over to another
+  profile need their permissions in all channels as well.
 - Creating an account in a group needs `manage_permissions`, not only `manage_accounts`.
 - Backups need `manage_server` and `manage_permissions`: they hold the secrets of every account,
   and restoring one replaces all permissions.
-- A change after which nobody could manage permissions any more is refused.
+- A change after which nobody could manage permissions any more is refused. Only accounts with a
+  password count, as profiles and bots do not get into the web interface.
 - Whoever has access to the server machine can always repair things with
   `openspeak-server account`.
 

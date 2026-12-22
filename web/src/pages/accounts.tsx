@@ -51,7 +51,9 @@ export function GroupsDialog(props: {
           // Joining first: moving the last administrator to another group then works.
           for (const id of chosen.filter((id) => !account.groups.includes(id)))
             await call("PUT", path(id));
-          for (const id of account.groups.filter((id) => !chosen.includes(id)))
+          // Only what could be unticked here: another administrator may have made a group since.
+          const offered = props.groups.map((g) => g.id);
+          for (const id of account.groups.filter((id) => offered.includes(id) && !chosen.includes(id)))
             await call("DELETE", path(id));
         } finally {
           props.onChanged(); // Some changes may have worked.
@@ -119,7 +121,17 @@ export function Accounts({ me }: { me: Me }) {
     );
 
   const changeGroups = (account: Account) =>
-    show(<GroupsDialog account={account} groups={groups.data ?? []} onClose={close} onChanged={reload} />);
+    show(
+      <GroupsDialog
+        account={account}
+        groups={groups.data ?? []}
+        onClose={close}
+        onChanged={() => {
+          reload();
+          groups.reload();
+        }}
+      />,
+    );
 
   const resetPassword = (account: Account) =>
     show(
@@ -302,7 +314,9 @@ export function Accounts({ me }: { me: Me }) {
                         </td>
                         <td className="actions">
                           {mayGroup && (
-                            <button onClick={() => changeGroups(account)}>{t("Change groups")}</button>
+                            <button disabled={!groups.data} onClick={() => changeGroups(account)}>
+                              {t("Change groups")}
+                            </button>
                           )}
                           {mayLimit && (
                             <button onClick={() => limitScreens(account)}>{t("Screen limit")}</button>

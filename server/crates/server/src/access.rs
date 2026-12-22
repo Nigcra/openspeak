@@ -362,10 +362,13 @@ impl Access {
                 .all(|p| self.can(Some(actor), p, channel))
     }
 
-    /// Whether anybody is left who can repair the permissions.
+    /// Whether anybody is left who can repair the permissions. That takes the web interface,
+    /// which only accounts with a password get into.
     pub fn has_administrator(&self) -> bool {
         self.accounts.iter().any(|(id, account)| {
             !account.disabled
+                && !account.bot
+                && !account.profile()
                 && self.can(Some(*id), Permission::ManagePermissions, None)
                 && self.ban(Some(*id), None).is_none()
         })
@@ -613,6 +616,14 @@ mod tests {
         assert!(!access.may_impersonate(MODERATOR, MEMBER));
         assert!(access.may_impersonate(ADMIN, MEMBER));
 
+        assert!(access.has_administrator());
+        // Only a password gets into the web interface, where permissions are managed.
+        access.accounts.get_mut(&ADMIN).unwrap().public_key = Some(vec![1; 32]);
+        assert!(!access.has_administrator());
+        access.accounts.get_mut(&ADMIN).unwrap().public_key = None;
+        access.accounts.get_mut(&ADMIN).unwrap().bot = true;
+        assert!(!access.has_administrator());
+        access.accounts.get_mut(&ADMIN).unwrap().bot = false;
         assert!(access.has_administrator());
         access.accounts.get_mut(&ADMIN).unwrap().disabled = true;
         assert!(!access.has_administrator());

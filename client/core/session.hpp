@@ -149,6 +149,8 @@ enum class CloseReason {
     /// No secure connection. `code` says why if it is the certificate: "unknown_certificate"
     /// before we trust one, "certificate_changed" for another key than the one we trust, and
     /// "certificate_not_public" for one of the server's own where an authority signed it before.
+    /// "server_elsewhere" if it says it is a server we know from another place, see
+    /// Session::Config::knownServers.
     Untrusted,
     ProtocolMismatch,
     VoiceFailed,       ///< Signaling works, but the UDP connection does not.
@@ -162,6 +164,8 @@ struct Closed {
     std::string client;   ///< The oldest client version the server takes, if it said so.
     /// Of the key in the certificate that was not trusted, see keyFingerprint().
     std::string fingerprint;
+    /// What the server said it is, with "server_elsewhere".
+    std::string serverId;
 };
 
 /// What Session::Config::trustedKey says for certificates an authority signed for the name.
@@ -233,6 +237,15 @@ public:
         std::string trustedKey;
         /// Who we are. Servers only let in profiles, accounts and bots.
         std::optional<Profile> profile;
+        /// Where we have met servers before, by the id they gave: the URLs, and the
+        /// keyFingerprint() of their certificates. The profile only logs in to a known id at one
+        /// of its URLs or with one of its keys. Otherwise the server we connect to could pass
+        /// on the challenge of another one, and log in there as us with our answer.
+        std::map<std::string, std::set<std::string>> knownServers;
+    };
+    struct Identity {
+        std::string id;   ///< What the server calls itself; empty before it did.
+        std::string key;  ///< The keyFingerprint() of its certificate; empty on ws://.
     };
 
     /// Connects in the background. Engines and listener must outlive the session. Without
@@ -248,6 +261,8 @@ public:
     /// What Config::trustedKey should be next time: kPublicCertificate or the fingerprint of
     /// the key the server showed. Empty before it showed one, and on ws://.
     std::string certificate() const;
+    /// Who we are connected to, for Config::knownServers.
+    Identity identity() const;
 
     void join(std::uint32_t channelId);
     /// Asks for the pictures behind Channel::icon and Badge::icon, see SessionListener::onChannelIcon. The server

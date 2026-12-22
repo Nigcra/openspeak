@@ -23,6 +23,7 @@
 #include <windows.h>
 
 #include <d3d11_4.h>
+#include <psapi.h>
 #include <timeapi.h>
 #include <wrl/client.h>
 
@@ -120,6 +121,53 @@ TEST_CASE("whole rows become the same colors as single pixels") {
     CHECK(wrong == 0);
     CHECK(pixels[1030 * 4] == 7);  // Nothing beside the picture.
 }
+
+#ifdef _WIN32
+TEST_CASE("a few bytes of VP9 cannot ask for gigabytes") {
+    const auto memory = [] {
+        PROCESS_MEMORY_COUNTERS counters{};
+        REQUIRE(GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)));
+        return static_cast<double>(counters.PagefileUsage) / (1024 * 1024);
+    };
+    // A picture that builds on the ones before, but has a size of its own. Unlike with
+    // keyframes, libvpx does not tell that size beforehand.
+    const auto resized = [](int width, int height) {
+        std::vector<std::uint8_t> data(64);
+        std::size_t at = 0;
+        const auto put = [&](unsigned value, int bits) {
+            for (int bit = bits - 1; bit >= 0; --bit, ++at)
+                data[at / 8] |= static_cast<std::uint8_t>((value >> bit & 1) << (7 - at % 8));
+        };
+        put(0b10, 2);  // Frame marker
+        put(0, 2);     // Profile
+        put(0, 1);     // Does not show an existing one
+        put(1, 1);     // No keyframe
+        put(1, 1);     // Shown
+        put(1, 1);     // Error resilient
+        put(0, 8);     // Refreshes nothing
+        put(0, 12);    // Three references, all the first
+        put(0, 3);     // None has its size
+        put(static_cast<unsigned>(width - 1), 16);
+        put(static_cast<unsigned>(height - 1), 16);
+        return data;
+    };
+    VideoEncoder encoder;
+    encoder.setTarget(2000, 15);
+    const auto key = encoder.encode(scrolled(1280, 720, 0), 0, true);
+    REQUIRE(key);
+    VideoDecoder decoder;
+    REQUIRE(decoder.decode(key->data));
+
+    const auto before = memory();
+    CHECK(!decoder.decode(resized(11520, 11520)));
+    CHECK(memory() - before < 50);
+    // That it was understood at all: one within the limit does get its memory.
+    VideoDecoder other;
+    REQUIRE(other.decode(key->data));
+    other.decode(resized(8000, 8000));
+    CHECK(memory() - before > 80);
+}
+#endif
 
 TEST_CASE("a slow viewer skips pictures instead of falling behind") {
     ScreenEngine sharer, viewer;

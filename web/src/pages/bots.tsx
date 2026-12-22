@@ -137,9 +137,12 @@ export function Bots({ me }: { me: Me }) {
                       <td>{bot.disabled ? t("Disabled") : t("Active")}</td>
                       <td className="actions">
                         {mayGroup && (
-                          <button onClick={() => show(
+                          <button disabled={!groups.data} onClick={() => show(
                             <GroupsDialog account={bot} groups={groups.data ?? []} onClose={close}
-                              onChanged={reload} />,
+                              onChanged={() => {
+                                reload();
+                                groups.reload();
+                              }} />,
                           )}>
                             {t("Change groups")}
                           </button>

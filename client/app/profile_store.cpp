@@ -20,7 +20,8 @@
 namespace openspeak::app {
 namespace {
 
-QString tr(const char* text) { return QCoreApplication::translate("Profile", text); }
+/// lupdate files texts outside of classes under the namespace.
+QString tr(const char* text) { return QCoreApplication::translate("openspeak::app", text); }
 
 QByteArray protect(const QByteArray& plain) {
 #ifdef Q_OS_WIN

@@ -270,7 +270,22 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             return false;
         }
         shownCertificate = trusted ? std::string{kPublicCertificate} : key;
+        identity.key = key;
         return true;
+    }
+
+    /// Before we prove who we are, see Config::knownServers. ws:// only goes to this computer.
+    bool checkServer(const std::string& id) {
+        const std::lock_guard lock{listenerMutex};
+        identity.id = id;
+        const auto known = config.knownServers.find(id);
+        if (!config.profile || identity.key.empty() || known == config.knownServers.end() ||
+            known->second.contains(config.url) || known->second.contains(identity.key))
+            return true;
+        refusal = Closed{CloseReason::Untrusted, "server_elsewhere",
+                         "the server says it is one that we know from another address, with another key", {},
+                         identity.key, id};
+        return false;
     }
 
     void send(const char* type, json data) {
@@ -326,7 +341,11 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 
     void handle(const std::string& type, const json& data) {
         if (type == "challenge") {
-            hello(data.at("nonce"), data.at("server_id"));
+            const std::string id = data.at("server_id");
+            if (checkServer(id))
+                hello(data.at("nonce"), id);
+            else
+                finish(CloseReason::Untrusted, {});
         } else if (type == "welcome") {
             ServerState snapshot;
             {
@@ -769,6 +788,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     std::optional<Closed> refusal;
     /// What to trust next time, once the certificate was accepted.
     std::string shownCertificate;
+    Identity identity;
 
     std::atomic<std::uint32_t> lastWhisper{0};
 
@@ -796,6 +816,11 @@ Session::~Session() { impl_->stop(); }
 std::string Session::certificate() const {
     const std::lock_guard lock{impl_->listenerMutex};
     return impl_->shownCertificate;
+}
+
+Session::Identity Session::identity() const {
+    const std::lock_guard lock{impl_->listenerMutex};
+    return impl_->identity;
 }
 
 void Session::requestIcons(const std::vector<std::string>& icons) {

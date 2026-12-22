@@ -86,8 +86,11 @@ public:
     void push(RtpPacket packet, float volumeOfNewSpeaker, double now) {
         const std::lock_guard lock{mutex_};
         const auto speaker = packet.speaker.value_or(0);
-        if (speaker != speaker_ || packet.screenSound != screen_) {
+        // Every connection has streams of its own, whose numbers begin anew: without the look at
+        // the SSRC, somebody who already spoke on the last one would count as late for minutes.
+        if (speaker != speaker_ || packet.screenSound != screen_ || packet.ssrc != ssrc_) {
             jitter_.reset();
+            ssrc_ = packet.ssrc;
             speaker_ = speaker;
             screen_ = packet.screenSound;
             volume_ = volumeOfNewSpeaker;
@@ -218,6 +221,7 @@ private:
     std::uint64_t lost_ = 0;
     JitterBuffer jitter_;
     std::uint32_t speaker_ = 0;
+    std::uint32_t ssrc_ = 0;
     bool screen_ = false;
     float volume_ = 1;
     double lastPacketMs_ = 0;

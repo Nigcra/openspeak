@@ -5,6 +5,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use common::{WAIT, start_server_config};
 use futures_util::StreamExt;
@@ -79,6 +80,27 @@ async fn browsers_from_elsewhere_go_on_to_https() {
     let answer = answer.to_ascii_lowercase();
     assert!(answer.starts_with("http/1.1 308"), "{answer}");
     assert!(answer.contains("location: https://voice.example:9870/admin/?x=1"), "{answer}");
+}
+
+#[tokio::test]
+async fn connections_that_ask_for_nothing_are_closed() {
+    let (_, local, _) = start().await;
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{local}/ws")).await.unwrap();
+    // One says nothing after the first byte, one begins a request and leaves it at that.
+    let closed = async |begin: &str| {
+        let mut stream = TcpStream::connect(local).await.unwrap();
+        stream.write_all(begin.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        timeout(Duration::from_secs(15), stream.read_to_end(&mut answer)).await.is_ok()
+    };
+    let both = tokio::join!(closed("G"), closed("GET / HTTP/1.1\r\nHost: x\r\n"));
+    assert_eq!(both, (true, true), "still open");
+    // An open WebSocket has its own rules: this one is told why it had to go.
+    let mut last = None;
+    while let Some(Ok(message)) = timeout(WAIT, ws.next()).await.unwrap() {
+        last = Some(message);
+    }
+    assert!(last.is_some());
 }
 
 /// Takes any certificate and remembers it, as clients do before they compare its key.

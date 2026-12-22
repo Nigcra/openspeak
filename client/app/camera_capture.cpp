@@ -85,14 +85,23 @@ void CameraCapture::start(const QString& id) {
         if (error == QCamera::NoError)
             return;
         log::warning("camera: " + text.toStdString());
-        stop();
-        Q_EMIT failed(text.isEmpty() ? tr("The camera does not work.") : text);
+        // Later, as the camera is still busy telling, and stopping deletes it.
+        const auto reason = text.isEmpty() ? tr("The camera does not work.") : text;
+        QMetaObject::invokeMethod(this, [this, reason, run = run_] { fail(run, reason); }, Qt::QueuedConnection);
     });
     log::info("camera: starting " + device.description().toStdString());
     camera_->start();
 }
 
+void CameraCapture::fail(unsigned run, const QString& reason) {
+    if (run != run_)
+        return;  // Stopped or started anew in the meantime.
+    stop();
+    Q_EMIT failed(reason);
+}
+
 void CameraCapture::stop() {
+    ++run_;
     running_ = false;
     test_.stop();
     if (camera_)

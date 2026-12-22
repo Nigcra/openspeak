@@ -27,10 +27,11 @@ class FakeServer {
 public:
     using Script = std::function<void(rtc::WebSocket&)>;
 
-    explicit FakeServer(Script script) : script_{std::move(script)} {
+    explicit FakeServer(Script script, bool encrypted = false) : script_{std::move(script)}, encrypted_{encrypted} {
         rtc::WebSocketServer::Configuration config;
         config.port = 0;
         config.bindAddress = "127.0.0.1";
+        config.enableTls = encrypted;  // With a certificate made for this server.
         server_ = std::make_unique<rtc::WebSocketServer>(config);
         server_->onClient([this](std::shared_ptr<rtc::WebSocket> client) {
             std::weak_ptr<rtc::WebSocket> weak = client;
@@ -55,10 +56,13 @@ public:
             client->resetCallbacks();
     }
 
-    std::string url() const { return "ws://127.0.0.1:" + std::to_string(server_->port()) + "/ws"; }
+    std::string url() const {
+        return (encrypted_ ? "wss://127.0.0.1:" : "ws://127.0.0.1:") + std::to_string(server_->port()) + "/ws";
+    }
 
 private:
     Script script_;
+    bool encrypted_;
     std::unique_ptr<rtc::WebSocketServer> server_;
     std::mutex mutex_;
     std::vector<std::shared_ptr<rtc::WebSocket>> clients_;
@@ -177,4 +181,52 @@ TEST_CASE("ending a session while it sets up its voice connection") {
     }
     // What counts is that nothing broke down on the way.
     CHECK(true);
+}
+
+TEST_CASE("a server does not get a login meant for another one") {
+    std::atomic<int> logins = 0;
+    // Its id is "s".
+    FakeServer server{[&](rtc::WebSocket& socket) {
+                          ++logins;
+                          say(socket, "welcome", kWelcome);
+                      },
+                      true};
+    AudioEngine engine{quiet()};
+    auto config = to(server);
+    config.profile = Profile::create("tester");
+    const auto closing = [&] {
+        Recorder recorder;
+        Session session{config, engine, recorder};
+        REQUIRE(recorder.waitFor([&] { return recorder.closed.has_value(); }));
+        return *recorder.closed;
+    };
+    const auto key = closing().fingerprint;
+    REQUIRE(key.size() == 43);
+    config.trustedKey = key;
+
+    // Known from elsewhere with another key: it may only pass on what the real one asked.
+    config.knownServers["s"] = {"wss://voice.example.org:9870/ws", std::string(43, 'A')};
+    const auto refused = closing();
+    CHECK(refused.reason == CloseReason::Untrusted);
+    CHECK(refused.code == "server_elsewhere");
+    CHECK(refused.serverId == "s");
+    CHECK(logins == 0);
+
+    const auto welcomed = [&] {
+        Recorder recorder;
+        Session session{config, engine, recorder};
+        const bool in = recorder.waitFor([&] { return recorder.welcomes == 1 || recorder.closed; }) &&
+                        recorder.welcomes == 1;
+        CHECK(session.identity().id == "s");
+        CHECK(session.identity().key == key);
+        return in;
+    };
+    // Its key vouches for a new address, its address for a new key, and others do not matter.
+    config.knownServers["s"] = {"wss://voice.example.org:9870/ws", key};
+    CHECK(welcomed());
+    config.knownServers["s"] = {server.url(), std::string(43, 'A')};
+    CHECK(welcomed());
+    config.knownServers = {{"another", {"wss://voice.example.org:9870/ws"}}};
+    CHECK(welcomed());
+    CHECK(logins == 3);
 }

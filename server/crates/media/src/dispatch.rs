@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openspeak_protocol::SessionId;
 use tokio::net::UdpSocket;
@@ -18,6 +18,11 @@ use crate::engine::{ShardCommand, Work};
 
 /// Datagrams read in one go before looking at commands again.
 const DATAGRAMS_PER_TURN: usize = 64;
+/// Datagrams that may wait for a shard. Beyond, new ones are dropped, as the system does when a
+/// socket is not read quickly enough: late sound is worth nothing, and memory is not endless.
+const MAX_WAITING: usize = 4096;
+/// The log says at most this often that datagrams are dropped.
+const WARN_EVERY: Duration = Duration::from_secs(10);
 
 /// Which shard has which session, for the dispatcher to find it.
 #[derive(Default)]
@@ -119,16 +124,19 @@ fn stun_ufrag(data: &[u8]) -> Option<&str> {
 pub struct ShardInbox {
     pub commands: mpsc::UnboundedSender<ShardCommand>,
     pub work: mpsc::UnboundedSender<Work>,
+    /// Datagrams in `work`; the shard takes off what it has handled.
+    pub waiting: Arc<AtomicUsize>,
 }
 
 pub struct Dispatcher {
     pub socket: Arc<UdpSocket>,
     pub directory: Arc<Directory>,
     pub shards: Vec<ShardInbox>,
+    pub warned: Option<Instant>,
 }
 
 impl Dispatcher {
-    pub async fn run(self, mut commands: mpsc::UnboundedReceiver<Command>) {
+    pub async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
         let mut buf = vec![0u8; 2048];
         loop {
             tokio::select! {
@@ -161,10 +169,19 @@ impl Dispatcher {
         }
     }
 
-    fn datagram(&self, data: &[u8], source: SocketAddr) {
-        if let Some(shard) = self.directory.shard_of(data, source) {
-            let _ = self.shards[shard].work.send(Work::Datagram(data.to_vec(), source));
+    fn datagram(&mut self, data: &[u8], source: SocketAddr) {
+        let Some(index) = self.directory.shard_of(data, source) else { return };
+        let shard = &self.shards[index];
+        // Only this task adds to it, so it cannot get beyond the limit in between.
+        if shard.waiting.load(Relaxed) >= MAX_WAITING {
+            if self.warned.is_none_or(|at| at.elapsed() >= WARN_EVERY) {
+                self.warned = Some(Instant::now());
+                warn!("more voice and video arrives than can be handled, dropping some of it");
+            }
+            return;
         }
+        shard.waiting.fetch_add(1, Relaxed);
+        let _ = shard.work.send(Work::Datagram(data.to_vec(), source));
     }
 
     fn command(&self, command: Command) {
@@ -267,5 +284,27 @@ mod tests {
         assert_eq!(directory.assign(2), second);
         directory.remove_session(2, None, &[]);
         assert_eq!(directory.assign(4), second);
+    }
+
+    #[tokio::test]
+    async fn only_so_many_datagrams_wait() {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let source: SocketAddr = "192.0.2.7:5000".parse().unwrap();
+        let directory = Arc::new(Directory::new(1));
+        directory.add_address(0, source);
+        let (commands, _commands) = mpsc::unbounded_channel();
+        let (work, mut waiting_work) = mpsc::unbounded_channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let inbox = ShardInbox { commands, work, waiting: waiting.clone() };
+        let mut dispatcher = Dispatcher { socket, directory, shards: vec![inbox], warned: None };
+        for _ in 0..MAX_WAITING + 100 {
+            dispatcher.datagram(&[0; 20], source);
+        }
+        assert_eq!(waiting_work.len(), MAX_WAITING);
+        // As soon as the shard has handled one, there is room again.
+        waiting_work.recv().await.unwrap();
+        waiting.fetch_sub(1, Relaxed);
+        dispatcher.datagram(&[0; 20], source);
+        assert_eq!(waiting_work.len(), MAX_WAITING);
     }
 }

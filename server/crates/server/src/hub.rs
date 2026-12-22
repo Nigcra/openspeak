@@ -860,6 +860,9 @@ impl Hub {
         to: SessionId,
         signal: serde_json::Value,
     ) -> Result<(), Refusal> {
+        if !small(&signal) {
+            return Err(refuse(ErrorCode::InvalidRequest, "this signal is too large"));
+        }
         let mut state = self.lock();
         let offer = state.offers.get(&offer_id).ok_or(UNKNOWN_OFFER)?;
         let paired = (offer.from == by && offer.accepted.contains(&to))
@@ -1354,6 +1357,33 @@ fn unwelcome(access: &Access, account: Option<AccountId>, ip: IpAddr) -> Option<
 
 pub fn banned(ban: &Ban) -> Refusal {
     Refusal { code: ErrorCode::Banned, message: ban.reason.clone().into() }
+}
+
+/// Whether a signal between clients is no larger than what they need to connect. Many of them may
+/// wait for a receiver, and a list of small values takes far more memory than its text.
+fn small(signal: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    const MAX_VALUES: usize = 32;
+    const MAX_BYTES: usize = 16 * 1024;
+    let (mut values, mut bytes) = (0, 0);
+    let mut left = vec![signal];
+    while let Some(value) = left.pop() {
+        values += 1;
+        match value {
+            Value::String(text) => bytes += text.len(),
+            Value::Array(items) if items.len() <= MAX_VALUES => left.extend(items),
+            Value::Object(fields) if fields.len() <= MAX_VALUES => {
+                bytes += fields.keys().map(String::len).sum::<usize>();
+                left.extend(fields.values());
+            }
+            Value::Array(_) | Value::Object(_) => return false,
+            _ => {}
+        }
+        if values > MAX_VALUES || bytes > MAX_BYTES {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether one more fits into `rate`, given when all before are paid off; counts it if so.

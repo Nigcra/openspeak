@@ -222,7 +222,8 @@ VideoDecoder::~VideoDecoder() = default;
 
 std::optional<VideoFrame> VideoDecoder::decode(std::span<const std::uint8_t> data) {
     const auto size = static_cast<unsigned>(data.size());
-    // Looks at the dimensions before memory is set aside for them.
+    // Looks at the dimensions before memory is set aside for them. Only keyframes tell them here;
+    // for all others, libvpx is built with the same limit, see vcpkg-overlay/libvpx.
     vpx_codec_stream_info_t info{};
     info.sz = sizeof(info);
     if (vpx_codec_peek_stream_info(vpx_codec_vp9_dx(), data.data(), size, &info) != VPX_CODEC_OK ||

@@ -68,7 +68,8 @@ pub async fn start_server_config(
         // As the real server does it, and on every address, so that tests can also come from
         // another one than this machine's loopback.
         let handle = axum_server::Handle::<SocketAddr>::new();
-        let server = axum_server::bind((Ipv4Addr::UNSPECIFIED, 0).into())
+        let server = axum_server::bind((Ipv4Addr::UNSPECIFIED, 0).into());
+        let server = openspeak_server::tls::close_silent(server)
             .acceptor(openspeak_server::tls::Acceptor { tls })
             .handle(handle.clone());
         tokio::spawn(async move { server.serve(app).await.unwrap() });

@@ -145,6 +145,49 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await expect(row(page, "Anna")).toContainText("Friends");
   await picture(page, "4-accounts");
 
+  // Another administrator makes a group and puts Anna into it. Here, changing her groups does
+  // not offer it yet, and so must not take it away either.
+  const vip = await page.evaluate(async () => {
+    const call = async (method: string, path: string, body?: unknown) => {
+      const answer = await fetch(`/api/v1${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${sessionStorage.getItem("openspeak-token")}`,
+          "Content-Type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const text = await answer.text();
+      return text ? JSON.parse(text) : null;
+    };
+    const { id } = await call("POST", "/groups", { name: "VIP" });
+    const anna = (await call("GET", "/accounts")).find((a: { name: string }) => a.name === "Anna");
+    await call("PUT", `/accounts/${anna.id}/groups/${id}`);
+    return id as number;
+  });
+  await row(page, "Anna").getByRole("button", { name: "Screen limit" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await row(page, "Anna").getByRole("button", { name: "Change groups" }).click();
+  await expect(dialog.getByLabel("VIP")).toHaveCount(0);
+  await dialog.getByLabel("Friends").uncheck();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Anna")).toContainText("VIP");
+  await expect(row(page, "Anna")).not.toContainText("Friends");
+  // Now it is known here, and can be taken away.
+  await row(page, "Anna").getByRole("button", { name: "Change groups" }).click();
+  await dialog.getByLabel("VIP").uncheck();
+  await dialog.getByLabel("Friends").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Anna")).not.toContainText("VIP");
+  await expect(row(page, "Anna")).toContainText("Friends");
+  await page.evaluate(async (id) => {
+    await fetch(`/api/v1/groups/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${sessionStorage.getItem("openspeak-token")}` },
+    });
+  }, vip);
+
   // Shared screens of a person or a group may use more or less than the server allows.
   await expect(row(page, "Anna")).toContainText("Default");
   await row(page, "Anna").getByRole("button", { name: "Screen limit" }).click();
