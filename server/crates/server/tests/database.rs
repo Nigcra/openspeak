@@ -175,6 +175,22 @@ async fn enter(server: SocketAddr, name: &str) -> Client {
     Client::start(ws, welcome).await
 }
 
+/// Somebody connected without voice. The server ends a voice connection that nobody looks after
+/// for some seconds, as happens here while others log in, which takes long without optimization.
+struct Quiet {
+    id: openspeak_protocol::SessionId,
+    ws: Signaling,
+}
+
+async fn enter_quietly(server: SocketAddr, name: &str) -> Quiet {
+    let mut ws = Signaling::open(server).await;
+    let welcome = ws.account_login(name, PASSWORD).await;
+    let ServerMessage::Welcome { session_id: id, .. } = welcome else {
+        panic!("not welcome: {welcome:?}");
+    };
+    Quiet { id, ws }
+}
+
 /// Just enough of HTTP to use the API.
 struct Api {
     server: SocketAddr,
@@ -277,8 +293,8 @@ async fn moderators_throw_out_guests_but_not_admins(kind: Kind) {
     account(&store, "Mod", Some("Moderator")).await;
     let member = account(&store, "Member", None).await;
     let server = start_server_with(None, Some(store)).await;
-    let mut admin = enter(server, "Admin").await;
-    let mut moderator = enter(server, "Mod").await;
+    let mut admin = enter_quietly(server, "Admin").await;
+    let mut moderator = enter_quietly(server, "Mod").await;
     let mut guest = Client::connect(server, "guest").await;
 
     let kick = |id| ClientMessage::Kick { session_id: id, reason: "too\nloud".into() };
@@ -305,7 +321,7 @@ async fn moderators_throw_out_guests_but_not_admins(kind: Kind) {
     let refused = again.profile_login("renamed", None, &profile_key("guest")).await;
     assert_eq!(error_code(refused), ErrorCode::Banned);
     Client::connect(server, "other").await;
-    let mut member_client = enter(server, "Member").await;
+    let mut member_client = enter_quietly(server, "Member").await;
 
     // Lifting the ban by the HTTP API works at once.
     let api = Api::login(server, "Mod").await;

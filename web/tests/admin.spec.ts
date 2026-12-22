@@ -40,7 +40,7 @@ test.beforeAll(async () => {
     });
   });
   address = `http://127.0.0.1:${port}/`;
-  const args = ["--listen", `127.0.0.1:${port}`, "--media-port", "0", "--name", "Test <b>server</b>",
+  const args = ["--listen", `127.0.0.1:${port}`, "--media-port", "0", "--file-port", "0", "--name", "Test <b>server</b>",
     "--stats-interval", "0.5"];
   server = spawn(program, ["--database-url", databaseUrl, ...args], { stdio: "ignore", cwd: folder });
   await expect.poll(() => fetch(`${address}healthz`).then((r) => r.ok, () => false)).toBe(true);
