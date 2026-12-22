@@ -358,6 +358,14 @@ impl Access {
         account.groups.iter().filter_map(badge).collect()
     }
 
+    /// Those of `icons` that a channel or group has now, each once.
+    pub fn icons_in_use<'a>(&self, icons: &'a [String]) -> BTreeSet<&'a str> {
+        let channels = self.channels.values().filter_map(|c| c.icon.as_deref());
+        let used: BTreeSet<_> =
+            channels.chain(self.group_icons.values().map(String::as_str)).collect();
+        icons.iter().map(String::as_str).filter(|icon| used.contains(icon)).collect()
+    }
+
     /// Whether a channel or group has the picture with this hash.
     pub fn uses_icon(&self, hash: &str) -> bool {
         self.channels.values().any(|c| c.icon.as_deref() == Some(hash))
@@ -670,6 +678,16 @@ mod tests {
 
         access.bans = vec![Ban { expires_at: Some(now() - 1), ..ban }];
         assert!(access.ban(Some(MEMBER), Some(ip)).is_none());
+    }
+
+    #[test]
+    fn only_icons_in_use_are_looked_for() {
+        let mut access = access(&[]);
+        access.channels.get_mut(&LOBBY).unwrap().icon = Some("a".into());
+        access.group_icons.insert(ADMINS, "b".into());
+        let asked = ["b", "", "x", "a", "b", "a"].map(String::from);
+        assert_eq!(access.icons_in_use(&asked), BTreeSet::from(["a", "b"]));
+        assert!(access.icons_in_use(&[]).is_empty());
     }
 
     #[test]
