@@ -3,6 +3,26 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.28
+
+Repairs for safety and for sending files. Old and new versions still work together, and everybody
+should update.
+
+- **Crash reports:** They no longer contain anything private, only where in the program it happened.
+  **Please do not give anybody a report (`.dmp` file) of an older version:** it can contain the
+  secret of your profile. OpenSpeak deletes those in its log folder at the first start.
+- **Links:** An `openspeak://` link can no longer pass anything else to the program.
+- **Files:** A transfer ends when nobody connects within a minute, or when the other side leaves,
+  instead of keeping its place forever. A file that has changed since it was offered is no longer
+  sent cut off: offer it again. A list of files made to do harm no longer crashes OpenSpeak.
+- **Updates:** They are not installed while Windows shuts down, but the next time.
+- **Server:** On Windows, a single network error no longer stops file transfers until the server is
+  started again. Manipulated clients cannot silence others with odd packets any more. Disabling an
+  account ends its logins to the web interface for good.
+- **Web interface:** Handing over a profile starts without one chosen, so that nobody gets the wrong
+  one by a click too many.
+- **Bots:** They take the link that the web interface shows on the same computer.
+
 ## 0.1.27
 
 Many small repairs, in the client, the server, the web interface and the bots. Old and new versions

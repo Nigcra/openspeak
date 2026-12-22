@@ -27,6 +27,7 @@ The order puts technical risk first. Each step should leave something usable.
    - messages with several lines, pasted pictures, changing the shared screen, announcements and the
      server password in the web interface (done, 0.1.26)
    - the smaller findings of the review (done, 0.1.27)
+   - small repairs for safety, file transfers and administration (done, 0.1.28)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)
