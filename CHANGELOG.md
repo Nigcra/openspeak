@@ -8,6 +8,10 @@ shows the part about its new version under “What is new?”.
 Many smaller corrections everywhere. Old and new versions still work together, and everybody should
 update, servers as well.
 
+- **Stream Deck:** There is a plugin for Elgato's Stream Deck now. Its keys turn microphone, sound and
+  camera on and off, share the window in front, and change to another window while those watching stay.
+  Get `OpenSpeak-StreamDeck-….streamDeckPlugin` from the page of this version and open it with a double
+  click. OpenSpeak asks once whether the Stream Deck may control it.
 - **Chat:** A message that the server refuses, because you wrote too many at once, comes back into
   the input, so that you need not type it again.
 - **Channels:** What you folded stays folded when people come and go, and the list no longer jumps.

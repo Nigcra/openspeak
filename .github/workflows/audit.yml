@@ -7,6 +7,7 @@ on:
     paths: &paths
       - server/Cargo.lock
       - web/package-lock.json
+      - streamdeck/package-lock.json
       - client/vcpkg.json
       - client/vcpkg-overlay/**
       - client/CMakePresets.json
@@ -54,6 +55,10 @@ jobs:
       - name: Check the web interface
         working-directory: web
         run: npm audit
+      # Only what ends up in it; the rest is Elgato's program for packing.
+      - name: Check the plugin for the Stream Deck
+        working-directory: streamdeck
+        run: npm audit --omit=dev
   client:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

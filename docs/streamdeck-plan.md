@@ -1,7 +1,7 @@
 # Plan: Stream-Deck-Addon für OpenSpeak
 
-Stand: 22.12.2026. Client und Addon sind gebaut, aber noch an keinem echten Stream Deck
-ausprobiert. Was über den heutigen Client
+Stand: 22.12.2026. Client und Addon sind gebaut und an einem Stream Deck Mini
+ausprobiert; sie erscheinen mit 0.1.32. Was über den heutigen Client
 gesagt wird, ist im Code geprüft, was über das Stream Deck gesagt wird, in Elgatos Doku (SDK 3).
 Annahmen, die sich erst am Gerät zeigen, stehen unter „Erst am Gerät zu klären“.
 
@@ -177,11 +177,11 @@ der Taste im Wechsel, ein Spiel und einen Browser teilen, OpenSpeak beenden und 
 1. **Client** (gebaut): Pipe, Erlaubnis, Teilen des Programms im Vordergrund, automatische Tests. Prüfbar ganz
    ohne Stream Deck.
 2. **Addon** (gebaut): fünf Tasten mit Bildern, Paket zum Installieren. Danach testest du am Stream Deck Mini.
-3. **Release**: Bau in GitHub Actions, Datei am Release, Abschnitt im README.
+3. **Release** (0.1.32): Bau in GitHub Actions, Datei am Release, Abschnitt im README.
 4. **Später, nach Bedarf**: Einstellungen je Taste (Qualität, Ton, ganzer Bildschirm statt Programm),
    Regler für Lautstärken, Marketplace.
 
-Schritt 1 kommt mit einer der nächsten Versionen des Clients; ohne sie bleiben die Tasten grau.
+Ohne Client ab 0.1.32 bleiben die Tasten grau.
 
 ## Entschieden am 22.12.2026
 

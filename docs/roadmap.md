@@ -32,6 +32,7 @@ The order puts technical risk first. Each step should leave something usable.
    - picture, sound and connections that cope better with trouble (done, 0.1.30)
    - logins that are only good for the server the client sees (done, 0.1.31)
    - limits for connections, and many smaller corrections (done, 0.1.32)
+   - a plugin for the Stream Deck (done, 0.1.32)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)

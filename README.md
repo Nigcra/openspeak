@@ -114,6 +114,17 @@ administrator rights. The installer is not signed yet, so Windows warns about an
 
 Then enter the address of a server, or click on its `openspeak://` link.
 
+### Control it with a Stream Deck
+
+<img src="docs/images/streamdeck-keys-en.svg" width="600" alt="The keys for microphone, headphones, camera, sharing a window and changing it, in each state">
+
+Five keys for Elgato's Stream Deck: turn microphone, sound and camera on and off, share the window in
+front, and change to another window while those watching stay. Download
+`OpenSpeak-StreamDeck-<version>.streamDeckPlugin` from the
+[latest release](https://github.com/bonkersGER/openspeak/releases/latest), open it with a double click
+and drag the keys onto your Stream Deck. OpenSpeak asks once whether it may be controlled. This needs
+Stream Deck 7.1 or newer on Windows.
+
 ## Run a server
 
 The server is a single program written in Rust, and keeps everything in one SQLite file. With Docker:

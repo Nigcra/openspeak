@@ -27,6 +27,9 @@ constexpr std::size_t kBlock = 480;
 AudioEngine::Config unprocessed() {
     AudioEngine::Config config;
     config.processing = {false, false, false};
+    // Stands still: on a busy computer the tests themselves would else make pauses that the engine
+    // takes for a microphone that was gone. Tests about time have a clock of their own.
+    config.clock = [] { return 1000.0; };
     return config;
 }
 
@@ -47,9 +50,13 @@ struct Recorder {
     }
     /// Waits for the encoder thread to work off what it was given.
     std::vector<std::vector<std::byte>> take() {
-        std::this_thread::sleep_for(100ms);
-        const std::lock_guard lock{mutex};
-        return std::exchange(packets, {});
+        for (std::size_t before = 0;;) {
+            std::this_thread::sleep_for(100ms);
+            const std::lock_guard lock{mutex};
+            if (packets.size() == before)
+                return std::exchange(packets, {});
+            before = packets.size();
+        }
     }
     std::mutex mutex;
     std::vector<std::vector<std::byte>> packets;
