@@ -913,6 +913,90 @@ private Q_SLOTS:
         QCOMPARE(aTabs->count(), 1);
     }
 
+    void namesAreFoundInMessages() {
+        const auto anna = QStringLiteral("Anna");
+        for (const char* text : {"Anna", "hi anna!", "@Anna: look", "(ANNA)", "Annas or Anna"})
+            QVERIFY2(mentions(QString::fromUtf8(text), anna), text);
+        for (const char* text : {"", "Annas", "Susanna", "Hannah", "An na", "Anna2"})
+            QVERIFY2(!mentions(QString::fromUtf8(text), anna), text);
+        QVERIFY(mentions(QStringLiteral("ask B&n."), QStringLiteral("B&n")));
+        QVERIFY(mentions(QStringLiteral("Hallo Jörg"), QStringLiteral("jÖrg")));
+        // Short names are words, too.
+        QVERIFY(!mentions(QStringLiteral("in an hour"), QStringLiteral("an")));
+        QVERIFY(mentions(QStringLiteral("in @an hour"), QStringLiteral("an")));
+        QVERIFY(!mentions(QStringLiteral("anything"), QString{}));
+    }
+
+    void messagesForUsAreTold() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
+        const auto anna = a.connection().self()->sessionId;
+        QTRY_VERIFY(b.connection().server().users.contains(anna));
+        QSignalSpy told{&a.tray(), &Tray::told}, toldBen{&b.tray(), &Tray::told};
+        const auto log = [&] { return a.get<QTextBrowser>("log")->toPlainText(); };
+        a.hide();
+
+        b.connection().writeToChannel(QStringLiteral("nobody in particular"));
+        QTRY_VERIFY(log().contains(QStringLiteral("particular")));
+        QCOMPARE(told.count(), 0);
+        const auto plain = a.get<QTextBrowser>("log")->toHtml().count(QStringLiteral("background-color"));
+        b.connection().writeToChannel(QStringLiteral("where is anna?"));
+        QTRY_COMPARE(told.count(), 1);
+        QCOMPARE(told[0][0].toString(), QStringLiteral("Ben mentions you"));
+        QCOMPARE(told[0][1].toString(), QStringLiteral("where is anna?"));
+        QVERIFY(a.get<QTextBrowser>("log")->toHtml().count(QStringLiteral("background-color")) > plain);
+        picture(a, QStringLiteral("chat-mention"));
+
+        // A click opens the window where it was written.
+        b.connection().writeTo(anna, QStringLiteral("psst ") + QString(400, u'x'));
+        QTRY_COMPARE(told.count(), 2);
+        QCOMPARE(told[1][0].toString(), QStringLiteral("Ben to you"));
+        QCOMPARE(told[1][1].toString().size(), 200);
+        QCOMPARE(a.get<QTabWidget>("conversations")->currentIndex(), 0);
+        Q_EMIT a.tray().messageClicked();
+        QVERIFY(a.isVisible());
+        QCOMPARE(a.get<QTabWidget>("conversations")->currentIndex(), 1);
+        a.hide();
+
+        // Not on a screen that others watch.
+        a.connection().startSharing({});
+        QVERIFY(a.connection().sharing());
+        b.connection().writeTo(anna, QStringLiteral("while sharing"));
+        QTRY_VERIFY(a.get<QTabWidget>("conversations")->widget(1)->findChild<QTextBrowser*>()->toPlainText().contains(
+            QStringLiteral("while sharing")));
+        QCOMPARE(told.count(), 2);
+        a.connection().stopSharing();
+
+        const auto choose = [&](Settings::Notify notify) {
+            QTimer::singleShot(0, &a, [&, notify] {
+                auto* dialog = qobject_cast<SettingsDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                auto* box = dialog->findChild<QComboBox*>(QStringLiteral("notify"));
+                box->setCurrentIndex(box->findData(static_cast<int>(notify)));
+                dialog->findChild<QTabWidget*>(QStringLiteral("pages"))->setCurrentIndex(1);
+                picture(*dialog, QStringLiteral("settings-notify"));
+                dialog->accept();
+            });
+            Q_EMIT a.findChild<ServerPage*>()->settingsRequested();
+            QVERIFY(Settings::load().notify == notify);
+        };
+        choose(Settings::Notify::Who);
+        b.connection().writeTo(anna, QStringLiteral("secret"));
+        QTRY_COMPARE(told.count(), 3);
+        QCOMPARE(told[2][1].toString(), QStringLiteral("Ben to you"));
+        choose(Settings::Notify::Off);
+        b.connection().writeToChannel(QStringLiteral("Anna, the last one"));
+        QTRY_VERIFY(log().contains(QStringLiteral("the last one")));
+        QCOMPARE(told.count(), 3);
+        // Nobody is told what they wrote themselves.
+        b.connection().writeToChannel(QStringLiteral("I am Ben"));
+        QTRY_VERIFY(log().contains(QStringLiteral("I am Ben")));
+        QCOMPARE(toldBen.count(), 0);
+    }
+
     void fileNamesAreMadeSafe() {
         QCOMPARE(safeFileName(QStringLiteral("bericht.pdf")), QStringLiteral("bericht.pdf"));
         QCOMPARE(safeFileName(QStringLiteral("a<b>:c\"d|e?f*g")), QStringLiteral("a_b__c_d_e_f_g"));

@@ -18,14 +18,17 @@ public:
 
     /// Tests leave it out, as it would really appear.
     void show() { icon_.show(); }
-    /// Tells something that nobody would see in a window that is closed.
-    void tell(const QString& text);
+    /// Tells something that nobody would see in the window, as it is closed or behind others.
+    void tell(const QString& title, const QString& text);
     QMenu& menu() { return menu_; }
     QString toolTip() const { return icon_.toolTip(); }
 
 Q_SIGNALS:
     void openRequested();
     void quitRequested();
+    void told(const QString& title, const QString& text);
+    /// A click on what was told last.
+    void messageClicked();
 
 private:
     void update();

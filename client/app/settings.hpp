@@ -111,6 +111,11 @@ struct Settings {
     bool soundMessages = true;    ///< A message from somebody else.
     bool soundMute = true;        ///< Microphone or sound turned off or on.
 
+    /// What Windows shows when a private message comes or somebody names us, while the window is
+    /// not in front: nothing, who wrote, or the message as well.
+    enum class Notify { Off, Who, Message };
+    Notify notify = Notify::Message;
+
     Theme theme = Theme::Native;
     /// Everything in the window, in percent; takes effect at the next start.
     int scalePercent = 100;

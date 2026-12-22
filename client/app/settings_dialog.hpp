@@ -118,6 +118,7 @@ private:
     QCheckBox* noise_;
     QCheckBox* gain_;
     QComboBox* slots_;
+    QComboBox* notify_;
     QComboBox* closing_;
     QCheckBox* connectAtStart_;
     QSpinBox* awayMinutes_;

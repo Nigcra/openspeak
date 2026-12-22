@@ -45,11 +45,15 @@ public:
     /// Where the time since the user last did something comes from, for the connection status.
     void setIdleSource(std::function<std::chrono::seconds()> idle) { stats_.setIdleSource(std::move(idle)); }
     const ConnectionStats& connectionStats() const { return stats_; }
+    /// Opens what attentionWanted() told last.
+    void showAttention();
     /// Adds what can be done with a channel, a person or, without item, the server.
     void fillMenu(QMenu& menu, const QTreeWidgetItem* item);
 
 Q_SIGNALS:
     void settingsRequested();
+    /// See Chat::attentionWanted().
+    void attentionWanted(const QString& title, const QString& text);
     /// The person wants to choose a screen to share.
     void shareRequested();
     /// The person wants to turn their webcam on or off.

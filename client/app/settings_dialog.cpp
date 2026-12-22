@@ -255,6 +255,19 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     for (auto* box : {soundConnection_, soundPeople_, soundChannel_, soundMessages_, soundMute_})
         soundsForm->addRow(box);
 
+    notify_ = new QComboBox;
+    notify_->setObjectName("notify");
+    notify_->addItem(tr("Show who wrote and the message"), static_cast<int>(Settings::Notify::Message));
+    notify_->addItem(tr("Show only who wrote"), static_cast<int>(Settings::Notify::Who));
+    notify_->addItem(tr("Show nothing"), static_cast<int>(Settings::Notify::Off));
+    notify_->setCurrentIndex(notify_->findData(static_cast<int>(settings.notify)));
+    notify_->setToolTip(tr("When somebody writes to you alone or mentions your name in the channel, and the window is not "
+                           "in front. Never while you share a whole screen."));
+    connect(notify_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
+    auto* notifications = new QGroupBox{tr("Notifications")};
+    auto* notificationsForm = new QFormLayout{notifications};
+    notificationsForm->addRow(tr("Messages for me"), notify_);
+
     theme_ = new QComboBox;
     theme_->setObjectName("theme");
     theme_->addItem(tr("Native"), static_cast<int>(Theme::Native));
@@ -489,7 +502,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* tabs = new QTabWidget;
     tabs->setObjectName("pages");
     tabs->addTab(page({devices, transmit, processing, hearing}), tr("Voice"));
-    tabs->addTab(page({keys, sounds}), tr("Keys and sounds"));
+    tabs->addTab(page({keys, sounds, notifications}), tr("Keys and sounds"));
     tabs->addTab(page({view, startAndEnd, away, files, screens}), tr("Window"));
     tabs->addTab(page({profile, updates}), tr("Profile and updates"));
     auto* layout = new QVBoxLayout{this};
@@ -525,6 +538,7 @@ void SettingsDialog::collect() {
     settings_.soundChannel = soundChannel_->isChecked();
     settings_.soundMessages = soundMessages_->isChecked();
     settings_.soundMute = soundMute_->isChecked();
+    settings_.notify = static_cast<Settings::Notify>(notify_->currentData().toInt());
     settings_.theme = static_cast<Theme>(theme_->currentData().toInt());
     settings_.scalePercent = scale_->currentData().toInt();
     settings_.textPercent = textSize_->currentData().toInt();

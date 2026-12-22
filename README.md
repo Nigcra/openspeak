@@ -77,6 +77,7 @@ And also:
   last one at the start
 - an icon in the notification area; the settings decide whether closing the window quits OpenSpeak
   or leaves it running there
+- a notification for private messages and when somebody mentions your name, which you can turn off
 - keys for muting the microphone and the sound in every program, and sounds for coming, going and
   messages
 - whoever leaves the computer alone for a while is shown as away, moved to the AFK channel, and back

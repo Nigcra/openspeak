@@ -322,7 +322,21 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&tray_, &Tray::quitRequested, this, &MainWindow::quit);
     connect(&connection_, &Connection::closed, this, [this](const QString& reason) {
         if (!reason.isEmpty() && !isVisible())
-            tray_.tell(reason);
+            tray_.tell(QStringLiteral("OpenSpeak"), reason);
+    });
+    connect(&tray_, &Tray::messageClicked, this, [this] {
+        bringToFront();
+        serverPage_->showAttention();
+    });
+    connect(serverPage_, &ServerPage::attentionWanted, this, [this](const QString& title, const QString& text) {
+        // Whoever watches our whole screen would read it, too.
+        const bool seen = connection_.sharing() && sharesWholeScreen_;
+        if (settings_.notify == Settings::Notify::Off || seen || (isActiveWindow() && !isMinimized()))
+            return;
+        if (settings_.notify == Settings::Notify::Message)
+            tray_.tell(title, text);
+        else
+            tray_.tell(QStringLiteral("OpenSpeak"), title);
     });
     connect(&connection_, &Connection::channelChosen, this, [this](std::uint32_t id) {
         const auto& channels = connection_.server().channels;
@@ -532,6 +546,7 @@ void MainWindow::askWhatToShare() {
     ShareDialog dialog{ScreenCapture::sources(), connection_.server().maxScreenKbps, this};
     if (dialog.exec() != QDialog::Accepted)
         return;
+    sharesWholeScreen_ = dialog.source().screen;
     connection_.startSharing(dialog.quality(), dialog.sound());
     // The connection may have ended while the window was open.
     if (connection_.sharing()) {

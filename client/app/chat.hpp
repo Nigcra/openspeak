@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 #include <optional>
@@ -21,6 +22,10 @@ namespace openspeak::app {
 /// Turns a name that somebody else chose into one that can be saved on this system.
 QString safeFileName(const QString& name);
 
+/// Whether a message names somebody: as words of their own, in any case. A name of one or two
+/// letters is also part of ordinary sentences, so that one needs an "@" before it.
+bool mentions(const QString& text, const QString& nickname);
+
 /// What happens in our channel and what people write, with a tab for every person we
 /// write with, and files that are offered and sent. Nothing is kept after the program ends.
 class Chat : public QWidget {
@@ -35,6 +40,12 @@ public:
     void clear();
     /// Offers files to everyone in the channel or to the person of the current tab.
     void sendFiles(const QStringList& paths);
+    /// Opens the tab of what attentionWanted() told last.
+    void showAttention();
+
+Q_SIGNALS:
+    /// Something came that is meant for us: a private message or file, or one that names us.
+    void attentionWanted(const QString& title, const QString& text);
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -50,6 +61,7 @@ private:
         QString name;  ///< Who, as HTML; empty for events.
         QString html;
         bool own = false;
+        bool mention = false;  ///< Names us.
     };
 
     /// A tab. Every one has its own input, so that nothing half written can end up with
@@ -78,7 +90,9 @@ private:
     bool mayDropFiles() const;
     void updateTransfers();
     Page* currentPage();
-    void add(Page& page, Line::Kind kind, const QString& html, const QString& name = {}, bool own = false);
+    void add(Page& page, Line::Kind kind, const QString& html, const QString& name = {}, bool own = false,
+             bool mention = false);
+    void wantAttention(const Page& page, const QString& title, const QString& text);
     void write(const Page& page, const Line& line);
     /// Arranges a tab for the theme.
     void dress(const Page& page);
@@ -88,6 +102,7 @@ private:
 
     Connection& connection_;
     QTabWidget* tabs_;
+    QPointer<QWidget> attention_;  ///< The tab of what attentionWanted() told last.
     std::vector<Page> pages_;  ///< In any order, except that the channel comes first.
 
     /// One for every transfer, in the same order.

@@ -30,15 +30,27 @@ Tray::Tray(Connection& connection, QObject* parent) : QObject{parent}, connectio
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             Q_EMIT openRequested();
     });
-    connect(&icon_, &QSystemTrayIcon::messageClicked, this, &Tray::openRequested);
+    connect(&icon_, &QSystemTrayIcon::messageClicked, this, &Tray::messageClicked);
     connect(&connection_, &Connection::stateChanged, this, &Tray::update);
     connect(&connection_, &Connection::serverChanged, this, &Tray::update);
     update();
 }
 
-void Tray::tell(const QString& text) {
+void Tray::tell(const QString& title, const QString& text) {
+    // Windows has room for about this much.
+    const auto shorten = [](const QString& whole, qsizetype most) {
+        const auto line = whole.simplified();
+        if (line.size() <= most)
+            return line;
+        auto start = line.left(most - 1);
+        if (start.back().isHighSurrogate())
+            start.chop(1);
+        return start + u'…';
+    };
+    const auto shortTitle = shorten(title, 60), shortText = shorten(text, 200);
     if (icon_.isVisible())
-        icon_.showMessage(QStringLiteral("OpenSpeak"), text, QSystemTrayIcon::Information);
+        icon_.showMessage(shortTitle, shortText, QApplication::windowIcon());
+    Q_EMIT told(shortTitle, shortText);
 }
 
 void Tray::update() {

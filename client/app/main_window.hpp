@@ -136,6 +136,7 @@ private:
     QFont font_;  ///< Of the system, which the chosen text size is a share of.
     bool wasOnline_ = false;
     ScreenCapture capture_;
+    bool sharesWholeScreen_ = true;  ///< Instead of one window; while sharing.
     SoundCapture soundCapture_;
     CameraCapture cameraCapture_;
     std::unique_ptr<MeetingWindow> meeting_;

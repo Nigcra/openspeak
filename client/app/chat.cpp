@@ -102,6 +102,17 @@ QString safeFileName(const QString& name) {
     return safe.isEmpty() || safe.startsWith(u'.') ? QStringLiteral("file") + safe : safe;
 }
 
+bool mentions(const QString& text, const QString& nickname) {
+    if (nickname.isEmpty())
+        return false;
+    const bool needsSign = nickname.size() < 3;
+    const auto inWord = [&](qsizetype i) { return i >= 0 && i < text.size() && text[i].isLetterOrNumber(); };
+    for (qsizetype at = 0; (at = text.indexOf(nickname, at, Qt::CaseInsensitive)) >= 0; ++at)
+        if (!inWord(at - 1) && !inWord(at + nickname.size()) && (!needsSign || (at > 0 && text[at - 1] == u'@')))
+            return true;
+    return false;
+}
+
 Chat::Chat(Connection& connection, QWidget* parent)
     : QWidget{parent}, connection_{connection}, tabs_{new QTabWidget} {
     setAttribute(Qt::WA_StyledBackground);
@@ -263,15 +274,32 @@ Chat::Page& Chat::pageFor(const User& user) {
     return pages_.back();
 }
 
+void Chat::showAttention() {
+    if (attention_ && tabs_->indexOf(attention_) >= 0)
+        tabs_->setCurrentWidget(attention_);
+}
+
+void Chat::wantAttention(const Page& page, const QString& title, const QString& text) {
+    attention_ = page.widget;
+    QApplication::alert(window());  // Does nothing if we are in front.
+    Q_EMIT attentionWanted(title, text);
+}
+
 void Chat::show(const TextMessage& message) {
     const auto& users = connection_.server().users;
+    const auto text = QString::fromStdString(message.text);
+    const auto* self = connection_.self();
+    const bool mention = !message.to && self && message.from != self->sessionId &&
+                         mentions(text, QString::fromStdString(self->nickname));
     if (message.from == 0 && !message.botName.empty()) {
         // A bot that is not connected, through the HTTP API. There is nobody to answer.
         const auto name = tr("%1 (bot)").arg(QString::fromStdString(message.botName));
-        add(pages_.front(), Line::Kind::Says, messageHtml(QString::fromStdString(message.text)),
-            (message.to ? tr("%1 to you").arg(name) : name).toHtmlEscaped());
+        add(pages_.front(), Line::Kind::Says, messageHtml(text),
+            (message.to ? tr("%1 to you").arg(name) : name).toHtmlEscaped(), false, mention);
         if (pages_.front().widget != tabs_->currentWidget())
             setUnread(pages_.front().widget, true);
+        if (message.to || mention)
+            wantAttention(pages_.front(), message.to ? tr("%1 to you").arg(name) : tr("%1 mentions you").arg(name), text);
         return;
     }
     const auto author = users.find(message.from);
@@ -285,31 +313,41 @@ void Chat::show(const TextMessage& message) {
             return;
         page = &pageFor(other->second);
     }
-    const auto name = QString::fromStdString(author->second.nickname);
-    add(*page, Line::Kind::Says, messageHtml(QString::fromStdString(message.text)),
-        (author->second.bot ? tr("%1 (bot)").arg(name) : name).toHtmlEscaped(), own);
+    const auto nickname = QString::fromStdString(author->second.nickname);
+    const auto name = author->second.bot ? tr("%1 (bot)").arg(nickname) : nickname;
+    add(*page, Line::Kind::Says, messageHtml(text), name.toHtmlEscaped(), own, mention);
     if (own)
         return;
     if (page->widget != tabs_->currentWidget())
         setUnread(page->widget, true);
-    if (message.to)
-        QApplication::alert(window());  // Does nothing if we are in front.
+    if (message.to || mention)
+        wantAttention(*page, message.to ? tr("%1 to you").arg(name) : tr("%1 mentions you").arg(name), text);
 }
 
-void Chat::add(Page& page, Line::Kind kind, const QString& html, const QString& name, bool own) {
+void Chat::add(Page& page, Line::Kind kind, const QString& html, const QString& name, bool own,
+               bool mention) {
     if (page.lines.size() >= kMaxLines)
         page.lines.erase(page.lines.begin());
-    page.lines.push_back({kind, QTime::currentTime().toString(QStringLiteral("HH:mm")), name, html, own});
+    page.lines.push_back({kind, QTime::currentTime().toString(QStringLiteral("HH:mm")), name, html, own, mention});
     write(page, page.lines.back());
 }
 
 void Chat::write(const Page& page, const Line& line) {
     const bool event = line.kind == Line::Kind::Event;
+    auto html = line.html;
+    if (line.mention) {
+        // A little of the accent color behind it, so that the text stays readable.
+        const auto base = palette().color(QPalette::Base), accent = palette().color(QPalette::Accent);
+        const auto mix = [](int a, int b) { return (a * 7 + b * 3) / 10; };
+        const QColor behind{mix(base.red(), accent.red()), mix(base.green(), accent.green()),
+                            mix(base.blue(), accent.blue())};
+        html = QStringLiteral("<span style=\"background-color: %1\">%2</span>").arg(behind.name(), html);
+    }
     if (nativeLook()) {
-        const auto text = event ? QStringLiteral("<i>%1</i>").arg(line.html)
+        const auto text = event ? QStringLiteral("<i>%1</i>").arg(html)
                                 : QStringLiteral("<b>%1%2</b> %3")
                                       .arg(line.name, line.kind == Line::Kind::Says ? QStringLiteral(":") : QString{},
-                                           line.html);
+                                           html);
         // Only scrolls if the newest line was visible before.
         page.view->append(QStringLiteral("<span style=\"white-space: pre-wrap\">%1&nbsp; %2</span>").arg(line.time, text));
         return;
@@ -321,11 +359,11 @@ void Chat::write(const Page& page, const Line& line) {
                            .arg(QApplication::font().pointSizeF() * 0.9);
     const auto author = palette().color(line.own ? QPalette::Accent : QPalette::Text).name();
     page.view->append(event ? QStringLiteral("<span style=\"%1\">%2&ensp;%3</span>")
-                                  .arg(quiet, line.time, line.html)
+                                  .arg(quiet, line.time, html)
                             : QStringLiteral("<span style=\"font-weight: 600; color: %1\">%2</span>&ensp;"
                                              "<span style=\"%3\">%4</span><br>"
                                              "<span style=\"white-space: pre-wrap\">%5</span>")
-                                  .arg(author, line.name, quiet, line.time, line.html));
+                                  .arg(author, line.name, quiet, line.time, html));
     QTextCursor last{page.view->document()->lastBlock()};
     QTextBlockFormat room;
     room.setTopMargin(last.block().blockNumber() > 0 ? 12 : 0);
@@ -484,7 +522,7 @@ void Chat::showOffer(const FileOffer& offer) {
     if (page->widget != tabs_->currentWidget())
         setUnread(page->widget, true);
     if (offer.to)
-        QApplication::alert(window());
+        wantAttention(*page, tr("%1 to you").arg(QString::fromStdString(author->second.nickname)), text.arg(file));
 }
 
 void Chat::save(std::uint32_t offerId) {

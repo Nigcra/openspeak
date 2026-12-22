@@ -157,6 +157,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>%1 an dich</translation>
     </message>
     <message>
+        <source>%1 mentions you</source>
+        <translation>%1 erwähnt dich</translation>
+    </message>
+    <message>
         <source>Message to everyone in %1</source>
         <translation>Nachricht an alle in %1</translation>
     </message>
@@ -1586,6 +1590,30 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Microphone or sound turned off and on</source>
         <translation>Mikrofon oder Ton aus- und eingeschaltet</translation>
+    </message>
+    <message>
+        <source>Show who wrote and the message</source>
+        <translation>Absender und Nachricht anzeigen</translation>
+    </message>
+    <message>
+        <source>Show only who wrote</source>
+        <translation>Nur den Absender anzeigen</translation>
+    </message>
+    <message>
+        <source>Show nothing</source>
+        <translation>Nichts anzeigen</translation>
+    </message>
+    <message>
+        <source>When somebody writes to you alone or mentions your name in the channel, and the window is not in front. Never while you share a whole screen.</source>
+        <translation>Wenn dir jemand privat schreibt oder im Channel deinen Namen nennt und das Fenster nicht im Vordergrund ist. Nie, während du einen ganzen Bildschirm teilst.</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <translation>Benachrichtigungen</translation>
+    </message>
+    <message>
+        <source>Messages for me</source>
+        <translation>Nachrichten an mich</translation>
     </message>
     <message>
         <source>Native</source>

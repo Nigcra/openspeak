@@ -341,6 +341,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     tree_->setUniformRowHeights(true);
 
     chat_ = new Chat{connection_};
+    connect(chat_, &Chat::attentionWanted, this, &ServerPage::attentionWanted);
 
     parts_ = new QSplitter{Qt::Vertical};
     parts_->setObjectName("parts");
@@ -715,6 +716,8 @@ void ServerPage::updateShareCodec() {
 void ServerPage::log(const QString& text) {
     chat_->addEvent(text);
 }
+
+void ServerPage::showAttention() { chat_->showAttention(); }
 
 void ServerPage::clear() {
     chat_->clear();
