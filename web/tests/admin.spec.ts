@@ -512,10 +512,12 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await expect(limit).toHaveValue("12");
   await limit.fill("20");
   await page.locator("form").filter({ has: limit }).getByRole("button", { name: "Save" }).click();
-  await expect(limit).toHaveValue("20");
-  expect((await (await page.request.get(`${address}api/v1/server`, {
-    headers: { Authorization: `Bearer ${await page.evaluate(() => sessionStorage.getItem("openspeak-token"))}` },
+  // Polled, as the field already shows the value while it is still being saved.
+  const token = await page.evaluate(() => sessionStorage.getItem("openspeak-token"));
+  await expect.poll(async () => (await (await page.request.get(`${address}api/v1/server`, {
+    headers: { Authorization: `Bearer ${token}` },
   })).json()).max_screen_kbps).toBe(20000);
+  await expect(limit).toHaveValue("20");
 
   // Against flooding.
   const changes = page.getByLabel("Changes of the channel: how many");
@@ -523,7 +525,6 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   await changes.fill("3");
   await page.getByLabel("Changes of the channel: seconds").fill("60");
   await page.locator("form.flood").getByRole("button", { name: "Save" }).click();
-  const token = await page.evaluate(() => sessionStorage.getItem("openspeak-token"));
   await expect.poll(async () => (await (await page.request.get(`${address}api/v1/server`, {
     headers: { Authorization: `Bearer ${token}` },
   })).json()).channel_rate).toEqual({ count: 3, seconds: 60 });
