@@ -3,6 +3,29 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.32
+
+Many smaller corrections everywhere. Old and new versions still work together, and everybody should
+update, servers as well.
+
+- **Chat:** A message that the server refuses, because you wrote too many at once, comes back into
+  the input, so that you need not type it again.
+- **Channels:** What you folded stays folded when people come and go, and the list no longer jumps.
+- **Files:** Files deep inside folders, with very long paths, can be sent and received. A shortcut
+  sends the file it leads to. Why a transfer failed is told in your language.
+- **Microphone:** After a short interruption, others hear you again without gaps.
+- **Webcam:** Choosing another camera takes effect at once. One that is not plugged in stays chosen.
+- **Shared screens:** Sharing takes less from a game while nobody is watching. The sound of apps from
+  the Microsoft Store can be shared, too.
+- **First start:** OpenSpeak no longer asks a second time for your name.
+- **Uninstalling:** Logs and downloaded installers are removed as well.
+- **Bots:** The Python library stops reliably, also while it is connecting. The music bot no longer
+  writes the paths of its files into the channel.
+- **For those who run a server:** There are limits now for open connections and for what somebody
+  can send without a login, and pages of other sites can no longer connect through the browser of a
+  visitor. Several proxies can be given with `--trusted-proxy`. Downloads of backups are in the audit
+  log. In the web interface you can no longer disable your own account by mistake.
+
 ## 0.1.31
 
 Safer logins. Old and new versions still work together, but only with both client and server up to
