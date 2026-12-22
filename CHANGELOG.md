@@ -3,6 +3,27 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.30
+
+Picture, sound and connections cope better with trouble. Old and new versions still work together.
+Please update the server as well: coming back after a lost connection needs it.
+
+- **Coming back:** After your line broke, your old connection no longer keeps your name or your place
+  on a full server. Whoever connects on a second computer with the same profile and the same name
+  takes over from the first; with different names, both stay. A connection that breaks while the
+  encryption is being set up is tried again.
+- **Microphone and speaker:** If the chosen one does not open or keeps stopping, OpenSpeak uses the
+  system default and says so. It goes on trying the other one by itself.
+- **Shared screens:** The picture adapts sooner when your line is full, and stays smooth on Windows 11
+  while a game covers OpenSpeak. If the window you share has closed, its sound can no longer turn
+  into the voices of the others.
+- **Webcam:** A camera that delivers no picture is switched off after twelve seconds, with a message.
+- **Volumes:** What you set for somebody belongs to their profile, no longer to anybody with the same
+  name. Volumes of shared screens start again at 100 % once.
+- **Certificates:** Servers with a certificate of an authority are recognized even if Windows has not
+  met that authority before. The key in a link is remembered only once it got you in.
+- **Away:** Also noticed if your microphone is always on.
+
 ## 0.1.29
 
 New libraries inside the client, which bring many corrections. The server has not changed. Old and
