@@ -3,6 +3,18 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.29
+
+New libraries inside the client, which bring many corrections. The server has not changed. Old and
+new versions still work together, and everybody should update.
+
+- **Connections:** Servers can be reached at an IPv6 address, also with the link that the server
+  shows. A rare crash while a connection ended is gone.
+- **Files:** The part that carries files between two computers is up to date again, after almost six
+  years. It takes nothing but files from the other side.
+- **Under the hood:** Qt 6.12 and OpenSSL 3.5, which still get corrections. From now on a weekly
+  check tells the developers when a library is out of date.
+
 ## 0.1.28
 
 Repairs for safety and for sending files. Old and new versions still work together, and everybody

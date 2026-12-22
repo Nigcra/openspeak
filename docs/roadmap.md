@@ -28,6 +28,7 @@ The order puts technical risk first. Each step should leave something usable.
      server password in the web interface (done, 0.1.26)
    - the smaller findings of the review (done, 0.1.27)
    - small repairs for safety, file transfers and administration (done, 0.1.28)
+   - newer libraries for the client, with a weekly check of their age (done, 0.1.29)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)
