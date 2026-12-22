@@ -356,6 +356,26 @@ const de = {
   "for people who are away": "für Abwesende",
   "Most people at once": "Höchstens gleichzeitig",
   "Name of the server": "Name des Servers",
+  "Announcement to everybody": "Durchsage an alle",
+  Send: "Senden",
+  "Everybody who is connected sees it, whatever channel they are in.":
+    "Alle Verbundenen sehen sie, egal in welchem Channel sie sind.",
+  "Sent. People who got it: {count}": "Gesendet. Empfangen von: {count}",
+  "messages have 1 to 2000 characters": "Nachrichten haben 1 bis 2000 Zeichen.",
+  "Server password": "Serverpasswort",
+  "Server password changed": "Serverpasswort geändert",
+  "Server password removed": "Serverpasswort entfernt",
+  "Remove the server password?": "Serverpasswort entfernen?",
+  "Afterwards everybody who can reach the server gets in.":
+    "Danach kommt jeder herein, der den Server erreicht.",
+  Set: "Setzen",
+  Change: "Ändern",
+  "Guests need a password. Whoever is connected stays when it changes, but needs the new one to come back.":
+    "Gäste brauchen ein Passwort. Wer verbunden ist, bleibt bei einer Änderung da, braucht aber das neue, um wiederzukommen.",
+  "Everybody who can reach the server gets in without a password.":
+    "Jeder, der den Server erreicht, kommt ohne Passwort herein.",
+  "server passwords have 4 to 128 characters and no spaces around them":
+    "Serverpasswörter haben 4 bis 128 Zeichen und keine Leerzeichen am Rand.",
   "Link to join": "Link zum Beitreten",
   "Against flooding": "Schutz vor Flooding",
   "Messages and files": "Nachrichten und Dateien",

@@ -245,6 +245,8 @@ export function Server({ me }: { me: Me }) {
                   {t("Drag people onto a channel to move them, and channels onto channels to put them inside. Drop a channel here to put it on the top level.")}
                 </p>
               )}
+              {may("manage_server") && <Announcement />}
+              {may("manage_server") && <ServerPassword />}
               {may("manage_server") && <FloodLimits />}
               {may("manage_server") && may("manage_permissions") && <Backups />}
             </>
@@ -265,6 +267,92 @@ function Menu(props: { label: string; children: ReactNode }) {
       <summary aria-label={props.label} title={props.label}>⋯</summary>
       <div className="menu-items">{props.children}</div>
     </details>
+  );
+}
+
+/// A message to everybody who is connected, whatever channel they are in.
+function Announcement() {
+  const { busy, error, run } = useAction();
+  const [people, setPeople] = useState<number | null>(null);
+  return (
+    <form className="max-users" onSubmit={(e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const text = textOf(new FormData(form), "text").trim();
+      if (!text) return;
+      setPeople(null);
+      void run(async () => {
+        const answer = await call<{ people: number }>("POST", "/announcements", { text });
+        form.reset();
+        setPeople(answer.people);
+      });
+    }}>
+      <label htmlFor="announcement">{t("Announcement to everybody")}</label>
+      <textarea id="announcement" name="text" required maxLength={2000} rows={2} />
+      <div className="inline">
+        <button disabled={busy}>{t("Send")}</button>
+        <span className="quiet" role="status">
+          {people === null
+            ? t("Everybody who is connected sees it, whatever channel they are in.")
+            : t("Sent. People who got it: {count}", { count: people })}
+        </span>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </form>
+  );
+}
+
+/// What guests need to get in. The server keeps only a hash, so it cannot be shown again.
+function ServerPassword() {
+  const settings = useData<{ password: boolean }>("/server");
+  const { open, show, close } = useDialog();
+  const { busy, error, run } = useAction();
+  const needed = settings.data?.password;
+  if (needed === undefined) return null;
+  const remove = () =>
+    show(
+      <Dialog
+        title={t("Remove the server password?")}
+        action={t("Remove")}
+        danger
+        onClose={close}
+        onSubmit={async () => {
+          await call("PATCH", "/server", { password: "" });
+          settings.reload();
+        }}
+      >
+        <p>{t("Afterwards everybody who can reach the server gets in.")}</p>
+      </Dialog>,
+    );
+  return (
+    <>
+      {open}
+      <form className="max-users" onSubmit={(e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const password = textOf(new FormData(form), "password");
+        void run(async () => {
+          await call("PATCH", "/server", { password });
+          form.reset();
+          settings.reload();
+        });
+      }}>
+        <label htmlFor="server-password">{t("Server password")}</label>
+        <div className="inline">
+          {/* Readable, as it is meant to be passed on. */}
+          <input id="server-password" name="password" required minLength={4} maxLength={128} autoComplete="off"
+            placeholder={needed ? t("New password") : ""} />
+          <button disabled={busy}>{needed ? t("Change") : t("Set")}</button>
+          {needed && <button type="button" className="danger" disabled={busy} onClick={remove}>{t("Remove…")}</button>}
+          <span className="quiet">
+            {needed
+              ? t("Guests need a password. Whoever is connected stays when it changes, but needs the new one to come back.")
+              : t("Everybody who can reach the server gets in without a password.")}
+          </span>
+        </div>
+        <ErrorNote>{error}</ErrorNote>
+      </form>
+    </>
   );
 }
 

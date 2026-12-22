@@ -192,6 +192,7 @@ legend {
   font-weight: 600;
 }
 input:not([type="checkbox"], [type="radio"]),
+textarea,
 select {
   width: 100%;
   min-height: 2.3rem;
@@ -475,7 +476,12 @@ code.tag {
 .max-users input {
   width: 8rem;
 }
-.max-users input#server-name {
+.max-users textarea {
+  max-width: 40rem;
+  resize: vertical;
+}
+.max-users input#server-name,
+.max-users input#server-password {
   width: 16rem;
 }
 .flood {

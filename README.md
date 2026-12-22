@@ -144,6 +144,7 @@ openspeak-server --listen 0.0.0.0:9870
 
 Anyone who reaches the server can then join as a guest. To make it private, add
 `--password <secret>` (or set `OPENSPEAK_PASSWORD`); guests then need it, accounts do not.
+It can be changed in the web interface, too; from then on only that one counts.
 
 - Open TCP 9870 (signaling) and UDP 9871 (voice) in the firewall, and for files UDP 9872 (STUN
   and TURN) and UDP 9880-9979 (relay). `--file-port` and `--relay-ports` change them,

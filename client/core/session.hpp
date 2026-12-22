@@ -119,6 +119,7 @@ struct TextMessage {
     std::optional<std::uint32_t> to;  ///< Missing if it is for everyone in our channel.
     std::string text;
     std::string botName;  ///< Of a bot that wrote through the HTTP API without being connected.
+    bool announcement = false;  ///< To everybody, from those who run the server; `from` is 0.
 };
 
 /// A file somebody wants to send, to our channel or to one person.

@@ -710,7 +710,13 @@ impl Hub {
             return Err(refuse(ErrorCode::UnknownChannel, "you are not in this channel any more"));
         }
         let text = state.accept_message(by, Some(channel_id), text)?;
-        let message = ServerMessage::ChannelMessage { from: by, channel_id, text, bot_name: None };
+        let message = ServerMessage::ChannelMessage {
+            from: by,
+            channel_id,
+            text,
+            bot_name: None,
+            announcement: false,
+        };
         self.send(&mut state, &message, |user| user.channel_id == channel_id);
         self.settle(&mut state);
         Ok(())
@@ -740,7 +746,13 @@ impl Hub {
         };
         let message = match (channel_id, to) {
             (Some(channel_id), None) if state.has_channel(channel_id) => {
-                ServerMessage::ChannelMessage { from, channel_id, text, bot_name }
+                ServerMessage::ChannelMessage {
+                    from,
+                    channel_id,
+                    text,
+                    bot_name,
+                    announcement: false,
+                }
             }
             (Some(_), None) => return Err(UNKNOWN_CHANNEL),
             (None, Some(to)) if to != from && state.sessions.contains_key(&to) => {
@@ -758,6 +770,27 @@ impl Hub {
         });
         self.settle(&mut state);
         Ok(())
+    }
+
+    /// Text from those in charge to everybody, in whatever channel. Returns how many people got
+    /// it. Not for bots, which could take it for a command.
+    pub fn announce(&self, text: &str) -> usize {
+        let mut state = self.lock();
+        let name = state.server_name(&self.server_name);
+        let people = state.sessions.values().filter(|s| !s.user.bot);
+        let channels: Vec<_> = people.map(|s| s.user.channel_id).collect();
+        for &channel_id in &channels.iter().copied().collect::<BTreeSet<_>>() {
+            let message = ServerMessage::ChannelMessage {
+                from: 0,
+                channel_id,
+                text: text.to_owned(),
+                bot_name: Some(name.clone()),
+                announcement: true,
+            };
+            self.send(&mut state, &message, |user| !user.bot && user.channel_id == channel_id);
+        }
+        self.settle(&mut state);
+        channels.len()
     }
 
     /// Text for one person, wherever they are. The sender gets it back as a confirmation.

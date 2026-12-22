@@ -57,6 +57,10 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         sqlx::query_scalar("SELECT value FROM setting WHERE name = 'max_screen_kbps'")
             .fetch_optional(&mut *db)
             .await?;
+    let server_password: Option<String> =
+        sqlx::query_scalar("SELECT value FROM setting WHERE name = 'password_hash'")
+            .fetch_optional(&mut *db)
+            .await?;
     let screen_limits: Vec<(String, String)> =
         sqlx::query_as("SELECT name, value FROM setting WHERE name LIKE 'screen_kbps.%'")
             .fetch_all(&mut *db)
@@ -133,6 +137,7 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
             })
             .collect(),
         server_name,
+        server_password,
         max_users: max_users.and_then(|v| v.parse().ok()),
         max_screen_kbps: max_screen_kbps.and_then(|v| v.parse().ok()),
         group_screen_kbps,
@@ -242,12 +247,19 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
         Change::Kick { .. }
         | Change::Mute { .. }
         | Change::LockTwoFactor { .. }
+        | Change::Announce { .. }
         | Change::Restore { .. } => return Ok(None),
         Change::SetServerName { name } => sqlx::query(
             "INSERT INTO setting (name, value) VALUES ('server_name', $1)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
         )
         .bind(name),
+        Change::SetServerPassword { hash } => sqlx::query(
+            "INSERT INTO setting (name, value) VALUES ('password_hash', $1)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        )
+        // Empty rather than missing, which would mean the one of the command line.
+        .bind(hash.clone().unwrap_or_default()),
         Change::SetMessageRate { rate } | Change::SetChannelRate { rate } => sqlx::query(
             "INSERT INTO setting (name, value) VALUES ($1, $2)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",

@@ -414,6 +414,10 @@ pub enum ServerMessage {
         /// The bot that wrote through the HTTP API without being connected.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot_name: Option<String>,
+        /// From those in charge to everybody, wherever they are. `bot_name` is the name of the
+        /// server then, which older clients show.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        announcement: bool,
     },
     /// Goes to the receiver and, as a confirmation, to the sender.
     PrivateMessage {

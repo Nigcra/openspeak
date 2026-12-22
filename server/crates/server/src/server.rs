@@ -121,7 +121,11 @@ pub struct Server {
     pub counters: Counters,
     pub history: History,
     pub machine: crate::machine::Machine,
+    /// Used until another one is set in the web interface.
     password: Option<String>,
+    /// The hash of the server password and the SHA-256 of what fits it, once somebody knew it.
+    /// Hashing is slow on purpose, too slow for everybody coming back at once after a restart.
+    right_password: Mutex<Option<(String, [u8; 32])>>,
     store: Option<Store>,
     /// Held while the hub takes over a new state, so that an older one cannot win.
     updating: tokio::sync::Mutex<()>,
@@ -205,6 +209,7 @@ impl Server {
             history: History::new(config.stats_interval),
             machine: crate::machine::Machine::new(),
             password: config.password,
+            right_password: Mutex::default(),
             server_id: match &config.store {
                 Some(store) => store.server_id().to_owned(),
                 // Nothing is kept, so profiles need not be recognized after a restart.
@@ -305,7 +310,7 @@ impl Server {
             }
             Credentials::Bot(key) => (Some(self.check_bot(key, ip)?), None),
             Credentials::Profile { public_key, password } => {
-                self.check_server_password(password, ip)?;
+                self.check_server_password(password, ip).await?;
                 let account = self.profile_account(public_key, nickname, ip).await?;
                 (account, Some(fingerprint(public_key)))
             }
@@ -415,17 +420,49 @@ impl Server {
         self.hub.write_as_bot(bot, channel_id, session_id, text)
     }
 
-    fn check_server_password(&self, password: Option<&str>, ip: IpAddr) -> Result<(), Refusal> {
+    /// Whether guests need a password.
+    pub fn has_password(&self) -> bool {
+        match self.hub.with_access(|a| a.server_password.clone()) {
+            Some(hash) => !hash.is_empty(),
+            None => self.password.is_some(),
+        }
+    }
+
+    async fn check_server_password(
+        &self,
+        password: Option<&str>,
+        ip: IpAddr,
+    ) -> Result<(), Refusal> {
+        const WRONG: Refusal = refuse(ErrorCode::AuthenticationFailed, "wrong server password");
         self.check_attempts(ip)?;
-        if let Some(expected) = &self.password {
-            let given = password.unwrap_or_default();
-            if !bool::from(expected.as_bytes().ct_eq(given.as_bytes())) {
-                // Trying without one is how people find out that they need a password.
-                if !given.is_empty() {
-                    self.count_failure(ip);
-                }
-                return Err(refuse(ErrorCode::AuthenticationFailed, "wrong server password"));
+        let given = password.unwrap_or_default();
+        if let Some(hash) = self.hub.with_access(|a| a.server_password.clone()) {
+            if hash.is_empty() {
+                return Ok(());
             }
+            // Trying without one is how people find out that they need a password.
+            if given.is_empty() {
+                return Err(WRONG);
+            }
+            let digest: [u8; 32] = sha2::Sha256::digest(given.as_bytes()).into();
+            let known = self.right_password().clone();
+            if known.is_some_and(|(h, right)| h == hash && bool::from(right.ct_eq(&digest))) {
+                return Ok(());
+            }
+            // Counted in advance, as for accounts.
+            self.count_failure(ip);
+            if !password::verify(given, Some(hash.clone())).await {
+                return Err(WRONG);
+            }
+            self.forgive(ip);
+            *self.right_password() = Some((hash, digest));
+        } else if let Some(expected) = &self.password
+            && !bool::from(expected.as_bytes().ct_eq(given.as_bytes()))
+        {
+            if !given.is_empty() {
+                self.count_failure(ip);
+            }
+            return Err(WRONG);
         }
         Ok(())
     }
@@ -683,6 +720,10 @@ impl Server {
         if let Some((_, count)) = self.failures().get_mut(&ip_key(ip)) {
             *count = count.saturating_sub(1);
         }
+    }
+
+    fn right_password(&self) -> MutexGuard<'_, Option<(String, [u8; 32])>> {
+        self.right_password.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn failures(&self) -> MutexGuard<'_, HashMap<String, (Instant, u32)>> {

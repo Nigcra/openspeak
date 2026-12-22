@@ -153,6 +153,14 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Einen Ordner mit allem darin senden.</translation>
     </message>
     <message>
+        <source>Announcement</source>
+        <translation>Durchsage</translation>
+    </message>
+    <message>
+        <source>Announcement to everybody</source>
+        <translation>Durchsage an alle</translation>
+    </message>
+    <message>
         <source>%1 (bot)</source>
         <translation>%1 (Bot)</translation>
     </message>

@@ -72,6 +72,8 @@ both!(
     groups_and_profiles_have_screen_limits_of_their_own,
     the_server_gets_a_name_of_its_own,
     flooding_is_limited,
+    the_server_password_is_changed_in_the_web_interface,
+    announcements_reach_everybody,
     a_backup_moves_to_the_other_database,
     broken_backups_change_nothing,
     older_backups_get_the_rules_of_new_permissions,
@@ -1668,6 +1670,120 @@ async fn flooding_is_limited(kind: Kind) {
     let settings = api.get("/server").await;
     assert_eq!(settings["message_rate"]["count"], 0);
     assert_eq!(settings["channel_rate"], json!({ "count": 2, "seconds": 60 }));
+}
+
+async fn the_server_password_is_changed_in_the_web_interface(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(Some("started"), Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let enter = async |server, password: Option<&str>| {
+        let mut ws = Signaling::open(server).await;
+        match ws.login("Anna", password).await {
+            ServerMessage::Welcome { .. } => None,
+            other => Some(error_code(other)),
+        }
+    };
+    const WRONG: Option<ErrorCode> = Some(ErrorCode::AuthenticationFailed);
+    // At first the one it was started with.
+    assert_eq!(api.get("/server").await["password"], true);
+    assert_eq!(enter(server, Some("started")).await, None);
+
+    let new = json!({ "password": "party" });
+    let moderator = Api::login(server, "Mod").await;
+    assert_eq!(moderator.err("PATCH", "/server", new.clone()).await, "permission_denied");
+    for bad in ["abc", " party", "par\nty", &"x".repeat(129)] {
+        assert_eq!(
+            api.err("PATCH", "/server", json!({ "password": bad })).await,
+            "invalid_request"
+        );
+    }
+    api.ok("PATCH", "/server", new).await;
+    assert_eq!(enter(server, Some("started")).await, WRONG);
+    assert_eq!(enter(server, None).await, WRONG);
+    // The second time without the slow check.
+    assert_eq!(enter(server, Some("party")).await, None);
+    assert_eq!(enter(server, Some("party")).await, None);
+    assert_eq!(enter(server, Some("other")).await, WRONG);
+    let log = api.get("/audit").await;
+    assert_eq!(log[0]["action"], "set_server_password");
+    assert_eq!(log[0]["details"], json!({ "enabled": true }));
+
+    // It is kept, whatever the command line says, and only as a hash.
+    let restarted = start_server_with(Some("started"), Some(db.open().await)).await;
+    assert_eq!(enter(restarted, Some("started")).await, WRONG);
+    assert_eq!(enter(restarted, Some("party")).await, None);
+    let settings = db.open().await.backup().await.unwrap().settings;
+    assert!(settings["password_hash"].starts_with("$argon2id$"));
+
+    // Another one ends the old one at once, and so does none.
+    api.ok("PATCH", "/server", json!({ "password": "second" })).await;
+    assert_eq!(enter(server, Some("party")).await, WRONG);
+    assert_eq!(enter(server, Some("second")).await, None);
+    api.ok("PATCH", "/server", json!({ "password": "" })).await;
+    assert_eq!(api.get("/server").await["password"], false);
+    assert_eq!(enter(server, None).await, None);
+    let restarted = start_server_with(Some("started"), Some(db.open().await)).await;
+    assert_eq!(enter(restarted, None).await, None);
+
+    // Guessing is limited as before.
+    api.ok("PATCH", "/server", json!({ "password": "third" })).await;
+    let mut last = None;
+    for _ in 0..11 {
+        last = enter(server, Some("guess")).await;
+    }
+    assert_eq!(last, Some(ErrorCode::TooManyAttempts));
+}
+
+async fn announcements_reach_everybody(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    account(&store, "Mod", Some("Moderator")).await;
+    let server = start_server_with(None, Some(store)).await;
+    let api = Api::login(server, "Admin").await;
+    let mut anna = Client::connect(server, "Anna").await;
+    let mut ben = Client::connect(server, "Ben").await;
+    let talk = api.get("/channels").await[1]["id"].as_u64().unwrap() as u32;
+    ben.ws.send(&ClientMessage::Join { channel_id: talk }).await;
+
+    let hello = json!({ "text": " Pizza is here\nCome down " });
+    let moderator = Api::login(server, "Mod").await;
+    assert_eq!(moderator.err("POST", "/announcements", hello.clone()).await, "permission_denied");
+    assert_eq!(api.err("POST", "/announcements", json!({ "text": " " })).await, "invalid_request");
+    ben.ws
+        .recv_until(|m| match m {
+            ServerMessage::UserMoved { channel_id, .. } => (channel_id == talk).then_some(()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(api.ok("POST", "/announcements", hello).await["people"], 2);
+    for (client, place) in [(&mut anna, None), (&mut ben, Some(talk))] {
+        let (channel, text) = client
+            .ws
+            .recv_until(|m| match m {
+                ServerMessage::ChannelMessage {
+                    from: 0,
+                    channel_id,
+                    text,
+                    bot_name,
+                    announcement: true,
+                } => {
+                    assert_eq!(bot_name.as_deref(), Some("test"));
+                    Some((channel_id, text))
+                }
+                _ => None,
+            })
+            .await;
+        assert_eq!(text, "Pizza is here\nCome down");
+        assert_eq!(channel == talk, place.is_some());
+    }
+    // Who, but not what.
+    let log = api.get("/audit").await;
+    assert_eq!((&log[0]["action"], &log[0]["actor"]), (&json!("announce"), &json!("Admin")));
+    assert!(!log.to_string().contains("Pizza"));
 }
 
 async fn the_server_gets_a_name_of_its_own(kind: Kind) {

@@ -298,6 +298,13 @@ void Chat::show(const TextMessage& message) {
     const auto* self = connection_.self();
     const bool mention = !message.to && self && message.from != self->sessionId &&
                          mentions(text, QString::fromStdString(self->nickname));
+    if (message.from == 0 && message.announcement) {
+        add(pages_.front(), Line::Kind::Says, messageHtml(text), tr("Announcement").toHtmlEscaped(), false, true);
+        if (pages_.front().widget != tabs_->currentWidget())
+            setUnread(pages_.front().widget, true);
+        wantAttention(pages_.front(), tr("Announcement to everybody"), text);
+        return;
+    }
     if (message.from == 0 && !message.botName.empty()) {
         // A bot that is not connected, through the HTTP API. There is nobody to answer.
         const auto name = tr("%1 (bot)").arg(QString::fromStdString(message.botName));

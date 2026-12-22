@@ -107,7 +107,7 @@ unique regardless of case.
 | `file_cancelled` | `offer_id`: it can no longer be accepted |
 | `file_peer` | `offer_id`, `session_id` of the other side, `sending`, `ice` [{`address`, `username`, `credential`}] |
 | `file_signal` | `offer_id`, `from`, `signal` |
-| `channel_message` | `from`: session id, `channel_id`, `text`, `bot_name` (see [Bots](#bots)) |
+| `channel_message` | `from`: session id, `channel_id`, `text`, `bot_name` (see [Bots](#bots)), `announcement`: true if it went to everybody, wherever they are; `from` is 0 then and `bot_name` the name of the server |
 | `private_message` | `from`, `to`: session ids, `text`, `bot_name` |
 | `channel_created`, `channel_changed` | `channel`: Channel |
 | `channel_removed` | `channel_id` |

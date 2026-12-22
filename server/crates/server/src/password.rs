@@ -11,6 +11,8 @@ use crate::refusal::{Refusal, refuse};
 
 const MIN_CHARS: usize = 8;
 const MAX_BYTES: usize = 1024;
+/// Shared by many and typed in often, and guessing is limited.
+const SERVER_CHARS: std::ops::RangeInclusive<usize> = 4..=128;
 
 /// Hashing is slow and needs 19 MiB on purpose. Without a limit, a flood of logins
 /// would take memory and processor time away from voice.
@@ -23,6 +25,24 @@ pub async fn hash(password: &str) -> Result<String, Refusal> {
     if password.chars().count() < MIN_CHARS || password.len() > MAX_BYTES {
         return Err(refuse(ErrorCode::InvalidRequest, "passwords need at least 8 characters"));
     }
+    hash_any(password).await
+}
+
+/// The one guests need to get in.
+pub async fn hash_for_server(password: &str) -> Result<String, Refusal> {
+    if !SERVER_CHARS.contains(&password.chars().count())
+        || password.trim() != password
+        || password.chars().any(char::is_control)
+    {
+        return Err(refuse(
+            ErrorCode::InvalidRequest,
+            "server passwords have 4 to 128 characters and no spaces around them",
+        ));
+    }
+    hash_any(password).await
+}
+
+async fn hash_any(password: &str) -> Result<String, Refusal> {
     let password = password.to_owned();
     run(move || hash_now(&password))
         .await

@@ -24,7 +24,7 @@ use crate::password;
 use crate::refusal::{DENIED, NOT_FOUND, Refusal};
 use crate::server::{Server, new_bot_key};
 use crate::store::{Actor, AuditEntry, Backup, Change};
-use crate::text::clean_reason;
+use crate::text::{clean_message, clean_reason};
 use crate::two_factor;
 
 const MAX_AUDIT_ENTRIES: u32 = 200;
@@ -40,6 +40,7 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/me", get(me))
         .route("/status", get(status))
         .route("/server", get(server_settings).patch(edit_server))
+        .route("/announcements", post(announce))
         .route("/backup", get(backup))
         // A backup holds the whole audit log, which can be large.
         .route("/restore", post(restore).layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)))
@@ -239,6 +240,7 @@ async fn server_settings(State(server): Shared, _: User) -> Json<Value> {
         "max_screen_kbps": max_screen_kbps,
         "message_rate": message_rate,
         "channel_rate": channel_rate,
+        "password": server.has_password(),
     }))
 }
 
@@ -250,6 +252,8 @@ struct EditServer {
     max_screen_kbps: Option<u32>,
     message_rate: Option<Rate>,
     channel_rate: Option<Rate>,
+    /// Empty for none.
+    password: Option<String>,
 }
 
 async fn edit_server(
@@ -267,13 +271,24 @@ async fn edit_server(
         edit.max_screen_kbps.is_some(),
         edit.message_rate.is_some(),
         edit.channel_rate.is_some(),
+        edit.password.is_some(),
     ];
     if fields.into_iter().filter(|&f| f).count() != 1 {
         return Err(invalid(
-            "one of name, max_users, max_screen_kbps, message_rate and channel_rate, and only one",
+            "one of name, max_users, max_screen_kbps, message_rate, channel_rate and password, and only \
+             one",
         ));
     }
     match edit {
+        EditServer { password: Some(password), .. } => {
+            // Hashing takes a while, which is not for everybody to ask for.
+            user.read(&server, &[Permission::ManageServer], |_| ())?;
+            let hash = match password.as_str() {
+                "" => None,
+                password => Some(password::hash_for_server(password).await?),
+            };
+            user.change(&server, Change::SetServerPassword { hash }).await
+        }
         EditServer { message_rate: Some(rate), .. } => {
             user.change(&server, Change::SetMessageRate { rate }).await
         }
@@ -302,6 +317,25 @@ async fn edit_server(
         }
         _ => unreachable!("exactly one field was checked above"),
     }
+}
+
+#[derive(Deserialize)]
+struct Announcement {
+    text: String,
+}
+
+/// Tells everybody who is connected.
+async fn announce(
+    State(server): Shared,
+    user: User,
+    Body(Announcement { text }): Body<Announcement>,
+) -> Result<Json<Value>> {
+    let text = clean_message(&text).ok_or(Refusal {
+        code: ErrorCode::InvalidRequest,
+        message: "messages have 1 to 2000 characters".into(),
+    })?;
+    user.change(&server, Change::Announce {}).await?;
+    Ok(Json(json!({ "people": server.hub.announce(&text) })))
 }
 
 /// Backups hold the secrets of every account and replace all permissions, so they are only for

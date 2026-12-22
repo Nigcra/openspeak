@@ -479,6 +479,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
                 message.to = data.at("to").get<std::uint32_t>();
             if (const auto bot = data.find("bot_name"); bot != data.end() && bot->is_string())
                 message.botName = bot->get<std::string>();
+            message.announcement = data.value("announcement", false);
             notify([&](auto& l) { l.onMessage(message); });
         } else if (type == "file_offered") {
             FileOffer offer{data.at("offer_id"), data.at("from"), std::nullopt, std::nullopt,

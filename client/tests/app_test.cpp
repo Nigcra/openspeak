@@ -1064,6 +1064,15 @@ private Q_SLOTS:
         QVERIFY(a.get<QTextBrowser>("log")->toHtml().count(QStringLiteral("background-color")) > plain);
         picture(a, QStringLiteral("chat-mention"));
 
+        // Nor does an announcement need a name.
+        Q_EMIT a.connection().messageReceived({.from = 0, .to = {}, .text = "Pizza is here", .botName = "Testserver", .announcement = true});
+        QCOMPARE(told.count(), 2);
+        QCOMPARE(told[1][0].toString(), QStringLiteral("Announcement to everybody"));
+        QCOMPARE(told[1][1].toString(), QStringLiteral("Pizza is here"));
+        QVERIFY2(log().contains(QStringLiteral("Announcement: Pizza is here")), qPrintable(log()));
+        picture(a, QStringLiteral("chat-announcement"));
+        told.takeLast();
+
         // A click opens the window where it was written.
         b.connection().writeTo(anna, QStringLiteral("psst ") + QString(400, u'x'));
         QTRY_COMPARE(told.count(), 2);

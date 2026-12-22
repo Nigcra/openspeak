@@ -30,6 +30,9 @@ pub struct Access {
     /// The most a shared screen may use in kbit/s, if set in the database. `--max-screen-kbps`
     /// otherwise.
     pub max_screen_kbps: Option<u32>,
+    /// The hash of the password guests need, if set in the database; empty if they need none.
+    /// `--password` otherwise.
+    pub server_password: Option<String>,
     /// What the screens of a group's members may use instead, in kbit/s.
     pub group_screen_kbps: BTreeMap<GroupId, u32>,
     /// The pictures of groups, like [`StoredChannel::icon`].

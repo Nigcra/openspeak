@@ -38,7 +38,8 @@ server restarts.
 | `DELETE /accounts/{id}/two-factor` | | `manage_accounts`, and every right the account has |
 | `PUT /accounts/{id}/screen-limit` | `screen_kbps` (500 to 50000, or null to remove it) | `manage_server` |
 | `GET /server` | | Logged in |
-| `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000), `max_screen_kbps` (500 to 50000), `message_rate` or `channel_rate` (`{"count": 0 to 1000, "seconds": 1 to 3600}`, a count of 0 for no limit), one at a time | `manage_server` |
+| `PATCH /server` | `name` (1 to 32 characters), `max_users` (1 to 10000), `max_screen_kbps` (500 to 50000), `message_rate` or `channel_rate` (`{"count": 0 to 1000, "seconds": 1 to 3600}`, a count of 0 for no limit), `password` (4 to 128 characters, or empty for none), one at a time | `manage_server` |
+| `POST /announcements` | `text` | `manage_server` |
 | `GET /backup` | | `manage_server` and `manage_permissions` |
 | `POST /restore` | a backup, as `GET /backup` gives it | `manage_server` and `manage_permissions` |
 | `POST /sessions/{id}/move` | `channel_id` | `move_users` where they are and where they go |
@@ -93,6 +94,13 @@ server restarts.
   one at once, and disconnects the bot.
 - `/accounts/{id}/permissions` lists for every permission whether it is `allowed` and the `rule`
   that decides, or null if there is none. Without `channel_id` it is about the whole server.
+- `POST /announcements` sends a text to everybody who is connected, whatever channel they are in,
+  except bots, and answers `{"people": 3}`: how many got it. The audit log says who sent one, not
+  what it said.
+- The `password` of the server is what guests need to get in. Set here, it counts instead of
+  `--password` from then on, also after a restart, and also if it was removed here. The server
+  keeps only a hash; `GET /server` says with `password` whether one is needed. Whoever is connected
+  stays.
 - `GET /server` answers `name`, `max_users` and `max_screen_kbps`, which is 0 if screens were
   turned off when the server started; then it cannot be changed either. `message_rate` limits
   text messages and offered files together, `channel_rate` how often somebody changes the

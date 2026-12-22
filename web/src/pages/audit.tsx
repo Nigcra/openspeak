@@ -40,6 +40,8 @@ function title({ action, details }: AuditEntry): string {
     kick: "Removed from the server",
     mute: details.muted ? "Muted" : "Allowed to speak again",
     set_server_name: "Server renamed",
+    set_server_password: details.enabled ? "Server password changed" : "Server password removed",
+    announce: "Announcement to everybody",
     set_message_rate: "Flood limit for messages changed",
     set_channel_rate: "Flood limit for channel changes changed",
     set_max_users: "Most people at once changed",

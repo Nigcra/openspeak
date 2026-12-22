@@ -519,6 +519,24 @@ test("the server page shows who is where, and moderates them", async ({ page }) 
   })).json()).max_screen_kbps).toBe(20000);
   await expect(limit).toHaveValue("20");
 
+  // A message to everybody in the voice client.
+  await page.getByLabel("Announcement to everybody").fill("Pizza is here");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("Sent. People who got it: 2")).toBeVisible();
+  await expect(page.getByLabel("Announcement to everybody")).toHaveValue("");
+
+  // What guests need to get in.
+  const secret = page.getByLabel("Server password");
+  await expect(page.getByText("gets in without a password")).toBeVisible();
+  await secret.fill("party");
+  await page.getByRole("button", { name: "Set", exact: true }).click();
+  await expect(page.getByText("Guests need a password.")).toBeVisible();
+  await expect(secret).toHaveValue("");
+  await picture(page, "server-password");
+  await page.locator("form").filter({ has: secret }).getByRole("button", { name: "Remove…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("gets in without a password")).toBeVisible();
+
   // Against flooding.
   const changes = page.getByLabel("Changes of the channel: how many");
   await expect(changes).toHaveValue("5");

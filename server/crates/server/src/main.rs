@@ -65,7 +65,8 @@ struct Args {
     #[arg(long, env = "OPENSPEAK_AFK_CHANNEL", default_value = "AFK")]
     afk_channel: String,
     /// Makes the server private: password required to connect without an account. Without
-    /// one (the default, also when empty) anyone who reaches the server can join as a guest
+    /// one (the default, also when empty) anyone who reaches the server can join as a guest.
+    /// Once it was changed in the web interface, only that counts
     #[arg(long, env = "OPENSPEAK_PASSWORD", hide_env_values = true)]
     password: Option<String>,
     /// How many may be connected at once. With a database, only the first start uses it;
@@ -426,7 +427,14 @@ async fn main() -> anyhow::Result<()> {
         if args.no_tls {
             warn!("--no-tls: clients only connect if a proxy in front encrypts the connections");
         }
-        if config.password.is_none() {
+        let in_database = match &config.store {
+            Some(store) => store.load().await?.server_password,
+            None => None,
+        };
+        if in_database.is_some() && config.password.is_some() {
+            info!("the server password from the web interface counts, not the one given here");
+        }
+        if in_database.map_or(config.password.is_none(), |hash| hash.is_empty()) {
             info!("no server password: anyone who can reach this server can join as a guest");
         }
     }

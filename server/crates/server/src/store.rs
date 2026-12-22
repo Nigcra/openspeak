@@ -186,6 +186,10 @@ fn is_some<S: serde::Serializer>(value: &Option<Vec<u8>>, to: S) -> Result<S::Ok
     to.serialize_bool(value.is_some())
 }
 
+fn is_set<S: serde::Serializer>(value: &Option<String>, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_bool(value.is_some())
+}
+
 fn encode_bytes(bytes: Option<Vec<u8>>) -> Option<String> {
     use base64::Engine;
     bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b))
@@ -358,6 +362,14 @@ pub enum Change {
     SetServerName {
         name: String,
     },
+    /// What guests need to get in, or with `None` nothing.
+    SetServerPassword {
+        /// Only whether there is one goes into the audit log.
+        #[serde(rename = "enabled", serialize_with = "is_set")]
+        hash: Option<String>,
+    },
+    /// Only for the audit log, without the text: somebody wrote to everybody.
+    Announce {},
     /// Against flooding, see `Rate`.
     SetMessageRate {
         rate: Rate,
@@ -1129,6 +1141,8 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         Change::Kick { account_id, .. } => can(Kick) && outranks(*account_id),
         Change::Mute { account_id, .. } => can(MuteUsers) && outranks(*account_id),
         Change::SetServerName { .. }
+        | Change::SetServerPassword { .. }
+        | Change::Announce { .. }
         | Change::SetMessageRate { .. }
         | Change::SetChannelRate { .. }
         | Change::SetMaxUsers { .. }
@@ -1156,6 +1170,8 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::Mute { name, .. } => name.clone(),
         Change::SetServerName { .. } => access.server_name.clone().unwrap_or_default(),
         Change::SetMaxUsers { .. }
+        | Change::SetServerPassword { .. }
+        | Change::Announce { .. }
         | Change::SetMaxScreenKbps { .. }
         | Change::SetMessageRate { .. }
         | Change::SetChannelRate { .. }
