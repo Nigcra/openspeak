@@ -56,14 +56,15 @@ const char* nameOf(CloseReason reason) {
 /// Carries events from the network threads to the user interface. Events of a
 /// session that has been replaced in the meantime are dropped there.
 struct Connection::Listener : SessionListener {
-    explicit Listener(Connection& c) : connection{c} {}
+    explicit Listener(Connection& c) : connection{c}, number{++c.listeners_} {}
 
     template <typename Handler>
     void post(Handler handler) {
         QMetaObject::invokeMethod(
             &connection,
-            [this, &c = connection, handler = std::move(handler)] {
-                if (c.listener_.get() == this)
+            [number = number, &c = connection, handler = std::move(handler)] {
+                // Not by its address, which the next one may get.
+                if (c.listener_ && c.listener_->number == number)
                     handler(c);
             },
             Qt::QueuedConnection);
@@ -202,7 +203,10 @@ struct Connection::Listener : SessionListener {
                 c.endSharing();
             if (c.cameraRequested_ && (code == "permission_denied" || code == "unavailable"))
                 c.endCamera();
-            Q_EMIT c.problem(c.describe(code, message));
+            if (code == "too_many_messages")
+                Q_EMIT c.messageRefused(c.describe(code, message));
+            else
+                Q_EMIT c.problem(c.describe(code, message));
         });
     }
     void onClosed(const Closed& closed) override {
@@ -210,6 +214,7 @@ struct Connection::Listener : SessionListener {
     }
 
     Connection& connection;
+    const std::uint64_t number;
 };
 
 Connection::Connection(Audio& audio, QObject* parent) : QObject{parent}, audio_{audio} {
@@ -576,7 +581,10 @@ bool Connection::maySendFiles(std::optional<std::uint32_t> channel) const {
 }
 
 void Connection::offerFile(const QString& path, std::optional<std::uint32_t> to, std::function<void(NotOffered)> refused) {
-    const QFileInfo info{path};
+    QFileInfo info{path};
+    // What a shortcut leads to is meant, not the tiny file it is.
+    if (info.isShortcut())
+        info.setFile(info.symLinkTarget());
     const auto* me = self();
     if (!session_ || !me || !info.isReadable())
         return refused(NotOffered::Unusable);

@@ -22,6 +22,9 @@ use turn::server::Server;
 use turn::server::config::{ConnConfig, ServerConfig};
 use webrtc_util::Conn;
 
+use crate::access::{Rate, ip_key};
+use crate::hub::allow;
+
 type Result<T> = std::result::Result<T, turn::Error>;
 
 /// How long credentials for the relay are valid. A transfer that takes longer loses the relay,
@@ -73,7 +76,7 @@ impl Relay {
         };
         let server = Server::new(ServerConfig {
             conn_configs: vec![ConnConfig {
-                conn: Arc::new(Steady(socket)),
+                conn: Arc::new(Steady::new(socket)),
                 relay_addr_generator: Box::new(generator),
             }],
             realm: "openspeak".into(),
@@ -321,6 +324,17 @@ impl RelayAddressGenerator for Ports {
     }
 }
 
+/// Requests per address on the port for files, about 10 a second in the long run. Every one that
+/// comes without a login leaves something behind in `turn` for an hour, and gets an answer larger
+/// than itself, wherever it claims to come from. Enough for many transfers behind one router; what
+/// a relay passes on is no request.
+const REQUEST_RATE: Rate = Rate { count: 1000, seconds: 100 };
+
+/// Whether a datagram asks for something: a STUN message (RFC 8489, 5) of the class "request".
+fn request(datagram: &[u8]) -> bool {
+    matches!(datagram, [a, b, ..] if a & 0xC0 == 0 && a & 0x01 == 0 && b & 0x10 == 0)
+}
+
 /// Waits for the next datagram, past errors: `turn` would stop reading for good at the first one.
 /// Windows reports some for a single datagram, such as one sent before that nobody took, or one
 /// that is larger than `buf`.
@@ -339,33 +353,65 @@ async fn receive(socket: &UdpSocket, buf: &mut [u8]) -> (usize, SocketAddr) {
 }
 
 /// The port clients talk to, which goes on after errors.
-struct Steady(UdpSocket);
+struct Steady {
+    socket: UdpSocket,
+    /// When the requests of each address are paid off, see [`REQUEST_RATE`].
+    paid: Mutex<HashMap<String, Instant>>,
+}
+
+impl Steady {
+    fn new(socket: UdpSocket) -> Self {
+        Self { socket, paid: Mutex::default() }
+    }
+
+    fn allow(&self, source: SocketAddr) -> bool {
+        let mut paid = self.paid.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        // Not every time, as the source of a datagram may be made up and there may be many.
+        if paid.len() >= 4096 && !paid.contains_key(&ip_key(source.ip())) {
+            paid.retain(|_, until| *until > now);
+            if paid.len() >= 65536 {
+                return false;
+            }
+        }
+        allow(paid.entry(ip_key(source.ip())).or_insert(now), REQUEST_RATE)
+    }
+
+    async fn next(&self, buf: &mut [u8]) -> (usize, SocketAddr) {
+        loop {
+            let (length, source) = receive(&self.socket, buf).await;
+            if !request(&buf[..length]) || self.allow(source) {
+                return (length, source);
+            }
+        }
+    }
+}
 
 #[async_trait]
 impl Conn for Steady {
     async fn connect(&self, addr: SocketAddr) -> webrtc_util::Result<()> {
-        Conn::connect(&self.0, addr).await
+        Conn::connect(&self.socket, addr).await
     }
     async fn recv(&self, buf: &mut [u8]) -> webrtc_util::Result<usize> {
-        Ok(receive(&self.0, buf).await.0)
+        Ok(self.next(buf).await.0)
     }
     async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
-        Ok(receive(&self.0, buf).await)
+        Ok(self.next(buf).await)
     }
     async fn send(&self, buf: &[u8]) -> webrtc_util::Result<usize> {
-        Conn::send(&self.0, buf).await
+        Conn::send(&self.socket, buf).await
     }
     async fn send_to(&self, buf: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
-        Conn::send_to(&self.0, buf, target).await
+        Conn::send_to(&self.socket, buf, target).await
     }
     fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
-        Conn::local_addr(&self.0)
+        Conn::local_addr(&self.socket)
     }
     fn remote_addr(&self) -> Option<SocketAddr> {
-        Conn::remote_addr(&self.0)
+        Conn::remote_addr(&self.socket)
     }
     async fn close(&self) -> webrtc_util::Result<()> {
-        Conn::close(&self.0).await
+        Conn::close(&self.socket).await
     }
     fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
         self
@@ -470,6 +516,18 @@ mod tests {
 
     fn source(port: u16) -> SocketAddr {
         SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)
+    }
+
+    #[tokio::test]
+    async fn requests_are_limited() {
+        let steady = Steady::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
+        assert!((0..1000).all(|port| steady.allow(source(port))));
+        assert!(!steady.allow(source(1)), "all ports of an address count together");
+        assert!(steady.allow("192.0.2.1:1".parse().unwrap()));
+        // Binding, allocate and channel bind; then an answer, an indication and relayed data.
+        assert!(request(&[0x00, 0x01]) && request(&[0x00, 0x03]) && request(&[0x00, 0x09]));
+        assert!(!request(&[0x01, 0x01]) && !request(&[0x00, 0x16]) && !request(&[0x40, 0x00]));
+        assert!(!request(&[]));
     }
 
     #[test]

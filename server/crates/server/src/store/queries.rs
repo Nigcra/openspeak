@@ -258,6 +258,7 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
         | Change::Mute { .. }
         | Change::LockTwoFactor { .. }
         | Change::Announce { .. }
+        | Change::DownloadBackup {}
         | Change::Restore { .. } => return Ok(None),
         Change::SetServerName { name } => {
             return set(db, "server_name", name.clone()).await;
@@ -581,6 +582,12 @@ pub(super) async fn audit_log(
     Ok(rows.into_iter().map(entry).collect())
 }
 
+/// Refuses who was disabled or banned while their request was still on its way.
+fn still_welcome(actor: Actor, access: &Access) -> Result<(), Refusal> {
+    let Actor::Account(id) = actor else { return Ok(()) };
+    crate::hub::unwelcome(access, Some(id), None).map_or(Ok(()), Err)
+}
+
 /// All of a change but the transaction around it, which must keep out other changes.
 pub(super) async fn change(
     db: &mut Conn,
@@ -588,10 +595,12 @@ pub(super) async fn change(
     change: &Change,
 ) -> Result<(Option<u32>, Access), Refusal> {
     let before = load(&mut *db).await?;
-    check(change, &before)?;
+    still_welcome(actor, &before)?;
+    // First, or the reasons would tell anybody which accounts there are and what they have.
     if !allowed(actor, change, &before) {
         return Err(DENIED);
     }
+    check(change, &before)?;
     let id = apply(&mut *db, change).await?;
     let after = load(&mut *db).await?;
     if before.has_administrator() && !after.has_administrator() {
@@ -849,6 +858,7 @@ pub(super) async fn restore(
     change: &Change,
 ) -> Result<Access, Refusal> {
     let before = load(&mut *db).await?;
+    still_welcome(actor, &before)?;
     if !allowed(actor, change, &before) {
         return Err(DENIED);
     }

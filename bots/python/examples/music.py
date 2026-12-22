@@ -18,9 +18,12 @@ import logging
 import os
 from pathlib import Path
 
-from openspeak_bot import Bot, PlayerError
+from websockets.exceptions import ConnectionClosed
+
+from openspeak_bot import Bot, BotError, PlayerError
 
 logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("music")
 bot = Bot(os.environ["OPENSPEAK_ADDRESS"], key=os.environ["OPENSPEAK_BOT_KEY"],
           fingerprint=os.environ.get("OPENSPEAK_FINGERPRINT") or None,
           tls=os.environ.get("OPENSPEAK_TLS", "1") != "0")
@@ -47,20 +50,34 @@ def find(wanted: str) -> Path | None:
 
 async def play_queue():
     global now_playing
-    while queue:
-        source, name = queue.pop(0)
-        now_playing = name
-        try:
-            playing = bot.play(source)
-            # Unlike `await playing`, this only ends with an error if the bot itself is ending.
-            # When somebody skips, it goes on with the next one.
-            await asyncio.wait({playing})
-            if not playing.cancelled():
-                playing.result()
-        except PlayerError as problem:
-            if bot.me:
-                await bot.send(bot.me.channel_id, f"Cannot play {name}: {problem}")
-    now_playing = None
+    try:
+        while queue:
+            source, name = queue.pop(0)
+            now_playing = name
+            try:
+                playing = bot.play(source)
+                # Unlike `await playing`, this only ends with an error if the bot itself is ending.
+                # When somebody skips, it goes on with the next one.
+                await asyncio.wait({playing})
+                if not playing.cancelled():
+                    playing.result()
+            except PlayerError as problem:
+                # The reason names the folder on this computer, which is nobody's business.
+                log.warning("cannot play %s: %s", name, problem)
+                await tell(f"Cannot play {name}.")
+            except Exception:
+                log.exception("cannot play %s", name)
+    finally:
+        now_playing = None
+
+
+async def tell(text: str):
+    """Writes in the bot's channel, if it is connected just now."""
+    try:
+        if bot.me:
+            await bot.send(bot.me.channel_id, text)
+    except (BotError, ConnectionClosed) as problem:
+        log.warning("cannot say %r: %s", text, problem)
 
 
 def start_queue():
@@ -95,7 +112,7 @@ async def play(message, arguments):
             return
         queue.append((arguments, arguments))
     else:
-        path = find(arguments)
+        path = await asyncio.to_thread(find, arguments)  # A large folder takes a while.
         if path is None:
             await message.reply(f"Nothing called {arguments!r} in the music folder.")
             return

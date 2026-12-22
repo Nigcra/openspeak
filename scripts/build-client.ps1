@@ -18,9 +18,12 @@ $vcpkg = Join-Path $root '.tools\vcpkg'
 if (-not (Test-Path (Join-Path $vcpkg '.git'))) { Invoke-Checked git @('init', '--quiet', $vcpkg) }
 # One commit instead of the whole history: the one vcpkg.json asks for.
 $baseline = (Get-Content -Raw (Join-Path $root 'client\vcpkg.json') | ConvertFrom-Json).'builtin-baseline'
-if (($baseline | git -C $vcpkg cat-file --batch-check) -notlike '* commit *') {
+# HEAD only changes once everything is checked out, so an interrupted run is noticed.
+if ((git -C $vcpkg rev-parse --verify --quiet HEAD) -ne $baseline) {
     Invoke-Checked git @('-C', $vcpkg, 'fetch', '--quiet', '--depth', '1', 'https://github.com/microsoft/vcpkg', $baseline)
-    Invoke-Checked git @('-C', $vcpkg, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
+    Invoke-Checked git @('-C', $vcpkg, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--force', '--detach', 'FETCH_HEAD')
+    # Every version of vcpkg wants its own program.
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $vcpkg 'vcpkg.exe')
 }
 if (-not (Test-Path (Join-Path $vcpkg 'vcpkg.exe'))) {
     Invoke-Checked (Join-Path $vcpkg 'bootstrap-vcpkg.bat') @('-disableMetrics')

@@ -81,7 +81,13 @@ async fn login(
     if outbox.try_send(challenge).is_err() {
         return None;
     }
-    let Frame::Text(hello) = next_frame(stream).await? else {
+    let first = loop {
+        match next_frame(stream).await? {
+            Frame::Ping => {}
+            frame => break frame,
+        }
+    };
+    let Frame::Text(hello) = first else {
         let refusal = error(ErrorCode::NotAuthenticated, "the first message must be hello");
         let _ = outbox.try_send(refusal);
         return None;
@@ -171,6 +177,7 @@ async fn read(
         }
         let text = match frame {
             Frame::Text(text) => text,
+            Frame::Ping => continue,
             // Bots have no media connection and send their sound here, packet by packet.
             // The media part refuses what is faster than it plays, but only once it has seen it:
             // a flood must not get that far, as its queues have no end.
@@ -291,6 +298,8 @@ async fn handle(message: ClientMessage, server: &Server, id: SessionId) -> Resul
 enum Frame {
     Text(String),
     Binary(Vec<u8>),
+    /// Already answered, but it counts like a message.
+    Ping,
 }
 
 /// `None` once the connection is closed, broken or idle for too long.
@@ -300,7 +309,8 @@ async fn next_frame(stream: &mut SplitStream<WebSocket>) -> Option<Frame> {
             Message::Text(text) => return Some(Frame::Text(text.to_string())),
             Message::Binary(data) => return Some(Frame::Binary(data.to_vec())),
             Message::Close(_) => return None,
-            Message::Ping(_) | Message::Pong(_) => {}
+            Message::Ping(_) => return Some(Frame::Ping),
+            Message::Pong(_) => {}
         }
     }
 }

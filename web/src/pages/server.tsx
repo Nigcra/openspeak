@@ -1,7 +1,7 @@
 // The server as a tree: channels with the people in them, as in the voice client. Refreshed
 // every two seconds. People and channels can be dragged, and every drag has a button as well.
 
-import { type DragEvent, type ReactNode, useState } from "react";
+import { type DragEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError, type Channel, type Me, type Status, call, download, forgetLogin, useData } from "../api";
 import { nested, subtree } from "../channels";
 import { t } from "../i18n";
@@ -35,6 +35,14 @@ export function Server({ me }: { me: Me }) {
     });
 
   const manageable = (id: number) => stored.data?.find((c) => c.id === id)?.manageable ?? false;
+
+  // Somebody else has made a channel. Asked for once per channel, as it may be gone again.
+  const unknown = status.data?.channels.filter((c) => !c.temporary).map((c) => c.id)
+    .filter((id) => stored.data && !stored.data.some((c) => c.id === id)).join();
+  const reloadStored = stored.reload;
+  useEffect(() => {
+    if (unknown) reloadStored();
+  }, [unknown, reloadStored]);
 
   const { create, rename, chooseIcon, remove } = channelDialogs(show, close, reload);
 
@@ -156,7 +164,7 @@ export function Server({ me }: { me: Me }) {
                 <div
                   className="node channel"
                   data-target={target === channel.id || undefined}
-                  draggable={!channel.temporary && may("manage_permissions")}
+                  draggable={!channel.temporary && channel !== channels[0] && may("manage_permissions")}
                   onDragStart={(e) => e.dataTransfer.setData(CHANNEL, String(channel.id))}
                   {...dropProps(channels, channel.id)}
                 >
@@ -196,7 +204,8 @@ export function Server({ me }: { me: Me }) {
                           )}
                           {person.away && <span className="tag">{t("away")}</span>}
                           {person.fingerprint && <code className="tag">{person.fingerprint}</code>}
-                          <Menu label={t("Actions for {name}", { name: person.nickname })}>
+                          {(may("move_users") || may("mute_users") || may("kick") || may("ban")) && <Menu
+                            label={t("Actions for {name}", { name: person.nickname })}>
                             {may("move_users") && (
                               <button onClick={() => chooseChannel(channels, person)}>{t("Move…")}</button>
                             )}
@@ -211,7 +220,7 @@ export function Server({ me }: { me: Me }) {
                             {may("ban") && (
                               <button className="danger" onClick={() => ban(person)}>{t("Ban…")}</button>
                             )}
-                          </Menu>
+                          </Menu>}
                         </div>
                       </li>
                     ))}

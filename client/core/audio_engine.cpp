@@ -71,6 +71,8 @@ std::unique_ptr<OpusEncoder, EncoderDeleter> makeEncoder(const AudioEngine::Conf
 }
 
 constexpr double kMicrophoneGoneMs = 200;
+/// A pause in what the microphone gives, rather than frames that come together.
+constexpr double kPauseMs = 200;
 
 /// Voice comes in mono, but bots may play music in stereo. Mono is decoded into both channels.
 constexpr int kChannels = 2;
@@ -398,7 +400,14 @@ struct AudioEngine::Impl {
         guardMs = std::max(0, guardMs - config.frameMs);
         noticeTalking(level, settings);
         transmitting = open;
-        lastFrameMs = config.clock();
+        // The microphone was changed, or gone for a moment. The time goes on all the same, and what
+        // comes now begins anew: receivers would take it for late packets otherwise.
+        const double now = config.clock();
+        if (const double before = lastFrameMs.exchange(now); before > 0 && now - before > kPauseMs) {
+            const auto frames = static_cast<std::uint32_t>((now - before) / config.frameMs);
+            timestamp += frames * static_cast<std::uint32_t>(frameSamples);
+            tail = 0;
+        }
         whispering = open && audience;
         prioritySpeaking = open && priority;
         // The end of it as well, so that the others come back up gently.

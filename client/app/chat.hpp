@@ -109,12 +109,21 @@ private:
     void setUnread(const QWidget* widget, bool unread);
     void updatePages();
     void send(QWidget* widget);
+    /// Why a transfer failed, in the language of the user if it is a usual reason.
+    static QString whyFailed(const QString& error);
+    /// Puts back what was written last, so that nobody has to type it again.
+    void takeBack(const QString& reason);
 
     Connection& connection_;
     QTabWidget* tabs_;
     /// Pasted pictures, which have to be there for as long as they are offered.
     std::unique_ptr<QTemporaryDir> pasted_;
     QPointer<QWidget> attention_;  ///< The tab of what attentionWanted() told last.
+    /// What was written last, and where, until the server has passed it on.
+    struct {
+        QPointer<QWidget> widget;
+        QString text;
+    } sent_;
     std::vector<Page> pages_;  ///< In any order, except that the channel comes first.
 
     /// One for every transfer, in the same order.

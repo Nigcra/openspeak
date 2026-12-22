@@ -221,7 +221,10 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
   };
   const code = error?.code ?? "unknown";
   if (token && (code === "not_authenticated" || code === "banned")) forgetLogin();
-  throw new ApiError(code, errorText(code, error?.message ?? answer.statusText));
+  // Something in between may answer instead of the server, without words.
+  const said = error ? errorText(code, error.message)
+    : t("The server answers with error {status}.", { status: answer.status });
+  throw new ApiError(code, said);
 }
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -243,8 +246,9 @@ export async function login(name: string, password: string, code?: string) {
   sessionStorage.setItem(TOKEN, token);
 }
 
-export async function logout() {
-  await call("DELETE", "/login").catch(() => {});
+export function logout() {
+  // Not waiting for the answer: whoever leaves wants to be out at once.
+  void call("DELETE", "/login").catch(() => {});
   forgetLogin();
 }
 

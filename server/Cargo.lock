@@ -1780,6 +1780,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "turn",
+ "unicode-normalization",
  "webrtc-util",
 ]
 

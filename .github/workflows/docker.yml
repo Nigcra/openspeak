@@ -6,7 +6,15 @@ on:
     tags: ["v*"]
     paths: [Dockerfile, .dockerignore, compose.yaml, server/**, web/**, .github/workflows/docker.yml]
   pull_request:
-    paths: [Dockerfile, .dockerignore, compose.yaml, .github/workflows/docker.yml]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - server/Cargo.*
+      - server/crates/**/Cargo.toml
+      - server/crates/server/build.rs
+      - web/package*.json
+      - .github/workflows/docker.yml
   workflow_dispatch:
 
 permissions:

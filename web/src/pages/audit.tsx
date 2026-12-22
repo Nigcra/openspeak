@@ -48,10 +48,17 @@ function title({ action, details }: AuditEntry): string {
     set_max_users: "Most people at once changed",
     set_max_screen_kbps: "Most a shared screen may use changed",
     set_screen_limit: "Limit for shared screens changed",
+    download_backup: "Backup downloaded",
     restore: "Backup restored",
   };
   const text = simple[action];
   return text ? t(text) : action; // Of a newer server.
+}
+
+/// Names of people and groups are theirs, but "everyone" is a word of the server.
+function target({ action, target, details }: AuditEntry): string {
+  const everyone = (details.subject as { kind?: string } | undefined)?.kind === "everyone";
+  return action === "set_rule" && everyone ? target.replace(/^everyone/, t("Everyone")) : target;
 }
 
 function more({ action, details }: AuditEntry): string {
@@ -132,7 +139,7 @@ export function Audit() {
                               : entry.actor}
                         </td>
                         <td>{title(entry)}</td>
-                        <td>{entry.target}</td>
+                        <td>{target(entry)}</td>
                         <td>{more(entry)}</td>
                       </tr>
                     ))}

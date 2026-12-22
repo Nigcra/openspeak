@@ -206,6 +206,20 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         }.items():
             self.assertEqual(Bot(address, "key").url, url)
 
+    async def test_refuses_to_send_the_key_without_encryption(self):
+        for address in ["WS://example.org:9870", "ws://example.org", "openspeak://example.org?tls=0", "http://localhost"]:
+            with self.subTest(address), self.assertRaises(ValueError):
+                Bot(address, "key")
+        self.assertTrue(Bot("WS://localhost:9870", "key").url.lower().startswith("ws://localhost"))
+
+    async def test_stops_while_it_waits_for_the_server(self):
+        bot = Bot(f"127.0.0.1:{free_port()}", "key", tls=False)
+        running = asyncio.create_task(bot.start())
+        await asyncio.sleep(3)  # Waiting before another try by now.
+        self.assertFalse(running.done())
+        await bot.stop()
+        await asyncio.wait_for(running, 1)
+
     async def test_goes_on_after_a_proxy_without_server_and_takes_long_messages(self):
         tries = 0
 

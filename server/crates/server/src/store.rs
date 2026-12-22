@@ -392,6 +392,8 @@ pub enum Change {
         subject: Subject,
         screen_kbps: Option<u32>,
     },
+    /// Only for the audit log: whoever has the file has the secrets of every account.
+    DownloadBackup {},
     /// Only for the audit log of what was restored, see [`Store::restore`].
     Restore {
         saved_as: String,
@@ -448,6 +450,46 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
     std::io::Write::write_all(&mut options.open(path)?, bytes)
 }
 
+/// Writes `name`.json into `folder`, private like the others and never over one that is there, as
+/// two may come in the same second. Returns the name it got.
+fn write_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+    let mut number = 1;
+    loop {
+        let name = match number {
+            1 => format!("{name}.json"),
+            _ => format!("{name}-{number}.json"),
+        };
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(folder.join(&name)) {
+            Ok(mut file) => {
+                return std::io::Write::write_all(&mut file, bytes)
+                    .inspect_err(|_| drop(std::fs::remove_file(folder.join(&name))))
+                    .map(|()| name);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && number < 100 => number += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The path in the address of an SQLite file. `sqlite:///C:/…` is how such addresses are written
+/// for Windows, but the slash is not part of the path.
+fn file_of(options: SqliteConnectOptions) -> SqliteConnectOptions {
+    let drive = options.get_filename().to_str().and_then(|name| {
+        let path = name.strip_prefix('/')?;
+        let mut chars = path.chars();
+        let letter = chars.next()?.is_ascii_alphabetic() && chars.next()? == ':';
+        (cfg!(windows) && letter).then(|| path.to_owned())
+    });
+    match drive {
+        Some(path) => options.filename(path),
+        None => options,
+    }
+}
+
 /// Makes the SQLite file readable only by the user the server runs as, created empty if it is
 /// missing, before SQLite creates it, or its journal files, with the usual rights.
 fn make_private(database: &std::path::Path) {
@@ -495,6 +537,7 @@ impl Store {
             return Self::open_postgres(url, first_channels, afk_channel).await;
         }
         let options = SqliteConnectOptions::from_str(url)
+            .map(file_of)
             .with_context(|| format!("{url} is neither postgres://… nor sqlite://…"))?
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
@@ -562,7 +605,7 @@ impl Store {
     /// Whether [`Self::open`] would find an SQLite file, instead of creating an empty one. True
     /// for other databases, which it never creates.
     pub fn exists(url: &str) -> bool {
-        SqliteConnectOptions::from_str(url).map_or(true, |o| o.get_filename().exists())
+        SqliteConnectOptions::from_str(url).map_or(true, |o| file_of(o).get_filename().exists())
     }
 
     pub async fn load(&self) -> Result<Access, sqlx::Error> {
@@ -668,13 +711,14 @@ impl Store {
             return Err(refuse(ErrorCode::InvalidRequest, "this is no backup of OpenSpeak 1"));
         }
         let before = self.backup().await?;
-        let name = format!("openspeak-before-restore-{}.json", before.created_at);
-        let path = self.folder.join(&name);
         let text = serde_json::to_vec_pretty(&before).unwrap_or_default();
-        write_private(&path, &text).map_err(|e| {
-            tracing::error!("cannot keep the state before the restore in {}: {e}", path.display());
+        let name = format!("openspeak-before-restore-{}", before.created_at);
+        let name = write_new(&self.folder, &name, &text).map_err(|e| {
+            let folder = self.folder.display();
+            tracing::error!("cannot keep the state before the restore in {folder}: {e}");
             refuse(ErrorCode::Unavailable, "cannot keep the state before the restore")
         })?;
+        let path = self.folder.join(&name);
         let mut backup = backup.clone();
         // A backup from before servers had certificates keeps the one there is.
         if !backup.settings.contains_key(crate::tls::KEY) {
@@ -1096,7 +1140,8 @@ fn nest(access: &Access, parent: ChannelId, levels: usize) -> Result<(), Refusal
     Ok(())
 }
 
-fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
+/// Whether `actor` may do this, whether or not it makes sense.
+pub(crate) fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
     use Permission::{
         Ban, Kick, ManageAccounts, ManageChannels, ManagePermissions, ManageServer, MuteUsers,
     };
@@ -1183,7 +1228,9 @@ fn allowed(actor: Actor, change: &Change, access: &Access) -> bool {
         | Change::SetMaxScreenKbps { .. }
         | Change::SetScreenLimit { .. } => can(ManageServer),
         // Replaces all permissions, and the file holds the secrets of every account.
-        Change::Restore { .. } => can(ManageServer) && can(ManagePermissions),
+        Change::DownloadBackup {} | Change::Restore { .. } => {
+            can(ManageServer) && can(ManagePermissions)
+        }
         // Never somebody's own decision: the server notes it before anybody is logged in.
         Change::LockTwoFactor { .. } => account.is_none(),
     }
@@ -1209,6 +1256,7 @@ fn target(change: &Change, access: &Access) -> String {
         | Change::SetMaxScreenKbps { .. }
         | Change::SetMessageRate { .. }
         | Change::SetChannelRate { .. }
+        | Change::DownloadBackup {}
         | Change::Restore { .. } => String::new(),
         Change::SetScreenLimit { subject: Subject::Group(id), .. } => group(id),
         Change::SetScreenLimit { subject: Subject::Account(id), .. } => account_name(access, *id),
@@ -1268,5 +1316,33 @@ impl Change {
         minutes: Option<u32>,
     ) -> Self {
         Self::Ban { name, account_id, ip: ip.map(ip_key), reason, minutes }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_every_state_before_a_restore() {
+        let folder = std::env::temp_dir().join(format!("openspeak-new-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = write_new(&folder, "state", b"first").unwrap();
+        let second = write_new(&folder, "state", b"second").unwrap();
+        assert_eq!((first.as_str(), second.as_str()), ("state.json", "state-2.json"));
+        assert_eq!(std::fs::read(folder.join(first)).unwrap(), b"first");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn finds_files_on_a_drive() {
+        let path = |url| {
+            let options = file_of(SqliteConnectOptions::from_str(url).unwrap());
+            options.get_filename().to_str().unwrap().to_owned()
+        };
+        assert_eq!(path("sqlite://data/voice.db"), "data/voice.db");
+        assert_eq!(path("sqlite:///data/voice.db"), "/data/voice.db");
+        let on_drive = if cfg!(windows) { "C:/data/voice.db" } else { "/C:/data/voice.db" };
+        assert_eq!(path("sqlite:///C:/data/voice.db"), on_drive);
     }
 }

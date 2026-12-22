@@ -165,6 +165,15 @@ public:
         return ready;
     }
 
+    /// Leaves the latest picture where it is, for whoever watches next.
+    void wait() {
+        const std::lock_guard lock{latest_->mutex};
+        if (!latest_->error.empty())
+            throw winrt::hresult_error{E_FAIL, latest_->error};
+        if (latest_->fresh)
+            arrived_ = Clock::now();
+    }
+
     /// The other way: hands over the latest picture without copying it into ordinary memory, if it is
     /// new or if `again`. Returns whether it did. Throws std::runtime_error if this does not work.
     bool submitOnCard(ScreenEngine& engine, bool again) {
@@ -360,10 +369,13 @@ void ScreenCapture::start(const Source& source, int fps) {
                         cardWorks = false;
                         continue;
                     }
+                } else if (!engine_.wanted()) {
+                    // Copying pictures that nobody looks at would take from a game.
+                    grabber->wait();
                 } else {
                     const bool changed = grabber->update();
                     const auto now = Clock::now();
-                    if (engine_.wanted() && (changed || now - submitted >= kRepeat)) {
+                    if (changed || now - submitted >= kRepeat) {
                         submitted = now;
                         grabber->submitTo(engine_);
                     }

@@ -27,7 +27,9 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSplitter>
 #include <QStyle>
@@ -477,7 +479,8 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     connect(camera_, &QWidget::customContextMenuRequested, this,
             [this](const QPoint& at) { Q_EMIT cameraMenuRequested(camera_->mapToGlobal(at)); });
     connect(&connection_, &Connection::screenShared, this, [this](const User& user) {
-        log(tr("%1 is sharing a screen. Click the symbol next to the name to watch.")
+        log((nativeLook() ? tr("%1 is sharing a screen. Click the symbol next to the name to watch.")
+                          : tr("%1 is sharing a screen. Click \"Watch\" next to the name to see it."))
                 .arg(QString::fromStdString(user.nickname)));
     });
     connect(&connection_, &Connection::problem, this, &ServerPage::log);
@@ -781,7 +784,7 @@ void ServerPage::dress() {
     bottom_->setStretch(0, wide ? 1 : 0);
     sharing_->setDirection(bottom_->direction());
 
-    for (auto* button : {microphone_, sound_, share_, camera_, link_, settings_, disconnect_})
+    for (auto* button : {microphone_, sound_, priority_, share_, camera_, link_, settings_, disconnect_})
         button->setIconSize(native ? QSize{16, 16} : QSize{19, 19});
 
     // From edge to edge with lines between, or with the margins of the system.
@@ -888,6 +891,11 @@ void ServerPage::rebuildTree() {
     const int currentType = current ? current->type() : 0;
     const auto currentId = current ? current->data(0, kIdRole).toUInt() : 0;
 
+    // Nobody clicked: what is folded stays folded, and the list stays where it was scrolled to.
+    const QSignalBlocker quiet{tree_};
+    const bool follows = tree_->hasAutoScroll();
+    tree_->setAutoScroll(false);
+    const int scrolled = tree_->verticalScrollBar()->value();
     static_cast<ChannelTree*>(tree_)->forgetTarget();
     tree_->clear();
     userItems_.clear();
@@ -1005,6 +1013,9 @@ void ServerPage::rebuildTree() {
     tree_->setColumnHidden(kBadgeColumn, most == 0);
     if (most > 0)
         tree_->header()->resizeSection(kBadgeColumn, static_cast<int>(most) * kBadgeStep + 8);
+    tree_->doItemsLayout();  // Before that, there is nothing to scroll.
+    tree_->verticalScrollBar()->setValue(scrolled);
+    tree_->setAutoScroll(follows);
     updateSpeaking();
 }
 

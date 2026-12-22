@@ -145,7 +145,7 @@ function Administration() {
               </nav>
               <div className="who">
                 <span>{me.name}</span>
-                <button onClick={() => void logout()}>{t("Log out")}</button>
+                <button onClick={logout}>{t("Log out")}</button>
               </div>
             </aside>
             <main>

@@ -12,6 +12,15 @@ curl -H 'Content-Type: application/json' -d '{"name": "Alice", "password": "..."
 curl -H 'Authorization: Bearer <token>' https://voice.example.org:9870/api/v1/me
 ```
 
+A server with a certificate of its own is not trusted by `curl`. Give it the key instead, which the
+server logs as "certificate key", with `-` replaced by `+`, `_` by `/`, and a `=` at the end:
+
+```sh
+curl --insecure --pinnedpubkey 'sha256//<key>' https://voice.example.org:9870/api/v1/me
+```
+
+`--insecure` alone would send the password to whoever answers.
+
 Tokens are valid for 12 hours, until the password or the authenticator app changes, or the
 server restarts.
 

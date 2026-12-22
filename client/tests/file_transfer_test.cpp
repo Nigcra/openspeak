@@ -207,6 +207,28 @@ TEST_CASE("a lone file arrives where the receiver wants it") {
     CHECK(read(to.path / "da.bin") == read(from.path / "daten.bin"));
 }
 
+TEST_CASE("paths may be longer than Windows usually takes") {
+    TempFolder from, to;
+    const std::string part(60, 'x');
+    const auto deep = part + "/" + part + "/" + part + "/" + part + "/" + part;
+    auto root = from.path;
+#ifdef _WIN32
+    root = LR"(\\?\)" + fs::path{root}.make_preferred().native();
+#endif
+    write(root / fs::path{deep}.make_preferred() / "x.txt", "far down");
+    const auto items = FileTransfer::listFolder(from.path);
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].path == deep + "/x.txt");
+    FileTransfer::Files received;
+    received.place = [&](const std::string& path) { return to.path / fs::path{path}; };
+    Pair pair{{items, {}}, total(items), std::move(received), total(items)};
+    const auto result = pair.run();
+    REQUIRE(result);
+    CHECK(result->first == "");
+    CHECK(result->second == "");
+    CHECK(FileTransfer::listFolder(to.path).size() == 1);
+}
+
 TEST_CASE("what does not fit the offer is refused") {
     TempFolder from, to;
     write(from.path / "a" / "x.txt", "xx");

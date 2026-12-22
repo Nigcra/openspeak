@@ -117,4 +117,5 @@ curl -H 'Authorization: Bot osbot_…' -H 'Content-Type: application/json' \
     -d '{"channel_id": 1, "text": "Deployed"}' https://voice.example.org:9870/api/v1/messages
 ```
 
-The message appears under the bot's name. See [api.md](api.md#messages-from-scripts).
+The message appears under the bot's name. See [api.md](api.md#messages-from-scripts),
+also for how `curl` trusts a server with a certificate of its own.

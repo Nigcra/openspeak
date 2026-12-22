@@ -57,6 +57,9 @@ pub async fn verify(password: &str, hash: Option<String>) -> bool {
     }
     let password = password.to_owned();
     run(move || {
+        // Bots and profiles have one that fits nothing. That must take as long as a wrong password,
+        // or the time would tell which names are theirs.
+        let hash = hash.filter(|hash| PasswordHash::new(hash).is_ok());
         let known = hash.is_some();
         let hash = hash.unwrap_or_else(|| DUMMY.clone());
         let correct = PasswordHash::new(&hash).is_ok_and(|hash| {

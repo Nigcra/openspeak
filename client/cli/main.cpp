@@ -13,6 +13,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "core/audio_device.hpp"
 #include "core/audio_engine.hpp"
@@ -68,9 +69,60 @@ constexpr const char* kCommands = R"(  <text>                 write to everyone 
   /devices, /stats, /help, /quit)";
 
 /// Names come from other people; do not let them control the terminal.
-std::string printable(std::string text) {
-    std::erase_if(text, [](unsigned char c) { return c < 0x20 || c == 0x7f; });
-    return text;
+std::string printable(const std::string& text) {
+    std::string kept;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto at = [&](std::size_t n) { return i + n < text.size() ? static_cast<unsigned char>(text[i + n]) : 0; };
+        const auto c = at(0);
+        if (c < 0x20 || c == 0x7f)
+            continue;
+        // More controls, U+0080 to U+009F, and marks that turn the direction of the text:
+        // U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+        if ((c == 0xc2 && at(1) >= 0x80 && at(1) < 0xa0) || (c == 0xd8 && at(1) == 0x9c)) {
+            i += 1;
+            continue;
+        }
+        if (c == 0xe2 && ((at(1) == 0x80 && (at(2) == 0x8e || at(2) == 0x8f || (at(2) >= 0xaa && at(2) <= 0xae))) ||
+                          (at(1) == 0x81 && at(2) >= 0xa6 && at(2) <= 0xa9))) {
+            i += 2;
+            continue;
+        }
+        kept += text[i];
+    }
+    return kept;
+}
+
+#ifdef _WIN32
+std::string utf8(std::wstring_view text) {
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+#endif
+
+/// A line as UTF-8. The console of Windows has other letters in the usual way of reading.
+bool readLine(std::string& line) {
+#ifdef _WIN32
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (DWORD mode = 0; GetConsoleMode(input, &mode)) {
+        std::wstring text;
+        wchar_t part[512];
+        DWORD count = 0;
+        while (text.empty() || text.back() != L'\n') {
+            if (!ReadConsoleW(input, part, static_cast<DWORD>(std::size(part)), &count, nullptr) || count == 0)
+                return false;
+            text.append(part, count);
+        }
+        while (!text.empty() && (text.back() == L'\n' || text.back() == L'\r'))
+            text.pop_back();
+        if (text.starts_with(L'\x1a'))  // Ctrl+Z ends the input.
+            return false;
+        line = utf8(text);
+        return true;
+    }
+#endif
+    return static_cast<bool>(std::getline(std::cin, line));
 }
 
 std::mutex outputMutex;
@@ -253,7 +305,7 @@ void runCommands(Session& session, AudioEngine& engine, AudioDevices& devices,
     };
     bool muted = false, deafened = false, talking = false, whispering = false;
     std::string line;
-    while (std::getline(std::cin, line)) {
+    while (readLine(line)) {
         std::istringstream words{line};
         std::string command, first, second;
         words >> command >> first >> second;

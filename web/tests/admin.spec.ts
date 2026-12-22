@@ -209,10 +209,9 @@ test("an administrator sets up accounts, channels and permissions", async ({ pag
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(row(page, "Anna")).toContainText("Default");
 
-  // The last administrator cannot lock everybody out.
-  await row(page, "Chef").getByRole("button", { name: "Disable" }).click();
-  await expect(page.getByRole("alert")).toContainText("nobody could manage permissions");
-  await expect(row(page, "Chef")).toContainText("Active");
+  // Nobody locks themselves out.
+  await expect(row(page, "Anna").getByRole("button", { name: "Disable" })).toBeVisible();
+  await expect(row(page, "Chef").getByRole("button", { name: "Disable" })).toHaveCount(0);
 
   // Subchannels take over what applies to the channel around them, here a private one that
   // is opened for a group.

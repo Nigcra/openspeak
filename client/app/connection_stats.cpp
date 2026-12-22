@@ -106,7 +106,8 @@ void ConnectionStats::sample() {
         TrafficSample s;
         if (voice_) {
             s.voiceReceived = growth(voice_->received, voice.received);
-            s.voiceLost = growth(voice_->lost, voice.lost);
+            // It goes down when a packet comes late after all, which is no new start.
+            s.voiceLost = voice.lost > voice_->lost ? voice.lost - voice_->lost : 0;
         }
         s.voiceSentLoss = voice.sentLoss;
         for (const auto& t : connection_.transfers())

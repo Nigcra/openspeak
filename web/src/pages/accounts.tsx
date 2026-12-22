@@ -345,9 +345,12 @@ export function Accounts({ me }: { me: Me }) {
                               {account.two_factor && account.id !== me.id && (
                                 <button onClick={() => resetTwoFactor(account)}>{t("Turn off app")}</button>
                               )}
-                              <button disabled={busy} onClick={() => void toggle(account)}>
-                                {account.disabled ? t("Enable") : t("Disable")}
-                              </button>
+                              {/* Whoever disables their own cannot take it back. */}
+                              {account.id !== me.id && (
+                                <button disabled={busy} onClick={() => void toggle(account)}>
+                                  {account.disabled ? t("Enable") : t("Disable")}
+                                </button>
+                              )}
                             </>
                           )}
                           {mayBan && account.id !== me.id && (

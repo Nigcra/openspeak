@@ -41,6 +41,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 turn.workspace = true
+unicode-normalization.workspace = true
 webrtc-util.workspace = true
 
 [dev-dependencies]

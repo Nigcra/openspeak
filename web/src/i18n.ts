@@ -415,6 +415,8 @@ const de = {
     "Die Datei enthält alles Geheime dieses Servers: die Passwort-Hashes aller Konten, die Schlüssel ihrer Authenticator-Apps und den Schlüssel des Zertifikats. Wer sie hat, kann sich als dieser Server ausgeben. Bewahre sie so auf, dass nur du sie lesen kannst, und schick sie niemandem.",
   "Download backup": "Backup herunterladen",
   "Backup restored": "Backup wiederhergestellt",
+  "Backup downloaded": "Backup heruntergeladen",
+  "The server answers with error {status}.": "Der Server antwortet mit Fehler {status}.",
   "Sharing screens was turned off when the server started.":
     "Das Teilen von Bildschirmen wurde beim Start des Servers abgeschaltet.",
   "Most a shared screen may use (Mbit/s)": "Höchstens pro geteiltem Bildschirm (Mbit/s)",
@@ -497,6 +499,7 @@ const de = {
     "Die Anmeldung ist gerade nicht möglich",
   "this code was used already, wait for the next one":
     "Dieser Code wurde schon benutzt. Warte auf den nächsten",
+  "restoring the backup failed": "Das Backup konnte nicht wiederhergestellt werden",
   "the backup is damaged":
     "Das Backup ist beschädigt",
   "the backup has no channels":

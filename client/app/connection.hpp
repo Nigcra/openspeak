@@ -264,6 +264,8 @@ Q_SIGNALS:
     /// The answer to ping() came after this many milliseconds.
     void pinged(double milliseconds);
     void problem(const QString& message);
+    /// The last message was not sent, and why.
+    void messageRefused(const QString& reason);
     /// The connection ended for good. `reason` is empty if the user wanted it.
     void closed(const QString& reason);
     /// The server needs at least this version of OpenSpeak.
@@ -404,6 +406,7 @@ private:
     ScreenSound sound_;
     ScreenEngine camera_;
     bool soundWanted_ = false;
+    std::uint64_t listeners_ = 0;  ///< How many there have been.
     std::unique_ptr<Listener> listener_;
     std::unique_ptr<Session> session_;  // After the listener: it must go first.
     std::optional<Audio::Use> audioUse_;

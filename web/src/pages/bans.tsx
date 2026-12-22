@@ -35,7 +35,7 @@ export function Bans() {
                   {active.map((ban) => (
                     <tr key={ban.id}>
                       <th scope="row">{ban.name}</th>
-                      <td>{[ban.account_id && t("Account"), ban.ip].filter(Boolean).join(", ")}</td>
+                      <td>{ban.account_id ? t("Account") : ban.ip}</td>
                       <td>{ban.reason}</td>
                       <td>{ban.expires_at ? dateText(ban.expires_at) : t("Forever")}</td>
                       <td className="actions">

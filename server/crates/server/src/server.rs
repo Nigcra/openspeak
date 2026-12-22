@@ -14,20 +14,23 @@ use subtle::ConstantTimeEq;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use crate::access::{Access, Rate, fingerprint, ip_key};
+use crate::access::{Access, Rate, fingerprint, ip_key, ip_network};
 use crate::hub::{Hub, allow, unwelcome};
 use crate::icon_search::IconSearch;
 use crate::metrics::{Counters, History};
 use crate::password;
 use crate::refusal::{DENIED, NO_DATABASE, NOT_FOUND, Refusal, refuse};
 use crate::relay::Relay;
-use crate::store::{Actor, Backup, Change, Store};
+use crate::store::{Actor, Backup, Change, Store, allowed};
 use crate::text::{clean_reason, valid_name};
 use crate::two_factor;
 
 /// Failed logins per address within the window.
 const MAX_FAILURES: u32 = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+/// How many times that, and as many logins and new profiles, a whole network of IPv6 may have.
+/// Some customers get one, with thousands of the parts that count as an address.
+const NETWORK_SHARE: u32 = 8;
 /// Logins over the WebSocket per address: everybody sees each one come and go, so connecting
 /// again and again would flood them. Enough for a crowd behind one router.
 const LOGIN_RATE: Rate = Rate { count: 30, seconds: 60 };
@@ -88,8 +91,8 @@ pub struct Config {
     /// The one of `channels` for users who are away.
     pub afk_channel: Option<String>,
     pub store: Option<Store>,
-    /// A reverse proxy whose `X-Forwarded-For` is believed.
-    pub trusted_proxy: Option<IpAddr>,
+    /// Reverse proxies whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: Vec<IpAddr>,
     /// Without it, files cannot be sent.
     pub files: Option<FileRelay>,
     /// Lets Prometheus read `/metrics` from elsewhere. Without it, only from this machine.
@@ -117,7 +120,7 @@ pub struct Server {
     pub hub: Hub,
     /// Profiles derive their key for this server from it.
     server_id: String,
-    pub trusted_proxy: Option<IpAddr>,
+    pub trusted_proxies: Vec<IpAddr>,
     pub started: Instant,
     pub metrics_token: Option<String>,
     pub tls: Option<Arc<crate::tls::Tls>>,
@@ -213,7 +216,7 @@ impl Server {
             Hub::new(config.name, config.max_users, config.max_screen_kbps, access, media, relay);
         let server = Arc::new(Self {
             hub,
-            trusted_proxy: config.trusted_proxy,
+            trusted_proxies: config.trusted_proxies,
             started: Instant::now(),
             metrics_token: config.metrics_token,
             tls: config.tls,
@@ -248,7 +251,6 @@ impl Server {
                     if let Err(e) = changes.next().await {
                         warn!("waiting for the database: {e}");
                         tokio::time::sleep(Duration::from_secs(5)).await;
-                        continue;
                     }
                     let Some(server) = server.upgrade() else { return };
                     server.reload().await;
@@ -288,6 +290,10 @@ impl Server {
     /// Carries out a change if `actor` is allowed to, and applies it at once.
     pub async fn change(&self, actor: Actor, change: Change) -> Result<Option<u32>, Refusal> {
         let store = self.store()?;
+        // Asked again with the database, but what is clearly forbidden must not hold up others.
+        if !self.hub.with_access(|access| allowed(actor, &change, access)) {
+            return Err(DENIED);
+        }
         let _updating = self.updating.lock().await;
         let (id, access) = store.change(actor, &change).await?;
         self.hub.set_access(access);
@@ -303,7 +309,18 @@ impl Server {
     /// a proxy whose certificate nobody told it about. `encrypted`: the connection, up to here.
     pub fn knows_its_certificate(&self, encrypted: bool) -> bool {
         !self.public_hosts.is_empty()
-            || (encrypted && self.tls.is_some() && self.trusted_proxy.is_none())
+            || (encrypted && self.tls.is_some() && self.trusted_proxies.is_empty())
+    }
+
+    /// Whether a page with this `Origin` comes from this server, which was asked for as `host`.
+    pub fn is_own_page(&self, origin: &str, host: &str) -> bool {
+        let Some((_, page)) = origin.split_once("://") else { return false };
+        let name = match page.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+            _ => page,
+        };
+        page.eq_ignore_ascii_case(host)
+            || self.public_hosts.iter().any(|h| h.eq_ignore_ascii_case(name))
     }
 
     /// Whether what the client sees is this server.
@@ -388,7 +405,23 @@ impl Server {
     /// Replaces the whole database with a backup. Everybody connected is disconnected and
     /// comes back, as accounts may be different afterwards, and every login to the web
     /// interface ends. Returns the name of the file with the state before.
-    pub async fn restore(&self, actor: Actor, backup: &Backup) -> Result<String, Refusal> {
+    ///
+    /// Goes on when whoever asked for it goes away, as half of it would be worse than none.
+    pub async fn restore(
+        self: &Arc<Self>,
+        actor: Actor,
+        backup: Backup,
+    ) -> Result<String, Refusal> {
+        let server = self.clone();
+        tokio::spawn(async move { server.restore_now(actor, &backup).await }).await.unwrap_or_else(
+            |e| {
+                error!("restoring a backup failed: {e}");
+                Err(refuse(ErrorCode::Unavailable, "restoring the backup failed"))
+            },
+        )
+    }
+
+    async fn restore_now(&self, actor: Actor, backup: &Backup) -> Result<String, Refusal> {
         let store = self.store()?;
         let _updating = self.updating.lock().await;
         let (saved_as, access) = store.restore(actor, backup).await?;
@@ -448,6 +481,7 @@ impl Server {
         self.check_attempts(ip)?;
         let Some(id) = self.hub.with_access(|a| a.bot_with_key(&key_hash(key))) else {
             self.count_failure(ip);
+            self.failed_login();
             return Err(refuse(ErrorCode::AuthenticationFailed, "unknown bot key"));
         };
         self.check_welcome(id)?;
@@ -511,6 +545,7 @@ impl Server {
             // Counted in advance, as for accounts.
             self.count_failure(ip);
             if !password::verify(given, Some(hash.clone())).await {
+                self.failed_login();
                 return Err(WRONG);
             }
             self.forgive(ip);
@@ -520,6 +555,7 @@ impl Server {
         {
             if !given.is_empty() {
                 self.count_failure(ip);
+                self.failed_login();
             }
             return Err(WRONG);
         }
@@ -548,7 +584,10 @@ impl Server {
                 self.forgive(ip);
                 Ok(LoggedIn { account, password_version })
             }
-            _ => Err(refuse(ErrorCode::AuthenticationFailed, "wrong account name or password")),
+            _ => {
+                self.failed_login();
+                Err(refuse(ErrorCode::AuthenticationFailed, "wrong account name or password"))
+            }
         }
     }
 
@@ -590,6 +629,7 @@ impl Server {
         self.count_failure(ip);
         let step = two_factor::check(&secret, code);
         if step.is_none() {
+            self.failed_login();
             if count == MAX_WRONG_CODES {
                 warn!(account, %ip, "too many wrong codes from an authenticator app");
                 // Somebody knows the password, which the owner should hear about.
@@ -601,6 +641,7 @@ impl Server {
             return Err(refuse(ErrorCode::AuthenticationFailed, "wrong code"));
         }
         if !step.is_some_and(|step| self.use_code(account, step)) {
+            self.failed_login();
             let message = "this code was used already, wait for the next one";
             return Err(refuse(ErrorCode::AuthenticationFailed, message));
         }
@@ -762,26 +803,40 @@ impl Server {
     }
 
     fn check_attempts(&self, ip: IpAddr) -> Result<(), Refusal> {
-        match self.failures().get(&ip_key(ip)) {
-            Some((since, count)) if *count >= MAX_FAILURES && since.elapsed() < FAILURE_WINDOW => {
-                Err(refuse(ErrorCode::TooManyAttempts, "too many failed logins, wait a minute"))
+        let failures = self.failures();
+        for (key, share) in shares(ip) {
+            if failures.get(&key).is_some_and(|(since, count)| {
+                *count >= MAX_FAILURES * share && since.elapsed() < FAILURE_WINDOW
+            }) {
+                let message = "too many failed logins, wait a minute";
+                return Err(refuse(ErrorCode::TooManyAttempts, message));
             }
-            _ => Ok(()),
         }
+        Ok(())
+    }
+
+    /// For the statistics. Attempts count against the limit before they are checked, but most of
+    /// them turn out right.
+    fn failed_login(&self) {
+        self.counters.failed_logins.fetch_add(1, Relaxed);
     }
 
     fn count_failure(&self, ip: IpAddr) {
-        self.counters.failed_logins.fetch_add(1, Relaxed);
         let mut failures = self.failures();
         failures.retain(|_, (since, _)| since.elapsed() < FAILURE_WINDOW);
-        failures.entry(ip_key(ip)).or_insert((Instant::now(), 0)).1 += 1;
+        for (key, _) in shares(ip) {
+            failures.entry(key).or_insert((Instant::now(), 0)).1 += 1;
+        }
     }
 
     /// Takes back one failure, but not those before: whoever knows one password could
     /// otherwise try others without limit.
     fn forgive(&self, ip: IpAddr) {
-        if let Some((_, count)) = self.failures().get_mut(&ip_key(ip)) {
-            *count = count.saturating_sub(1);
+        let mut failures = self.failures();
+        for (key, _) in shares(ip) {
+            if let Some((_, count)) = failures.get_mut(&key) {
+                *count = count.saturating_sub(1);
+            }
         }
     }
 
@@ -839,6 +894,11 @@ pub fn random_hex() -> Result<String, Refusal> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// What an address counts for, and how many times the usual limit each may have.
+fn shares(ip: IpAddr) -> impl Iterator<Item = (String, u32)> {
+    [Some((ip_key(ip), 1)), ip_network(ip).map(|n| (n, NETWORK_SHARE))].into_iter().flatten()
+}
+
 /// Whether one more from this address fits into `rate`; counts it if so. This computer is
 /// not limited: tests, and reverse proxies without `--trusted-proxy`, would all share it.
 fn allow_address(paid: &Mutex<HashMap<String, Instant>>, ip: IpAddr, rate: Rate) -> bool {
@@ -848,5 +908,8 @@ fn allow_address(paid: &Mutex<HashMap<String, Instant>>, ip: IpAddr, rate: Rate)
     let mut paid = paid.lock().unwrap_or_else(PoisonError::into_inner);
     let now = Instant::now();
     paid.retain(|_, until| *until > now);
-    allow(paid.entry(ip_key(ip)).or_insert(now), rate)
+    shares(ip).all(|(key, share)| {
+        let rate = Rate { count: rate.count * share, seconds: rate.seconds };
+        allow(paid.entry(key).or_insert(now), rate)
+    })
 }

@@ -386,8 +386,8 @@ impl Access {
 
     /// The account with a password or the bot of this name. Profiles may share names.
     pub fn account_named(&self, name: &str) -> Option<AccountId> {
-        let key = name.to_lowercase();
-        let named = |a: &Account| !a.profile() && a.name.to_lowercase() == key;
+        let key = name_key(name);
+        let named = |a: &Account| !a.profile() && name_key(&a.name) == key;
         self.accounts.iter().find(|(_, a)| named(a)).map(|(id, _)| *id)
     }
 
@@ -443,6 +443,15 @@ pub fn ip_key(ip: IpAddr) -> String {
         IpAddr::V6(ip) => {
             format!("{}/64", Ipv6Addr::from_bits(ip.to_bits() & !u128::from(u64::MAX)))
         }
+    }
+}
+
+/// The largest network of IPv6 that a single customer gets, for limits only: a ban of it could
+/// hit others.
+pub fn ip_network(ip: IpAddr) -> Option<String> {
+    match ip.to_canonical() {
+        IpAddr::V4(_) => None,
+        IpAddr::V6(ip) => Some(format!("{}/48", Ipv6Addr::from_bits(ip.to_bits() >> 80 << 80))),
     }
 }
 

@@ -23,6 +23,7 @@
 #include <cwchar>
 #include <deque>
 #include <mutex>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -126,16 +127,39 @@ private:
 /// {6E9A7C0B-3A0B-4C9E-9C52-5B1E6C1D7F42}, under which a sample has its Keeper.
 constexpr GUID kKeeper{0x6e9a7c0b, 0x3a0b, 0x4c9e, {0x9c, 0x52, 0x5b, 0x1e, 0x6c, 0x1d, 0x7f, 0x42}};
 
+/// Those of graphics cards keep threads and a place on the card until they are told to end, and
+/// letting go of them is not enough.
+void shutDown(ComPtr<IMFTransform>& transform) {
+    if (ComPtr<IMFShutdown> shutdown; transform && SUCCEEDED(transform.As(&shutdown)))
+        shutdown->Shutdown();
+    transform.Reset();
+}
+
 /// The first transform of the category that turns `input` into `output` and starts.
-Found findTransform(const GUID& category, UINT32 flags, const GUID& input, const GUID& output) {
+/// Those of the graphics card made by `vendor` go first, if one is given.
+Found findTransform(const GUID& category, UINT32 flags, const GUID& input, const GUID& output, UINT vendor = 0) {
     MFT_REGISTER_TYPE_INFO in{MFMediaType_Video, input};
     MFT_REGISTER_TYPE_INFO out{MFMediaType_Video, output};
     IMFActivate** activates = nullptr;
     UINT32 count = 0;
     if (FAILED(MFTEnumEx(category, flags | MFT_ENUM_FLAG_SORTANDFILTER, &in, &out, &activates, &count)))
         return {};
+    const auto vendorAt = [&](UINT32 i) -> UINT {
+        // Written as "VEN_10DE".
+        wchar_t* name = nullptr;
+        UINT32 length = 0;
+        if (FAILED(activates[i]->GetAllocatedString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &name, &length)))
+            return 0;
+        const auto id = length > 4 ? static_cast<UINT>(std::wcstoul(name + 4, nullptr, 16)) : 0;
+        CoTaskMemFree(name);
+        return id;
+    };
+    std::vector<UINT32> order(count);
+    std::iota(order.begin(), order.end(), 0u);
+    if (vendor)
+        std::ranges::stable_partition(order, [&](UINT32 i) { return vendorAt(i) == vendor; });
     Found found;
-    for (UINT32 i = 0; i < count; ++i) {
+    for (const auto i : order) {
         if (!found.transform && SUCCEEDED(activates[i]->ActivateObject(IID_PPV_ARGS(&found.transform)))) {
             wchar_t* name = nullptr;
             UINT32 length = 0;
@@ -143,12 +167,7 @@ Found findTransform(const GUID& category, UINT32 flags, const GUID& input, const
                 found.name = utf8(name);
                 CoTaskMemFree(name);
             }
-            // Written as "VEN_10DE".
-            if (SUCCEEDED(activates[i]->GetAllocatedString(MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &name, &length))) {
-                if (length > 4)
-                    found.vendor = static_cast<UINT>(std::wcstoul(name + 4, nullptr, 16));
-                CoTaskMemFree(name);
-            }
+            found.vendor = vendorAt(i);
         }
         activates[i]->Release();
     }
@@ -213,9 +232,9 @@ struct H264Encoder::Impl {
             transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
         }
-        transform.Reset();
         events.Reset();
         api.Reset();
+        shutDown(transform);
         manager.Reset();
         device.Reset();
         width = height = 0;
@@ -226,7 +245,8 @@ struct H264Encoder::Impl {
     /// With `card`, pictures come as textures of it, otherwise in ordinary memory.
     void start(int frameWidth, int frameHeight, ID3D11Device* card) {
         close();
-        auto found = findTransform(MFT_CATEGORY_VIDEO_ENCODER, flags, MFVideoFormat_NV12, MFVideoFormat_H264);
+        auto found = findTransform(MFT_CATEGORY_VIDEO_ENCODER, flags, MFVideoFormat_NV12, MFVideoFormat_H264,
+                                   card ? vendorOf(card) : 0);
         if (!found.transform)
             throw std::runtime_error("the H.264 encoder is gone");
         transform = std::move(found.transform);
@@ -596,6 +616,7 @@ std::unique_ptr<H264Encoder> H264Encoder::create(bool software) {
     if (!found.transform)
         return nullptr;
     impl->name = found.name.empty() ? "H.264 encoder" : found.name;
+    shutDown(found.transform);  // It was only to see whether there is one.
     // Each start looks for it again, as a stream of another size needs a new one.
     return std::unique_ptr<H264Encoder>{new H264Encoder{std::move(impl)}};
 }

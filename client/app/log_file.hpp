@@ -34,6 +34,7 @@ private:
     std::mutex mutex_;
     QString folder_;
     qint64 limit_;
+    qint64 next_ = 0;  ///< The size at which the next file begins.
     QFile file_;
 };
 

@@ -158,6 +158,7 @@ Chat::Chat(Connection& connection, QWidget* parent)
         widget->deleteLater();
     });
     connect(&connection_, &Connection::messageReceived, this, &Chat::show);
+    connect(&connection_, &Connection::messageRefused, this, &Chat::takeBack);
     connect(&connection_, &Connection::fileOffered, this, &Chat::showOffer);
     connect(&connection_, &Connection::transfersChanged, this, &Chat::updateTransfers);
     connect(&connection_, &Connection::stateChanged, this, &Chat::updatePages);
@@ -190,6 +191,26 @@ void Chat::dress(const Page& page) {
     page.view->document()->setDocumentMargin(native ? 4 : 16);
     for (const auto& line : page.lines)
         write(page, line);
+}
+
+QString Chat::whyFailed(const QString& error) {
+    // The other side says it in English, as does the part that sends and receives.
+    static const std::pair<QLatin1StringView, const char*> known[]{
+        {QLatin1StringView{"the file is not offered any more"}, QT_TR_NOOP("This file is not offered any more.")},
+        {QLatin1StringView{"the other side cancelled"}, QT_TR_NOOP("The other side cancelled.")},
+        {QLatin1StringView{"no connection to the other side"}, QT_TR_NOOP("No connection to the other side.")},
+        {QLatin1StringView{"the other side has left"}, QT_TR_NOOP("The other side has left.")},
+        {QLatin1StringView{"the connection to the server ended"}, QT_TR_NOOP("The connection to the server ended.")},
+        {QLatin1StringView{"the connection ended"}, QT_TR_NOOP("The connection ended.")},
+        {QLatin1StringView{"the file has changed since it was offered"},
+         QT_TR_NOOP("The file has changed since it was offered.")},
+        {QLatin1StringView{"the file cannot be read any more"}, QT_TR_NOOP("The file cannot be read any more.")},
+        {QLatin1StringView{"the file cannot be written"}, QT_TR_NOOP("The file cannot be written. Is the disk full?")},
+    };
+    for (const auto& [english, text] : known)
+        if (error == english)
+            return tr(text);
+    return error;
 }
 
 void Chat::addEvent(const QString& text) {
@@ -426,8 +447,13 @@ void Chat::updatePages() {
             page.sessionId = 0;
         if (online && !page.sessionId && page.accountId)
             for (const auto& [id, user] : server.users)
-                if (user.accountId == page.accountId)
+                if (user.accountId == page.accountId) {
                     page.sessionId = id;
+                    page.name = QString::fromStdString(user.nickname);  // Which may be another one now.
+                    const int tab = tabs_->indexOf(page.widget);
+                    const bool unread = tabs_->tabText(tab).startsWith(u'●');
+                    setUnread(page.widget, unread);
+                }
         for (auto* button : {page.file, page.folder}) {
             button->setVisible(files);
             button->setEnabled(page.sessionId && connection_.maySendFiles(std::nullopt));
@@ -456,6 +482,18 @@ void Chat::send(QWidget* widget) {
     else
         connection_.writeTo(page->sessionId, text);
     page->input->clear();
+    sent_ = {page->widget, text};
+}
+
+void Chat::takeBack(const QString& reason) {
+    const auto [widget, text] = std::exchange(sent_, {});
+    const auto page = std::ranges::find_if(pages_, [&](const Page& p) { return p.widget == widget; });
+    if (page == pages_.end())
+        return addEvent(reason);
+    add(*page, Line::Kind::Event, escaped(reason));
+    // Unless the next one is being written already.
+    if (page->input->text().isEmpty())
+        page->input->setText(text);
 }
 
 Chat::Page* Chat::currentPage() {
@@ -617,7 +655,8 @@ void Chat::showOffer(const FileOffer& offer) {
 void Chat::save(std::uint32_t offerId) {
     const auto* offer = connection_.offer(offerId);
     if (!offer) {
-        addEvent(tr("This file is not offered any more."));
+        // Where the link is that was clicked.
+        add(*currentPage(), Line::Kind::Event, escaped(tr("This file is not offered any more.")));
         return;
     }
     const QDir downloads{QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)};
@@ -711,7 +750,7 @@ void Chat::updateTransfers() {
                              transfer.status == Transfer::Status::Connecting || transfer.status == Transfer::Status::Running;
         finished = finished || !running;
         row->label->setText(name.arg(transfer.name, transfer.peerName) + QStringLiteral(" – ") + status);
-        row->label->setToolTip(Qt::convertFromPlainText(transfer.error.isEmpty() ? transfer.path : transfer.error));
+        row->label->setToolTip(Qt::convertFromPlainText(transfer.error.isEmpty() ? transfer.path : whyFailed(transfer.error)));
         row->progress->setRange(0, 1000);
         row->progress->setValue(transfer.size ? static_cast<int>(transfer.bytes * 1000 / transfer.size) : 0);
         row->progress->setVisible(running);

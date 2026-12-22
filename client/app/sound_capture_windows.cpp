@@ -15,6 +15,7 @@
 #include <atomic>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -67,6 +68,17 @@ std::string describe(HRESULT result) {
     return text;
 }
 
+/// The window that belongs to the program itself. Windows puts those of apps from its Store into a
+/// frame of its own, whose program makes no sound.
+HWND programWindow(HWND window) {
+    wchar_t name[64]{};
+    GetClassNameW(window, name, static_cast<int>(std::size(name)));
+    if (std::wstring_view{name} != L"ApplicationFrameWindow")
+        return window;
+    const HWND inside = FindWindowExW(window, nullptr, L"Windows.UI.Core.CoreWindow", nullptr);
+    return inside ? inside : window;
+}
+
 }  // namespace
 
 struct SoundCapture::Impl {
@@ -98,7 +110,7 @@ void SoundCapture::start(const ScreenCapture::Source& source) {
         // A window that was closed has no process. Its sound must not become that of OpenSpeak, which
         // is the voices of the others.
         DWORD owner = 0;
-        if (GetWindowThreadProcessId(*window, &owner) == 0 || owner == 0 || owner == process) {
+        if (GetWindowThreadProcessId(programWindow(*window), &owner) == 0 || owner == 0 || owner == process) {
             log::warning("sound of the screen: the window has no program of its own");
             QMetaObject::invokeMethod(
                 this, [this] { Q_EMIT failed(tr("There is no sound to record for this window.")); },

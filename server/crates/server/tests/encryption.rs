@@ -306,7 +306,7 @@ async fn behind_a_proxy_the_name_counts() {
     let tls = Tls::new(&Identity::make(None).unwrap(), false).await.unwrap();
     let encrypts_too = start_server_config(None, None, |config| {
         config.tls = Some(tls);
-        config.trusted_proxy = Some([127, 0, 0, 1].into());
+        config.trusted_proxies = vec![[127, 0, 0, 1].into()];
     })
     .await;
     assert!(!encrypted(encrypts_too).await.bound);

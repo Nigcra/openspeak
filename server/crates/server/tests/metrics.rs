@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use common::{Client, say, start_server, start_server_config};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,6 +20,17 @@ async fn get_metrics(server: SocketAddr, headers: &str) -> (u16, String) {
     tcp.read_to_string(&mut answer).await.unwrap();
     let (head, body) = answer.split_once("\r\n\r\n").unwrap();
     (head.split(' ').nth(1).unwrap().parse().unwrap(), body.to_owned())
+}
+
+/// Only the status, as the connection may stay open after it.
+async fn status(server: SocketAddr, what: &str, headers: &str, body: &str) -> u16 {
+    let mut tcp = TcpStream::connect(server).await.unwrap();
+    let request = format!("{what} HTTP/1.1\r\nHost: test\r\n{headers}\r\n{body}");
+    tcp.write_all(request.as_bytes()).await.unwrap();
+    let mut start = [0; 12];
+    let read = tcp.read_exact(&mut start);
+    tokio::time::timeout(Duration::from_secs(5), read).await.expect("an answer").unwrap();
+    std::str::from_utf8(&start).unwrap().strip_prefix("HTTP/1.1 ").unwrap().parse().unwrap()
 }
 
 /// Checks the text format of Prometheus and returns the values by name and labels.
@@ -79,7 +91,7 @@ async fn counts_what_happens() {
 async fn others_need_the_token() {
     // Behind a proxy on this machine, the request seems to come from elsewhere.
     let proxied =
-        start_server_config(None, None, |c| c.trusted_proxy = Some([127, 0, 0, 1].into())).await;
+        start_server_config(None, None, |c| c.trusted_proxies = vec![[127, 0, 0, 1].into()]).await;
     let elsewhere = "X-Forwarded-For: 203.0.113.5\r\n";
     assert_eq!(get_metrics(proxied, elsewhere).await.0, 401, "nobody else without a token");
 
@@ -117,4 +129,33 @@ async fn the_dashboard_asks_for_what_exists() {
         }
     }
     assert!(asked > 10);
+}
+
+#[tokio::test]
+async fn pages_of_others_cannot_connect() {
+    let server = start_server(None).await;
+    let upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    for origin in ["https://evil.example.org", "https://test.example.org", "null", ""] {
+        let headers = format!("{upgrade}Origin: {origin}\r\n");
+        assert_eq!(status(server, "GET /ws", &headers, "").await, 403, "{origin:?}");
+    }
+    // Its own pages may, and programs, which name none.
+    for origin in ["", "Origin: http://test\r\n"] {
+        let headers = format!("{upgrade}{origin}");
+        assert_eq!(status(server, "GET /ws", &headers, "").await, 101, "{origin:?}");
+    }
+}
+
+#[tokio::test]
+async fn nobody_sends_much_without_a_login() {
+    let server = start_server(None).await;
+    let headers = "Content-Type: application/json\r\nContent-Length: 1000000\r\n";
+    let start = format!("{{\"name\":\"{}", "a".repeat(17 * 1024));
+    let refused = status(server, "POST /api/v1/login", headers, &start).await;
+    assert!([400, 413].contains(&refused), "before it is all there: {refused}");
+    // The key counts first, before anything of the message is read. This one has no database.
+    let key = format!("{headers}Authorization: Bot osbot_wrong\r\n");
+    let refused = status(server, "POST /api/v1/messages", &key, "").await;
+    assert!([401, 503].contains(&refused), "{refused}");
 }

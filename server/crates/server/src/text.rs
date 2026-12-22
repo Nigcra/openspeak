@@ -1,5 +1,7 @@
 //! Rules for text that users enter and others see.
 
+use unicode_normalization::UnicodeNormalization;
+
 const MAX_NAME_CHARS: usize = 32;
 const MAX_REASON_CHARS: usize = 200;
 const MAX_MESSAGE_CHARS: usize = 2000;
@@ -19,8 +21,10 @@ pub fn name_key(name: &str) -> String {
     name.trim()
         .chars()
         .filter(|c| !matches!(c, '\u{FE00}'..='\u{FE0F}'))
-        .collect::<String>()
-        .to_lowercase()
+        .flat_map(char::to_lowercase)
+        // The same letter can be one character, or a plain one and its accent.
+        .nfc()
+        .collect()
 }
 
 pub fn clean_reason(reason: &str) -> String {
@@ -91,6 +95,7 @@ mod tests {
     fn names_that_look_the_same_are_the_same() {
         assert_eq!(name_key(" Admin\u{FE0F} "), "admin");
         assert_ne!(name_key("Admin"), name_key("Adnin"));
+        assert_eq!(name_key("J\u{FC}rgen"), name_key("JU\u{308}RGEN"));
     }
 
     #[test]

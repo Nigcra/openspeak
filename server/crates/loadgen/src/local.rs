@@ -26,7 +26,7 @@ pub fn start(clients: usize) -> Result<SocketAddr> {
                     // Screens on, for the sound of screens in scenario i.
                     max_screen_kbps: 8000,
                     store: None,
-                    trusted_proxy: None,
+                    trusted_proxies: vec![],
                     files: None,
                     metrics_token: None,
                     tls: None,

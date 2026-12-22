@@ -48,7 +48,6 @@ std::vector<Span> spans(int from, int to) {
     return result;
 }
 
-/// Averages all source pixels a target pixel covers, which keeps small text readable.
 /// Splits `count` rows into bands for a few threads at once: a large screen takes too long for one.
 /// Games keep cores busy too, so it uses at most four.
 template <typename Work>

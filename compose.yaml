@@ -20,8 +20,8 @@
 #
 #   docker compose cp server:/data/backups .
 #
-# Use TLS outside of a trusted network: put cert.pem and key.pem, readable for user 65532,
-# into ./tls and remove the # from the lines below.
+# The server encrypts with a certificate of its own. To use one of an authority, put cert.pem
+# and key.pem, readable for user 65532, into ./tls and remove the # from the lines below.
 #
 # Prometheus and Grafana with a ready dashboard come along with
 #

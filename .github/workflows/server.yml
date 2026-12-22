@@ -55,6 +55,9 @@ jobs:
       - name: Lint
         working-directory: server
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check that the code for PostgreSQL still compiles
+        working-directory: server
+        run: cargo check --package openspeak-server --features postgres --locked
       - name: Test the server
         working-directory: server
         run: cargo test --workspace --locked

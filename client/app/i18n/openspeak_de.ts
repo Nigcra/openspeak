@@ -20,12 +20,8 @@
         <translation>Willkommen bei OpenSpeak</translation>
     </message>
     <message>
-        <source>Which name should others see? You can change it for every server.
-
-OpenSpeak creates a profile for you on this computer. Servers recognize you by it, without a password.</source>
-        <translation>Welchen Namen sollen andere sehen? Du kannst ihn für jeden Server ändern.
-
-OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich Server, ganz ohne Passwort.</translation>
+        <source>OpenSpeak creates a profile for you on this computer. Servers recognize you by it, without a password.</source>
+        <translation>OpenSpeak legt auf diesem Computer ein Profil für dich an. Server erkennen dich daran, ganz ohne Passwort.</translation>
     </message>
     <message>
         <source>Export profile</source>
@@ -369,6 +365,38 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>Show</source>
         <translation>Anzeigen</translation>
+    </message>
+    <message>
+        <source>The other side cancelled.</source>
+        <translation>Die Gegenseite hat abgebrochen.</translation>
+    </message>
+    <message>
+        <source>No connection to the other side.</source>
+        <translation>Keine Verbindung zur Gegenseite.</translation>
+    </message>
+    <message>
+        <source>The other side has left.</source>
+        <translation>Die Gegenseite ist gegangen.</translation>
+    </message>
+    <message>
+        <source>The connection to the server ended.</source>
+        <translation>Die Verbindung zum Server wurde getrennt.</translation>
+    </message>
+    <message>
+        <source>The connection ended.</source>
+        <translation>Die Verbindung wurde getrennt.</translation>
+    </message>
+    <message>
+        <source>The file has changed since it was offered.</source>
+        <translation>Die Datei hat sich geändert, seit sie angeboten wurde.</translation>
+    </message>
+    <message>
+        <source>The file cannot be read any more.</source>
+        <translation>Die Datei lässt sich nicht mehr lesen.</translation>
+    </message>
+    <message>
+        <source>The file cannot be written. Is the disk full?</source>
+        <translation>Die Datei lässt sich nicht schreiben. Ist der Datenträger voll?</translation>
     </message>
 </context>
 <context>
@@ -1572,6 +1600,10 @@ Klicken für den Verbindungsstatus</translation>
         <source>Duration</source>
         <translation>Dauer</translation>
     </message>
+    <message>
+        <source>%1 is sharing a screen. Click &quot;Watch&quot; next to the name to see it.</source>
+        <translation>%1 teilt einen Bildschirm. Klicke zum Zuschauen neben dem Namen auf „Ansehen“.</translation>
+    </message>
 </context>
 <context>
     <name>openspeak::app::SettingsDialog</name>
@@ -2062,6 +2094,14 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Servers recognize you by your profile “%1”, without a password. Admins give it rights. Export it before you reinstall Windows, or it is lost.</source>
         <translation>Server erkennen dich an deinem Profil “%1”, ohne Passwort. Admins geben ihm Rechte. Exportiere es, bevor du Windows neu installierst, sonst ist es weg.</translation>
+    </message>
+    <message>
+        <source>Chosen camera (not connected)</source>
+        <translation>Gewählte Kamera (nicht angeschlossen)</translation>
+    </message>
+    <message>
+        <source>They do nothing while a program with administrator rights is in front, as Windows keeps keys from others then.</source>
+        <translation>Sie wirken nicht, solange ein Programm mit Administratorrechten im Vordergrund ist, denn Windows gibt Tasten dann nicht an andere weiter.</translation>
     </message>
 </context>
 <context>

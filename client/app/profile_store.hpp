@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QString>
 #include <optional>
 
 #include "core/profile.hpp"
@@ -15,8 +16,8 @@ std::optional<Profile> loadProfile();
 /// A profile there before that cannot be read is kept under another name.
 bool saveProfile(const Profile& profile);
 
-/// The saved profile, or a new one with a name that it asks for, saved right away.
-Profile ensureProfile(QWidget* parent);
+/// The saved profile, or a new one with that name, saved right away.
+Profile ensureProfile(QWidget* parent, const QString& nickname);
 
 /// Asks for a password and a file, and writes the profile there. Returns whether it did.
 bool exportProfileTo(QWidget* parent, const Profile& profile);

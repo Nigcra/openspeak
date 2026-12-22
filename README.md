@@ -33,7 +33,7 @@ with screen sharing, webcams, files and bots
 | 🖥️ **Screen&nbsp;sharing** | Screens or single windows with their sound, up to 1440p at 60 frames per second |
 | 📷 **Webcams** | As a meeting, or over a shared screen |
 | 💬 **Chat** | In channels and between two people; the server keeps none of it |
-| 📁 **Files&nbsp;and&nbsp;folders** | Directly between clients, encrypted from end to end, never stored on the server |
+| 📁 **Files&nbsp;and&nbsp;folders** | Directly between clients, encrypted on the way, never stored on the server |
 | 🗂️ **Channels** | Permanent or temporary, inside each other, private, with icons of their own |
 | 🛡️ **Rights** | Groups, permissions per server and channel, bans and an audit log |
 | 🤖 **Bots** | A Python library, music in stereo, and an HTTP request for simple scripts |
@@ -150,6 +150,10 @@ It can be changed in the web interface, too; from then on only that one counts.
   and TURN) and UDP 9880-9979 (relay). `--file-port` and `--relay-ports` change them,
   `--relay-ports none` allows only direct transfers and `--no-files` turns files off.
 - Behind NAT or in a container, pass the public address with `--advertise-ip`.
+- In some setups Docker hides the addresses of clients: with Docker Desktop, without root rights,
+  and for IPv6 clients of a container that only has IPv4. Bans and the log then show the same address
+  of Docker's network for everybody, who share the limits for logins, and banning that address
+  locks everybody out. On Linux, `--network host` or IPv6 in Docker's network helps.
 - **Everything is encrypted.** At its first start the server makes a certificate for itself,
   valid for ten years and renewed with the same key, kept in the database and in backups. It
   prints the key of the certificate and a link with it, `openspeak://<address>:9870#<key>`,
@@ -161,7 +165,8 @@ It can be changed in the web interface, too; from then on only that one counts.
   key.pem`: clients then trust it without asking. The server notices within a minute when the files
   are renewed. Behind a reverse proxy that encrypts,
   `--no-tls` together with `--trusted-proxy <address of the proxy>`: without it, everybody seems to
-  come from the proxy, and limits for logins and bans do not work. The proxy has to pass on the
+  come from the proxy, and limits for logins and bans do not work. Several proxies in a row are
+  given separated by commas. The proxy has to pass on the
   address of the client in `X-Forwarded-For`. Also name the address that people connect to with
   `--public-host voice.example.org`: the server then refuses logins that another server passes on.
   Clients only connect without encryption on the same computer, and clients older

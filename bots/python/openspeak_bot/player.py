@@ -62,8 +62,11 @@ async def ogg_packets(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
             return
         if header[:4] != b"OggS":
             raise PlayerError("ffmpeg sent something other than Ogg")
-        segments = await stream.readexactly(header[26])
-        data = await stream.readexactly(sum(segments))
+        try:
+            segments = await stream.readexactly(header[26])
+            data = await stream.readexactly(sum(segments))
+        except asyncio.IncompleteReadError:
+            return  # ffmpeg has ended in the middle, and says why itself.
         position = 0
         for size in segments:
             packet += data[position : position + size]
@@ -111,7 +114,6 @@ class Player:
         self._bot = bot
         self._volume = 1.0
         self._task: asyncio.Task[None] | None = None
-        self._process: asyncio.subprocess.Process | None = None
         self._source: str | os.PathLike[str] | None = None
         self._position = 0.0  # Seconds played of the current source.
         self._paused = False
@@ -170,35 +172,25 @@ class Player:
 
     def stop(self) -> None:
         if self._task and not self._task.done():
-            self._task.cancel()
+            self._task.cancel()  # Which ends its ffmpeg as well.
         self._task = None
-        self._kill()
-
-    def _kill(self) -> None:
-        if self._process and self._process.returncode is None:
-            self._process.kill()
-        self._process = None
 
     async def _run(self, source: str | os.PathLike[str]) -> None:
-        try:
-            while True:
-                await self._resumed.wait()
-                self._restart.clear()
-                if await self._stream(source):
-                    return  # The end of the source.
-        finally:
-            self._kill()
+        while True:
+            await self._resumed.wait()
+            self._restart.clear()
+            if await self._stream(source):
+                return  # The end of the source.
 
     async def _stream(self, source: str | os.PathLike[str]) -> bool:
         """Plays until the source ends (True) or something asks for a restart (False)."""
-        self._kill()  # What played before a pause or a change of volume.
         if self._position > 0 and self._live is None:
             self._live = "://" in os.fspath(source) and not await has_end(os.fspath(source))
         # Files are entered in the middle. Not every web server can do that, so links are read up
         # to there instead; something live just goes on.
         skip = ["-ss", f"{self._position:.3f}"] if self._position > 0 and not self._live else []
         link = "://" in os.fspath(source)
-        self._process = await asyncio.create_subprocess_exec(
+        process = await asyncio.create_subprocess_exec(
             ffmpeg_program(), "-hide_banner", "-loglevel", "error", "-nostdin",
             *([] if link else skip), *source_arguments(source), *(skip if link else []),
             "-vn", "-af", f"volume={self._volume:.3f}",
@@ -207,29 +199,36 @@ class Player:
             "-f", "ogg", "-page_duration", "20000", "pipe:1",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        process = self._process
         assert process.stdout is not None and process.stderr is not None
-        errors = asyncio.create_task(last_words(process.stderr))
-        began: float | None = None  # The first packet may take a while.
-        sent = 0.0
-        async for packet in ogg_packets(process.stdout):
-            if self._restart.is_set():
-                return False
-            now = time.monotonic()
-            if began is None or now - began - sent > BEHIND:
-                began, sent = now, 0.0
-            await self._bot._send_sound(packet)
-            sent += FRAME_SAMPLES / SAMPLE_RATE
-            self._position += FRAME_SAMPLES / SAMPLE_RATE
-            ahead = sent - (time.monotonic() - began)
-            if ahead > LEAD:
-                await asyncio.sleep(ahead - LEAD)
-            if not self._bot.connected:
-                # Whatever was sent meanwhile is lost; time starts anew once back.
-                await self._bot._connected.wait()
-                began = None
-        problem = await errors
-        await process.wait()
+        try:
+            errors = asyncio.create_task(last_words(process.stderr))
+            began: float | None = None  # The first packet may take a while.
+            sent = 0.0
+            async for packet in ogg_packets(process.stdout):
+                if self._restart.is_set():
+                    return False
+                now = time.monotonic()
+                if began is None or now - began - sent > BEHIND:
+                    began, sent = now, 0.0
+                await self._bot._send_sound(packet)
+                sent += FRAME_SAMPLES / SAMPLE_RATE
+                self._position += FRAME_SAMPLES / SAMPLE_RATE
+                ahead = sent - (time.monotonic() - began)
+                if ahead > LEAD:
+                    await asyncio.sleep(ahead - LEAD)
+                if not self._bot.connected:
+                    # Whatever was sent meanwhile is lost; time starts anew once back.
+                    await self._bot._connected.wait()
+                    began = None
+            problem = await errors
+            await process.wait()
+        finally:
+            # Its own only: by now, another one may play what comes next.
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
         if self._restart.is_set():
             return False
         if process.returncode not in (0, None) and problem:

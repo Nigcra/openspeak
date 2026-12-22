@@ -50,8 +50,8 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 [CustomMessages]
 en.Firewall=Allowing OpenSpeak through the Windows Firewall...
 de.Firewall=OpenSpeak in der Windows-Firewall freigeben...
-en.DeleteSettings=Also delete your OpenSpeak settings, saved servers and profiles?%n%nServers know you by your profile. Without it, you lose your name and your rights there, and only an exported profile brings them back.
-de.DeleteSettings=Auch deine OpenSpeak-Einstellungen, gespeicherten Server und Profile löschen?%n%nServer erkennen dich an deinem Profil. Ohne es verlierst du dort deinen Namen und deine Rechte, und nur ein exportiertes Profil bringt sie zurück.
+en.DeleteSettings=Also delete your OpenSpeak settings, logs, saved servers and profiles?%n%nServers know you by your profile. Without it, you lose your name and your rights there, and only an exported profile brings them back.
+de.DeleteSettings=Auch deine OpenSpeak-Einstellungen, Protokolle, gespeicherten Server und Profile löschen?%n%nServer erkennen dich an deinem Profil. Ohne es verlierst du dort deinen Namen und deine Rechte, und nur ein exportiertes Profil bringt sie zurück.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -110,5 +110,12 @@ begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent
     and RegKeyExists(HKEY_CURRENT_USER, 'Software\OpenSpeak') then
     if MsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
       RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\OpenSpeak');
+      // Logs and crash reports, but never the program, which another account may still have there.
+      DelTree(ExpandConstant('{localappdata}\OpenSpeak\logs'), True, True, True);
+      RemoveDir(ExpandConstant('{localappdata}\OpenSpeak'));
+      // Installers that were downloaded.
+      DelTree(ExpandConstant('{%TEMP}\OpenSpeak'), True, True, True);
+    end;
 end;

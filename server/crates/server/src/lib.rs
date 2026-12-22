@@ -24,9 +24,9 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State, WebSocketUpgrade};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, LOCATION};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, LOCATION, ORIGIN};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -105,6 +105,15 @@ async fn upgrade(
     State(server): State<Arc<Server>>,
     request: Request,
 ) -> Response {
+    // Only browsers say which page wants to connect. None of another site may do it, in the name
+    // and with the address of whoever looks at that page.
+    let headers = request.headers();
+    let text = |name| headers.get(name).map(|value: &HeaderValue| value.to_str().unwrap_or(""));
+    if let Some(origin) = text(ORIGIN)
+        && !server.is_own_page(origin, text(HOST).unwrap_or_default())
+    {
+        return (StatusCode::FORBIDDEN, "not from the pages of another server\n").into_response();
+    }
     let plain = plain(&request);
     let encrypted = !matches!(request.extensions().get(), Some(tls::Encrypted(false)));
     ws.max_message_size(MAX_MESSAGE_BYTES).max_frame_size(MAX_MESSAGE_BYTES).on_upgrade(
@@ -131,14 +140,37 @@ impl FromRequestParts<Arc<Server>> for ClientIp {
         let ConnectInfo(peer) =
             ConnectInfo::<SocketAddr>::from_request_parts(parts, server).await?;
         let peer = peer.ip().to_canonical();
-        // The proxy appends the address it sees; everything before may be made up.
-        let forwarded = || {
-            let header = parts.headers.get_all("x-forwarded-for").iter().next_back()?;
-            header.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
-        };
-        let trusted = server.trusted_proxy == Some(peer);
-        Ok(Self(if trusted { forwarded().unwrap_or(peer) } else { peer }))
+        Ok(Self(client(peer, &server.trusted_proxies, &parts.headers)))
     }
+}
+
+/// Every proxy appends the address it sees, so that of the client is the last one that is not a
+/// proxy. Everything before may be made up.
+fn client(peer: IpAddr, proxies: &[IpAddr], headers: &HeaderMap) -> IpAddr {
+    let values: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
+    let mut hops =
+        values.iter().rev().flat_map(|v| v.to_str().unwrap_or_default().rsplit(',')).map(str::trim);
+    let mut client = peer;
+    while proxies.contains(&client) {
+        let Some(hop) = hops.next() else { break };
+        // Some add the port.
+        let address = hop
+            .parse::<IpAddr>()
+            .or_else(|_| hop.parse::<SocketAddr>().map(|a| a.ip()))
+            .or_else(|_| hop.trim_matches(['[', ']']).parse());
+        let Ok(address) = address else {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::warn!(
+                    "the proxy {client} names no address in X-Forwarded-For but {hop:?}; everybody \
+                     behind it shares the limits for one address"
+                );
+            });
+            break;
+        };
+        client = address.to_canonical();
+    }
+    client
 }
 
 /// With a token configured, only for whoever sends it; otherwise only from this machine.
@@ -176,4 +208,31 @@ pub async fn detect_ip() -> IpAddr {
         socket.local_addr()
     };
     probe.await.map_or(Ipv4Addr::LOCALHOST.into(), |a| a.ip())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_client_behind_proxies() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let proxies = [ip("10.0.0.1"), ip("10.0.0.2")];
+        let seen = |peer: &str, headers: &[&str]| {
+            let mut map = HeaderMap::new();
+            for value in headers {
+                map.append("x-forwarded-for", HeaderValue::from_str(value).unwrap());
+            }
+            client(ip(peer), &proxies, &map).to_string()
+        };
+        assert_eq!(seen("192.0.2.9", &["198.51.100.1"]), "192.0.2.9", "no proxy");
+        assert_eq!(seen("10.0.0.1", &["6.6.6.6, 198.51.100.1"]), "198.51.100.1");
+        assert_eq!(seen("10.0.0.1", &["198.51.100.1:5678"]), "198.51.100.1");
+        assert_eq!(seen("10.0.0.1", &["[2001:db8::1]:5678"]), "2001:db8::1");
+        assert_eq!(seen("10.0.0.1", &["[2001:db8::1]"]), "2001:db8::1");
+        assert_eq!(seen("10.0.0.1", &["6.6.6.6, 198.51.100.1, 10.0.0.2"]), "198.51.100.1");
+        assert_eq!(seen("10.0.0.1", &["198.51.100.1", "10.0.0.2"]), "198.51.100.1");
+        assert_eq!(seen("10.0.0.1", &["nonsense"]), "10.0.0.1");
+        assert_eq!(seen("10.0.0.1", &[]), "10.0.0.1");
+    }
 }

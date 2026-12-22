@@ -70,7 +70,7 @@ for a missing allow.
 
 **Private channels** do not need a deny. Turn off `inherit` for the channel, and server-wide
 *allow* rules no longer count there; then allow `join`, `speak`,
-`whisper`, `write`, `share_screen`, `webcam` and `send_files` to those who should get in.
+`whisper`, `write`, `share_screen`, `webcam`, `send_files` and `priority_speaker` to those who should get in.
 Denies still count. This also applies to admins, who can add a rule for themselves.
 
 **Subchannels** have the permissions of the channel around them, and rules of their own in

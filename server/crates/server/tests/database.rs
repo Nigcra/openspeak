@@ -2113,6 +2113,10 @@ async fn a_backup_moves_to_the_other_database(kind: Kind) {
     assert_eq!(host.err("POST", "/restore", fake).await, "permission_denied");
     api.ok("PUT", "/rules", rule("manage_permissions", json!(true))).await;
     assert_eq!(host.get("/backup").await["openspeak_backup"], 1);
+    // Whoever has the file has all secrets, so that is noted.
+    let log = api.get("/audit").await;
+    assert_eq!(log[0]["action"], "download_backup");
+    assert_eq!(log[0]["actor"], "Host");
     let mut ws = Signaling::open(server).await;
     let old_server_id = ws.server_id.clone();
     let (me, users) = welcome_of(ws.login("Pia", None).await);

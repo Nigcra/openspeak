@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use openspeak_media::FORWARD_BUCKETS;
 use serde::Serialize;
@@ -82,7 +82,7 @@ const MB: f64 = 1_000_000.0;
 pub struct History {
     pub interval: Duration,
     samples: Mutex<VecDeque<Sample>>,
-    last: Mutex<Option<Totals>>,
+    last: Mutex<Option<(Instant, Totals)>>,
 }
 
 impl History {
@@ -96,11 +96,13 @@ impl History {
 
     /// Adds a sample of what happened since the last call.
     pub fn sample(&self, server: &Server) {
+        let at = Instant::now();
         let now = totals(server, server.machine.read(true));
         let counts = server.hub.counts();
-        let before = self.last.lock().unwrap_or_else(|e| e.into_inner()).replace(now);
-        let Some(before) = before else { return };
-        let seconds = self.interval.as_secs_f64();
+        let before = self.last.lock().unwrap_or_else(|e| e.into_inner()).replace((at, now));
+        let Some((since, before)) = before else { return };
+        // As long as it really took, which a busy machine may stretch.
+        let seconds = at.duration_since(since).as_secs_f64().max(0.001);
         let rate = |now: u64, before: u64| now.saturating_sub(before) as f64 / seconds;
         let forwarded: [u64; FORWARD_BUCKETS.len() + 1] =
             std::array::from_fn(|i| now.forwarded[i].saturating_sub(before.forwarded[i]));
@@ -130,7 +132,7 @@ impl History {
                 / MB,
         };
         let mut samples = self.samples.lock().unwrap_or_else(|e| e.into_inner());
-        if samples.len() as f64 >= HISTORY.as_secs_f64() / seconds {
+        if samples.len() as f64 >= HISTORY.as_secs_f64() / self.interval.as_secs_f64() {
             samples.pop_front();
         }
         samples.push_back(sample);

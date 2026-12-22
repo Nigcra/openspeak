@@ -9,9 +9,10 @@ use axum_server::tls_rustls::RustlsConfig;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, RwLock};
@@ -25,6 +26,8 @@ use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::server::TlsStream;
 use tokio_util::either::Either;
 use tower_service::Service;
+
+use crate::access::ip_key;
 
 /// Names of the settings it is kept in, and so also in backups.
 pub const KEY: &str = "tls.key";
@@ -42,6 +45,11 @@ pub fn close_silent<A: axum_server::Address, Acc>(
     mut server: axum_server::Server<A, Acc>,
 ) -> axum_server::Server<A, Acc> {
     server.http_builder().http1().header_read_timeout(NEXT_REQUEST);
+    server
+        .http_builder()
+        .http2()
+        .keep_alive_interval(NEXT_REQUEST)
+        .keep_alive_timeout(FIRST_REQUEST);
     server.first_request_timeout(FIRST_REQUEST)
 }
 
@@ -281,7 +289,54 @@ const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(10);
 /// certificate (`--no-tls`, behind a proxy that encrypts) every connection counts as encrypted.
 #[derive(Clone)]
 pub struct Acceptor {
-    pub tls: Option<Arc<Tls>>,
+    tls: Option<Arc<Tls>>,
+    open: Arc<Mutex<HashMap<String, usize>>>,
+    /// May have all connections there are, as those of everybody come from them.
+    proxies: Arc<[IpAddr]>,
+}
+
+/// Most connections at once, of everybody together. Each takes memory and a file handle, also
+/// before anybody has logged in. Far more than a full server and its web interface need.
+const MAX_OPEN: usize = 8192;
+
+impl Acceptor {
+    pub fn new(tls: Option<Arc<Tls>>, proxies: Vec<IpAddr>) -> Self {
+        Self { tls, open: Arc::default(), proxies: proxies.into() }
+    }
+
+    /// Counts one more connection until the result is dropped, unless there are too many. One
+    /// address gets three quarters of them at most, so that nobody can keep everybody out.
+    fn open(&self, ip: IpAddr, most: usize) -> Option<Open> {
+        let ip = ip.to_canonical();
+        let mut open = self.open.lock().expect("not poisoned");
+        let all: usize = open.values().sum();
+        let key = ip_key(ip);
+        let own = open.get(&key).copied().unwrap_or_default();
+        let share = if self.proxies.contains(&ip) { most } else { most / 4 * 3 };
+        if all >= most || own >= share {
+            return None;
+        }
+        *open.entry(key.clone()).or_default() += 1;
+        Some(Open { all: self.open.clone(), key })
+    }
+}
+
+/// A connection that counts.
+struct Open {
+    all: Arc<Mutex<HashMap<String, usize>>>,
+    key: String,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        let mut all = self.all.lock().expect("not poisoned");
+        if let Some(count) = all.get_mut(&self.key) {
+            *count -= 1;
+            if *count == 0 {
+                all.remove(&self.key);
+            }
+        }
+    }
 }
 
 impl<S: Send + 'static> Accept<TcpStream, S> for Acceptor {
@@ -291,9 +346,14 @@ impl<S: Send + 'static> Accept<TcpStream, S> for Acceptor {
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         let config = self.tls.as_ref().map(|tls| tls.config.get_inner());
+        let open = stream.peer_addr().map(|peer| self.open(peer.ip(), MAX_OPEN));
         Box::pin(async move {
+            let Some(open) = open? else {
+                return Err(io::Error::other("too many connections"));
+            };
+            let marked = |encrypted| Marked { inner: service, encrypted, _open: Arc::new(open) };
             let Some(config) = config else {
-                return Ok((Either::Right(stream), Marked { inner: service, encrypted: true }));
+                return Ok((Either::Right(stream), marked(true)));
             };
             let mut first = [0u8; 1];
             let peeked = tokio::time::timeout(HANDSHAKE, stream.peek(&mut first))
@@ -301,12 +361,12 @@ impl<S: Send + 'static> Accept<TcpStream, S> for Acceptor {
                 .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
             // 22 starts every TLS handshake; HTTP starts with a letter.
             if peeked == 0 || first[0] != 22 {
-                return Ok((Either::Right(stream), Marked { inner: service, encrypted: false }));
+                return Ok((Either::Right(stream), marked(false)));
             }
             let stream = tokio::time::timeout(HANDSHAKE, TlsAcceptor::from(config).accept(stream))
                 .await
                 .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
-            Ok((Either::Left(stream), Marked { inner: service, encrypted: true }))
+            Ok((Either::Left(stream), marked(true)))
         })
     }
 }
@@ -316,6 +376,7 @@ impl<S: Send + 'static> Accept<TcpStream, S> for Acceptor {
 pub struct Marked<S> {
     inner: S,
     encrypted: bool,
+    _open: Arc<Open>,
 }
 
 impl<S: Service<Request<B>>, B> Service<Request<B>> for Marked<S> {
@@ -337,6 +398,23 @@ impl<S: Service<Request<B>>, B> Service<Request<B>> for Marked<S> {
 mod tests {
     use super::*;
     use rcgen::PublicKeyData;
+
+    #[test]
+    fn nobody_takes_all_connections() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let acceptor = Acceptor::new(None, vec![ip("10.0.0.1")]);
+        let mut greedy: Vec<_> = std::iter::from_fn(|| acceptor.open(ip("192.0.2.1"), 8)).collect();
+        assert_eq!(greedy.len(), 6);
+        let other = acceptor.open(ip("192.0.2.2"), 8).expect("room for others");
+        assert!(acceptor.open(ip("192.0.2.1"), 8).is_none());
+        greedy.pop();
+        assert!(acceptor.open(ip("192.0.2.1"), 8).is_some(), "it has closed one");
+        drop((greedy, other));
+        assert!(acceptor.open.lock().unwrap().is_empty());
+        let behind: Vec<_> = std::iter::from_fn(|| acceptor.open(ip("10.0.0.1"), 8)).collect();
+        assert_eq!(behind.len(), 8, "everybody comes from the proxy");
+        assert!(acceptor.open(ip("192.0.2.1"), 8).is_none());
+    }
 
     #[test]
     fn renewals_keep_the_key() {

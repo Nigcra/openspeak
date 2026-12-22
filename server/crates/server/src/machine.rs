@@ -1,5 +1,6 @@
 //! How busy the server's process and its machine are: processor, memory and network.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use sysinfo::{
@@ -33,6 +34,10 @@ pub struct Machine {
 struct Inner {
     system: Option<System>,
     networks: Option<Networks>,
+    /// Bytes received and sent of each adapter at the last reading, and of all together. An adapter
+    /// that goes away, such as that of a VPN, takes nothing back.
+    adapters: HashMap<std::ffi::OsString, (u64, u64)>,
+    network: (u64, u64),
     pid: Option<Pid>,
     machine_cpu: Option<f64>,
     cpu_reads: u32,
@@ -47,7 +52,15 @@ impl Machine {
             .inspect_err(|e| tracing::warn!("cannot measure the network: {e}"))
             .ok();
         let pid = get_current_pid().ok();
-        let inner = Inner { system, networks, pid, machine_cpu: None, cpu_reads: 0 };
+        let inner = Inner {
+            system,
+            networks,
+            adapters: HashMap::new(),
+            network: (0, 0),
+            pid,
+            machine_cpu: None,
+            cpu_reads: 0,
+        };
         Self { inner: Mutex::new(inner) }
     }
 
@@ -85,21 +98,49 @@ impl Machine {
         reading.machine_cpu = inner.machine_cpu;
         if let Some(networks) = &mut inner.networks {
             networks.refresh(true);
-            for (_, data) in networks.iter().filter(|(name, _)| counted(&name.to_string_lossy())) {
-                reading.network_received += data.total_received();
-                reading.network_sent += data.total_transmitted();
+            for (name, data) in networks.iter().filter(|(name, _)| counted(&name.to_string_lossy()))
+            {
+                let now = (data.total_received(), data.total_transmitted());
+                let before = inner.adapters.insert(name.clone(), now).unwrap_or_default();
+                // Less than before means that it has started again from nothing.
+                let more = |now: u64, before: u64| now.checked_sub(before).unwrap_or(now);
+                inner.network.0 += more(now.0, before.0);
+                inner.network.1 += more(now.1, before.1);
             }
         }
+        (reading.network_received, reading.network_sent) = inner.network;
         reading
     }
 }
 
-/// Leaves out the loopback, and the bridges and virtual cables of containers, whose traffic
-/// also passes a real adapter and would be counted twice.
+/// Leaves out the loopback, and bridges, bonds, tunnels, VLANs and the virtual cables of
+/// containers and virtual machines, whose traffic also passes a real adapter and would be
+/// counted twice.
 fn counted(name: &str) -> bool {
-    !["lo", "veth", "docker", "br-", "virbr", "cni", "flannel"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
+    const VIRTUAL: [&str; 17] = [
+        "lo",
+        "veth",
+        "docker",
+        "br-",
+        "virbr",
+        "cni",
+        "flannel",
+        "bond",
+        "team",
+        "vmbr",
+        "fwbr",
+        "fwln",
+        "fwpr",
+        "tun",
+        "tap",
+        "wg",
+        "vEthernet",
+    ];
+    // Linux names a VLAN after its adapter, as eth0.10.
+    let vlan = name
+        .rsplit_once('.')
+        .is_some_and(|(_, id)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+    !vlan && !VIRTUAL.iter().any(|prefix| name.starts_with(prefix))
 }
 
 #[cfg(test)]
@@ -115,6 +156,9 @@ mod tests {
         assert!(!counted("docker0"));
         assert!(!counted("veth12ab"));
         assert!(!counted("br-1f2e"));
+        assert!(!counted("bond0"));
+        assert!(!counted("wg0"));
+        assert!(!counted("eth0.10"));
     }
 
     #[test]

@@ -259,10 +259,20 @@ QString LogFile::path() const { return QDir{folder_}.filePath(QStringLiteral("op
 
 void LogFile::open() {
     file_.close();
-    if (QFileInfo{path()}.size() >= limit_) {
+    next_ = limit_;
+    if (const auto size = QFileInfo{path()}.size(); size >= limit_) {
         const auto old = QDir{folder_}.filePath(QStringLiteral("openspeak.1.log"));
+#ifdef Q_OS_WIN
+        // In one step, and without copying: it fails while another OpenSpeak writes to it.
+        const bool moved = MoveFileExW(QDir::toNativeSeparators(path()).toStdWString().c_str(),
+                                       QDir::toNativeSeparators(old).toStdWString().c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
         QFile::remove(old);
-        QFile::rename(path(), old);
+        const bool moved = QFile::rename(path(), old);
+#endif
+        // Not again with every line.
+        if (!moved)
+            next_ = size + limit_;
     }
     file_.setFileName(path());
     // Unbuffered, so that every line reaches the disk before a crash can take it along.
@@ -286,7 +296,7 @@ void LogFile::write(log::Level level, std::string_view text) {
     if (!file_.isOpen())
         return;
     file_.write(line.data(), static_cast<qint64>(line.size()));
-    if (file_.size() >= limit_)
+    if (file_.size() >= next_)
         open();
 }
 

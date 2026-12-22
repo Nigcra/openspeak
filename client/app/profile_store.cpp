@@ -80,7 +80,7 @@ bool saveProfile(const Profile& profile) {
     return true;
 }
 
-Profile ensureProfile(QWidget* parent) {
+Profile ensureProfile(QWidget* parent, const QString& nickname) {
     if (auto profile = loadProfile())
         return *profile;
     if (!sealedSecret().isEmpty())
@@ -88,14 +88,11 @@ Profile ensureProfile(QWidget* parent) {
                              tr("The profile on this computer cannot be read, for example as it comes from another "
                                 "Windows user. OpenSpeak creates a new one, and servers do not know you by it yet. "
                                 "If you have exported the old one, import it in the settings."));
-    bool ok = false;
-    auto name = QInputDialog::getText(parent, tr("Welcome to OpenSpeak"),
-                                      tr("Which name should others see? You can change it for every server.\n\n"
-                                         "OpenSpeak creates a profile for you on this computer. Servers recognize "
-                                         "you by it, without a password."),
-                                      QLineEdit::Normal, defaultName(), &ok)
-                    .trimmed()
-                    .left(32);
+    else
+        QMessageBox::information(parent, tr("Welcome to OpenSpeak"),
+                                 tr("OpenSpeak creates a profile for you on this computer. Servers recognize "
+                                    "you by it, without a password."));
+    auto name = nickname.trimmed().left(32);
     if (name.isEmpty())
         name = defaultName().isEmpty() ? QStringLiteral("Guest") : defaultName();
     auto profile = Profile::create(name.toStdString());

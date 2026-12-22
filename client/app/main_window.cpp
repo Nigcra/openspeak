@@ -545,7 +545,7 @@ void MainWindow::connectToServer() {
     settings_.save();
     serverPage_->clear();
     if (!profile_)
-        profile_ = ensureProfile(this);
+        profile_ = ensureProfile(this, settings_.nickname);
     const auto* saved = settings_.saved(settings_.server);
     connection_.open(settings_.server, settings_.nickname, connectPage_->password(), *profile_,
                      saved ? saved->channel : std::nullopt);
@@ -830,7 +830,10 @@ void MainWindow::applyDialog(Settings chosen) {
 }
 
 void MainWindow::applySettings(const Settings& settings) {
+    const bool otherCamera = settings.cameraDevice != settings_.cameraDevice;
     settings_ = settings;
+    if (otherCamera && connection_.cameraOn())
+        cameraCapture_.start(settings_.cameraDevice);
     audio_.apply(settings_);
     sounds_.apply(settings_);
     if (applyTheme(settings_.theme, font_, settings_.textPercent))

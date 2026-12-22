@@ -254,6 +254,8 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     keysForm->addRow(tr("Speak with priority"), keyRow(priorityKey_, "priorityKey"));
     keysForm->addRow(tr("Microphone off and on"), keyRow(muteKey_, "muteKey"));
     keysForm->addRow(tr("Sound off and on"), keyRow(deafenKey_, "deafenKey"));
+    keys->setToolTip(tr("They do nothing while a program with administrator rights is in front, as Windows keeps "
+                        "keys from others then."));
     keys->setVisible(KeyWatcher::supported());
 
     auto* sounds = new QGroupBox{tr("Sounds")};
@@ -407,6 +409,11 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
         cameraDevice_->addItem(device.name, device.id);
     if (const int index = cameraDevice_->findData(settings.cameraDevice); index >= 0)
         cameraDevice_->setCurrentIndex(index);
+    else {
+        // Kept, or changing something else would choose another one.
+        cameraDevice_->addItem(tr("Chosen camera (not connected)"), settings.cameraDevice);
+        cameraDevice_->setCurrentIndex(cameraDevice_->count() - 1);
+    }
     connect(cameraDevice_, &QComboBox::currentIndexChanged, this, &SettingsDialog::collect);
     screensForm->addRow(tr("Camera"), cameraDevice_);
     cameraDegrees_ = new QComboBox;

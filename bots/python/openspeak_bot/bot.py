@@ -175,14 +175,16 @@ class Bot:
         elif "://" not in address:
             address = ("wss://" if tls else "ws://") + _with_port(address)
         self.url = address.rstrip("/") + ("" if address.endswith("/ws") else "/ws")
-        host = urlsplit(self.url).hostname or ""
-        if self.url.startswith("ws://") and host not in LOCAL_HOSTS:
+        parts = urlsplit(self.url)  # Whose scheme is in small letters, however it was written.
+        if parts.scheme not in ("ws", "wss"):
+            raise ValueError("an address is host:port, or starts with openspeak:// or wss://")
+        if parts.scheme == "ws" and (parts.hostname or "") not in LOCAL_HOSTS:
             raise ValueError("only this computer can be reached without encryption")
         self.key = key
         self.prefix = prefix
         self.fingerprint = fingerprint
         self._ssl: ssl.SSLContext | None = None
-        if self.url.startswith("wss://"):
+        if parts.scheme == "wss":
             self._ssl = ssl.create_default_context()
             if fingerprint:  # The key counts, compared after the handshake.
                 self._ssl.check_hostname = False
@@ -204,7 +206,7 @@ class Bot:
         self._turn = asyncio.Lock()
         self._welcomed = False
         self._refilled = time.monotonic()
-        self._stopping = False
+        self._stop = asyncio.Event()
 
     # --- What the bot knows -------------------------------------------------------------
 
@@ -336,8 +338,8 @@ class Bot:
     async def start(self) -> None:
         """Like `run`, inside a running event loop."""
         delay = 1.0
-        self._stopping = False
-        while not self._stopping:
+        self._stop.clear()
+        while not self._stop.is_set():
             self._welcomed = False
             try:
                 await self._session()
@@ -348,16 +350,19 @@ class Bot:
             # InvalidHandshake: a proxy in front of the server answers while that starts again.
             except (OSError, ConnectionClosed, InvalidHandshake, asyncio.TimeoutError) as error:
                 log.warning("connection lost: %s", error)
-            if self._stopping:
+            if self._stop.is_set():
                 break
             if self._welcomed:  # However it ended, the server was there.
                 delay = 1.0
             log.info("connecting again in %.0f seconds", delay)
-            await asyncio.sleep(delay)
+            try:
+                await asyncio.wait_for(self._stop.wait(), delay)
+            except asyncio.TimeoutError:
+                pass
             delay = min(delay * 2, 60.0)
 
     async def stop(self) -> None:
-        self._stopping = True
+        self._stop.set()
         self.player.stop()
         if self._connection is not None:
             await self._connection.close()
@@ -380,6 +385,8 @@ class Bot:
                 raise BotError(first["data"]["code"], first["data"].get("message", ""))
             self._welcome(first["data"])
             self._welcomed = True
+            if self._stop.is_set():  # While it was connecting.
+                return
             self._connection = connection
             self._connected.set()
             try:

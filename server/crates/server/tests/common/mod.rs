@@ -53,7 +53,7 @@ pub async fn start_server_config(
         max_users: 8,
         max_screen_kbps: 1000,
         store,
-        trusted_proxy: None,
+        trusted_proxies: vec![],
         files: Some(FileRelay {
             advertised: files.local_addr().unwrap(),
             socket: files,
@@ -75,7 +75,7 @@ pub async fn start_server_config(
         let handle = axum_server::Handle::<SocketAddr>::new();
         let server = axum_server::bind((Ipv4Addr::UNSPECIFIED, 0).into());
         let server = openspeak_server::tls::close_silent(server)
-            .acceptor(openspeak_server::tls::Acceptor { tls })
+            .acceptor(openspeak_server::tls::Acceptor::new(tls, vec![]))
             .handle(handle.clone());
         tokio::spawn(async move { server.serve(app).await.unwrap() });
         let port = handle.listening().await.unwrap().port();

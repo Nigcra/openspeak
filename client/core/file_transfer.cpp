@@ -123,11 +123,26 @@ rtc::IceServer toRtc(const IceServer& server) {
 
 }  // namespace
 
-std::vector<FileTransfer::Item> FileTransfer::listFolder(const std::filesystem::path& folder, std::size_t maxItems) {
+/// Windows takes paths of 260 letters and more only in this form.
+static std::filesystem::path longPath(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto& text = path.native();
+    if (text.starts_with(LR"(\\)") && !text.starts_with(LR"(\\?\)") && !text.starts_with(LR"(\\.\)"))
+        return LR"(\\?\UNC\)" + std::filesystem::path{text}.lexically_normal().make_preferred().native().substr(2);
+    if (path.is_absolute() && path.has_root_name() && !text.starts_with(LR"(\\)")) {
+        auto clean = path.lexically_normal();
+        return LR"(\\?\)" + clean.make_preferred().native();
+    }
+#endif
+    return path;
+}
+
+std::vector<FileTransfer::Item> FileTransfer::listFolder(const std::filesystem::path& chosen, std::size_t maxItems) {
     namespace fs = std::filesystem;
     std::vector<Item> items;
     try {
         // Links are left out: they may lead anywhere, also back into the folder.
+        const auto folder = longPath(chosen);
         for (fs::recursive_directory_iterator it{folder}, end; it != end; ++it) {
             if (it->is_symlink()) {
                 if (it->is_directory())
@@ -138,7 +153,7 @@ std::vector<FileTransfer::Item> FileTransfer::listFolder(const std::filesystem::
                 continue;
             if (items.size() == maxItems)
                 throw std::runtime_error{"the folder has too many files"};
-            items.push_back({utf8(fs::relative(it->path(), folder)), it->path(), it->file_size()});
+            items.push_back({utf8(it->path().lexically_relative(folder)), it->path(), it->file_size()});
         }
     } catch (const fs::filesystem_error& e) {
         throw std::runtime_error{std::string{"the folder cannot be read: "} + e.what()};
@@ -393,7 +408,8 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
         return !out.fail();
     }
 
-    bool create(const std::filesystem::path& file) {
+    bool create(const std::filesystem::path& wanted) {
+        const auto file = longPath(wanted);
         std::error_code ignored;
         if (file.has_parent_path())
             std::filesystem::create_directories(file.parent_path(), ignored);
@@ -440,13 +456,13 @@ struct FileTransfer::Impl : std::enable_shared_from_this<Impl> {
                     left = files.items[current].size;
                     // Its beginning alone would arrive as if it were the whole file.
                     std::error_code unreadable;
-                    const auto now = std::filesystem::file_size(files.items[current].file, unreadable);
+                    const auto now = std::filesystem::file_size(longPath(files.items[current].file), unreadable);
                     if (!unreadable && now != left) {
                         error = "the file has changed since it was offered";
                         break;
                     }
                     if (left > 0) {
-                        in.open(files.items[current].file, std::ios::binary);
+                        in.open(longPath(files.items[current].file), std::ios::binary);
                         if (!in.is_open())
                             break;
                     } else {

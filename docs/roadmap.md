@@ -83,7 +83,7 @@ The order puts technical risk first. Each step should leave something usable.
 - Failed logins, logins and new profiles per address and signaling messages are limited. One
   address can take three quarters of the places, but not the rest.
 - Without a database, channels are fixed at startup, and nothing is stored.
-- Text messages are gone when the program is closed, and there is no way to ignore somebody.
+- Text messages are gone when the program is closed, and there is no way to hide those of somebody.
 - Files can only be sent while sender and receiver are both connected. In a channel, the sender
   uploads the file once for everyone who accepts it. The relay of the server has no limit of its
   own for bandwidth.
@@ -98,5 +98,3 @@ The order puts technical risk first. Each step should leave something usable.
   card yet. It has no global keys for push-to-talk and whispering. Capturing screens has not been tried
   there at all. It notices that somebody is away only by what happens in its own window, not on the
   whole desktop.
-- The device opened by default follows the system, but a device that is unplugged while
-  selected explicitly is not replaced automatically.

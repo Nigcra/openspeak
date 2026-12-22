@@ -10,7 +10,7 @@ long the server needs to pass voice on, the bandwidth for screens and relayed fi
 packets and failed logins. Below that come the processor (the server's share and the whole
 machine's), the memory of the server and of the machine, and the traffic of the network adapters.
 Inside Docker, the network is that of the server's container; elsewhere, everything the machine
-sends and receives, without the loopback and the bridges of containers. The server keeps a sample every ten seconds in memory, for an hour;
+sends and receives, without the loopback, virtual adapters and the bridges of containers. The server keeps a sample every ten seconds in memory, for an hour;
 after a restart it starts again. Every account that can log in to the web interface sees it.
 
 ## With Prometheus and Grafana
@@ -22,7 +22,10 @@ answers on the server's own machine. To read it from elsewhere, start the server
 openspeak-server --metrics-token "$(openssl rand -hex 24)"   # or OPENSPEAK_METRICS_TOKEN
 ```
 
-and let Prometheus send it:
+A proxy on the same machine that does not send `X-Forwarded-For` looks like that machine itself:
+set a token then, or everybody can read them.
+
+Let Prometheus send the token:
 
 ```yaml
 scrape_configs:

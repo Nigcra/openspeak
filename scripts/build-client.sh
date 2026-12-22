@@ -10,10 +10,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # One commit instead of the whole history: the one vcpkg.json asks for.
 export VCPKG_ROOT="$root/.tools/vcpkg"
 baseline=$(sed -n 's/.*"builtin-baseline": "\([0-9a-f]*\)".*/\1/p' "$root/client/vcpkg.json")
-if ! git -C "$VCPKG_ROOT" rev-parse --verify --quiet "$baseline^{commit}" >/dev/null 2>&1; then
+# HEAD only changes once everything is checked out, so an interrupted run is noticed.
+if [ ! -d "$VCPKG_ROOT/.git" ] || [ "$(git -C "$VCPKG_ROOT" rev-parse --verify --quiet HEAD)" != "$baseline" ]; then
     git init --quiet "$VCPKG_ROOT"
     git -C "$VCPKG_ROOT" fetch --quiet --depth 1 https://github.com/microsoft/vcpkg "$baseline"
-    git -C "$VCPKG_ROOT" checkout --quiet --detach FETCH_HEAD
+    git -C "$VCPKG_ROOT" checkout --quiet --force --detach FETCH_HEAD
+    rm -f "$VCPKG_ROOT/vcpkg"  # Every version wants its own program.
 fi
 if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
     "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics

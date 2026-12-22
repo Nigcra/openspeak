@@ -955,6 +955,37 @@ private Q_SLOTS:
         QCOMPARE(aTabs->count(), 1);
     }
 
+    void refusedMessagesComeBack() {
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        auto* input = a.get<MessageInput>("message");
+        QTRY_VERIFY(input->isEnabled());
+        // Ten may follow each other directly.
+        for (int n = 1; n <= 12 && input->text().isEmpty(); ++n) {
+            input->setText(QStringLiteral("number %1").arg(n));
+            QTest::keyClick(input, Qt::Key_Return);
+        }
+        QTRY_COMPARE(input->text(), QStringLiteral("number 12"));
+    }
+
+    void foldedChannelsStayFolded() {
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY(a.item(QStringLiteral("Ben")));
+        auto* tree = a.get<QTreeWidget>("tree");
+        tree->setCurrentItem(a.item(QStringLiteral("Ben")));
+        a.item(QStringLiteral("Lobby"))->setExpanded(false);
+        // Every change makes a new list, with the same entry chosen.
+        Window c;
+        c.login(port_, QStringLiteral("Cleo"));
+        QTRY_VERIFY(a.item(QStringLiteral("Cleo")));
+        QVERIFY(!a.item(QStringLiteral("Lobby"))->isExpanded());
+        QVERIFY(a.item(QStringLiteral("Talk"))->isExpanded());
+    }
+
     void messagesHaveSeveralLines() {
         Window a, b;
         a.login(port_, QStringLiteral("Anna"));
@@ -3918,9 +3949,10 @@ private Q_SLOTS:
                 dialog->accept();
             }
         });
-        ensureProfile(nullptr);
+        const auto profile = ensureProfile(nullptr, QStringLiteral(" Alice "));
         QCoreApplication::removeTranslator(&german);
         QCOMPARE(title, QStringLiteral("Willkommen bei OpenSpeak"));
+        QCOMPARE(profile.name, std::string{"Alice"});  // As typed, without asking again.
     }
 
     void unreadableProfilesAreKept() {

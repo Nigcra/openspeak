@@ -105,7 +105,7 @@ async fn temporary_channels_count_as_changing_the_channel() {
 #[tokio::test]
 async fn one_address_does_not_take_the_last_places() {
     let server = start_server_config(None, None, |c| {
-        c.trusted_proxy = Some([127, 0, 0, 1].into());
+        c.trusted_proxies = vec![[127, 0, 0, 1].into()];
         c.max_users = 12;
     })
     .await;

@@ -100,10 +100,11 @@ struct Args {
     /// The files stay encrypted between the clients. "none" for direct connections only
     #[arg(long, env = "OPENSPEAK_RELAY_PORTS", default_value = "9880-9979", value_parser = parse_ports)]
     relay_ports: Ports,
-    /// IP address of a reverse proxy in front of this server. Its X-Forwarded-For header
-    /// then tells where users come from; without this, banning one guest bans them all
-    #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY")]
-    trusted_proxy: Option<IpAddr>,
+    /// IP address of a reverse proxy in front of this server, or several with commas between.
+    /// Its X-Forwarded-For header then tells where users come from; without this, banning one
+    /// guest bans them all
+    #[arg(long, env = "OPENSPEAK_TRUSTED_PROXY", value_delimiter = ',', value_parser = parse_proxy)]
+    trusted_proxy: Vec<Option<IpAddr>>,
     /// Where a backup is kept every day, which holds all secrets of the server
     /// [default: the folder "backups" next to the SQLite file]
     #[arg(long, env = "OPENSPEAK_BACKUP_FOLDER")]
@@ -158,6 +159,16 @@ enum AccountCommand {
 /// UDP ports as first-last, or none.
 #[derive(Clone)]
 struct Ports(Option<std::ops::RangeInclusive<u16>>);
+
+/// Empty means none, so that compose files can leave it out.
+fn parse_proxy(text: &str) -> Result<Option<IpAddr>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let ip: IpAddr = text.parse().map_err(|_| format!("{text} is no IP address"))?;
+    Ok(Some(ip.to_canonical()))
+}
 
 fn parse_ports(text: &str) -> Result<Ports, String> {
     if text == "none" {
@@ -324,7 +335,8 @@ async fn main() -> anyhow::Result<()> {
     // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
     args.password = args.password.filter(|p| !p.is_empty());
     args.public_hosts.retain(|h| !h.trim().is_empty());
-    let behind_proxy = args.no_tls || args.trusted_proxy.is_some();
+    let trusted_proxies: Vec<IpAddr> = args.trusted_proxy.iter().copied().flatten().collect();
+    let behind_proxy = args.no_tls || !trusted_proxies.is_empty();
     ensure!(
         !args.refuse_old_logins || !behind_proxy || !args.public_hosts.is_empty(),
         "--refuse-old-logins behind a proxy needs --public-host, the name people connect to"
@@ -407,7 +419,7 @@ async fn main() -> anyhow::Result<()> {
         max_users: args.max_users,
         max_screen_kbps: args.max_screen_kbps,
         store,
-        trusted_proxy: args.trusted_proxy,
+        trusted_proxies: trusted_proxies.clone(),
         files,
         metrics_token: args.metrics_token.filter(|t| !t.is_empty()),
         // Also turns NaN into 0.1, which from_secs_f64 would not take.
@@ -460,7 +472,7 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     // Also on this machine alone, as that is where a proxy next to the server connects.
-    if args.no_tls && args.trusted_proxy.is_none() {
+    if args.no_tls && trusted_proxies.is_empty() {
         warn!(
             "--no-tls without --trusted-proxy: behind a proxy, everybody seems to come from its \
              address, so limits for logins and bans do not work; pass the address of the proxy"
@@ -511,7 +523,7 @@ async fn main() -> anyhow::Result<()> {
         info!("link to join: openspeak://{host}:{}#{fingerprint}", args.listen.port());
     }
     close_silent(axum_server::bind(args.listen))
-        .acceptor(Acceptor { tls })
+        .acceptor(Acceptor::new(tls, trusted_proxies))
         .handle(handle)
         .serve(app)
         .await

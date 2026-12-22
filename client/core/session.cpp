@@ -143,7 +143,10 @@ bool allowed(std::string_view url) {
             return false;
         host = host.substr(0, colon);
     }
-    return host == "127.0.0.1" || host == "localhost" || host == "[::1]";
+    // All of 127.x.x.x is this computer, but a name could start like that.
+    const bool loopback = host.starts_with("127.") && std::ranges::count(host, '.') == 3 &&
+                          host.find_first_not_of("0123456789.") == std::string_view::npos;
+    return loopback || host == "localhost" || host == "[::1]";
 }
 
 /// The name in a URL, in lower case as in certificates, without port and brackets.
@@ -178,6 +181,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         wsConfig.connectionTimeout = std::chrono::seconds{10};
         wsConfig.pingInterval = std::chrono::seconds{15};
         wsConfig.maxOutstandingPings = 2;
+        // The welcome names everybody and every channel, which is long on a large server.
+        wsConfig.maxMessageSize = 8 * 1024 * 1024;
         ws = std::make_shared<rtc::WebSocket>(wsConfig);
 
         // The server starts with a challenge, which the hello answers.

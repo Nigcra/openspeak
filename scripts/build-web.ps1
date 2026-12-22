@@ -15,7 +15,7 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 $version = 'v26.15.0'
 $name = "node-$version-win-x64"
 $node = Join-Path $root ".tools\$name"
-if (-not (Test-Path (Join-Path $node 'node.exe'))) {
+if (-not (Test-Path (Join-Path $node 'npm.cmd'))) {
     Write-Host "Downloading Node.js $version"
     $ProgressPreference = 'SilentlyContinue'
     $archive = Join-Path $root ".tools\$name.zip"
@@ -26,8 +26,14 @@ if (-not (Test-Path (Join-Path $node 'node.exe'))) {
         Remove-Item $archive
         throw 'the Node.js download is damaged or not the expected file, try again'
     }
-    Invoke-Checked "$env:SystemRoot\System32\tar.exe" @('-xf', $archive, '-C', (Join-Path $root '.tools'))
-    Remove-Item $archive
+    $unpacked = Join-Path $root ".tools\$name.unpacked"
+    if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
+    New-Item -ItemType Directory $unpacked | Out-Null
+    Invoke-Checked "$env:SystemRoot\System32\tar.exe" @('-xf', $archive, '-C', $unpacked)
+    # Only now, so that an interrupted run leaves nothing that looks complete.
+    if (Test-Path $node) { Remove-Item -Recurse -Force $node }
+    Move-Item (Join-Path $unpacked $name) $node
+    Remove-Item -Recurse -Force $unpacked, $archive
 }
 $env:Path = "$node;$env:Path;" + (Join-Path $env:USERPROFILE '.cargo\bin')
 

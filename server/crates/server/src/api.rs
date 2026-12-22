@@ -29,6 +29,8 @@ use crate::two_factor;
 
 const MAX_AUDIT_ENTRIES: u32 = 200;
 const MAX_BACKUP_BYTES: usize = 256 * 1024 * 1024;
+/// For what somebody without a login may send.
+const MAX_SMALL_BYTES: usize = 16 * 1024;
 
 type Shared = State<Arc<Server>>;
 type Result<T, E = Refusal> = std::result::Result<T, E>;
@@ -36,7 +38,7 @@ type Created = (StatusCode, Json<Value>);
 
 pub fn routes() -> Router<Arc<Server>> {
     Router::new()
-        .route("/login", post(login).delete(logout))
+        .route("/login", post(login).layer(DefaultBodyLimit::max(MAX_SMALL_BYTES)).delete(logout))
         .route("/me", get(me))
         .route("/status", get(status))
         .route("/server", get(server_settings).patch(edit_server))
@@ -63,7 +65,7 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/accounts/{id}/two-factor", delete(reset_two_factor))
         .route("/bots", post(create_bot))
         .route("/bots/{id}/key", post(renew_bot_key))
-        .route("/messages", post(bot_message))
+        .route("/messages", post(bot_message).layer(DefaultBodyLimit::max(MAX_SMALL_BYTES)))
         .route("/groups", get(groups).post(create_group))
         .route("/groups/{id}", patch(rename_group).delete(delete_group))
         .route("/groups/{id}/icon", put(set_group_icon).delete(remove_group_icon))
@@ -348,6 +350,7 @@ fn may_back_up(server: &Server, user: &User) -> Result<()> {
 /// Everything in the database, to download.
 async fn backup(State(server): Shared, user: User) -> Result<Response> {
     may_back_up(&server, &user)?;
+    server.change(Actor::Account(user.0), Change::DownloadBackup {}).await?;
     let backup = server.store()?.backup().await?;
     let name = format!("attachment; filename=\"openspeak-backup-{}.json\"", backup.created_at);
     let mut response = Json(backup).into_response();
@@ -365,7 +368,7 @@ async fn restore(
     // Before the upload is read, which may be large, and the database is saved for it.
     may_back_up(&server, &user)?;
     let Body(backup) = Body::<Backup>::from_request(request, &server).await?;
-    let saved_as = server.restore(Actor::Account(user.0), &backup).await?;
+    let saved_as = server.restore(Actor::Account(user.0), backup).await?;
     Ok(Json(json!({ "saved_as": saved_as })))
 }
 
@@ -668,23 +671,41 @@ struct BotMessage {
     text: String,
 }
 
+/// The key of a bot that is let in, checked before anything it sends is read.
+struct BotKey(String);
+
+impl FromRequestParts<Arc<Server>> for BotKey {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        server: &Arc<Server>,
+    ) -> std::result::Result<Self, Response> {
+        let ClientIp(ip) = ClientIp::from_request_parts(parts, server)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let key = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bot "))
+            .ok_or_else(|| {
+                let message = "send the key as \"Authorization: Bot <key>\"".into();
+                Refusal { code: ErrorCode::NotAuthenticated, message }.into_response()
+            })?;
+        server.check_bot(key, ip).map_err(IntoResponse::into_response)?;
+        Ok(Self(key.to_owned()))
+    }
+}
+
 /// For scripts: a bot writes without being connected. Authorized by its key, not by a login.
 async fn bot_message(
     State(server): Shared,
     ClientIp(ip): ClientIp,
-    parts: Parts,
+    BotKey(key): BotKey,
     Body(body): Body<BotMessage>,
 ) -> Result<StatusCode> {
-    let key = parts
-        .headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bot "))
-        .ok_or(Refusal {
-            code: ErrorCode::NotAuthenticated,
-            message: "send the key as \"Authorization: Bot <key>\"".into(),
-        })?;
-    server.bot_message(key, ip, body.channel_id, body.session_id, &body.text)?;
+    server.bot_message(&key, ip, body.channel_id, body.session_id, &body.text)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

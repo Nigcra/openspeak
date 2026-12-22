@@ -143,7 +143,7 @@ Before a channel is removed, everybody in it is moved.
 `channels` lists only those where the permissions are not the ones in `server`. Clients use it to
 show what is possible; the server checks every request anyway.
 
-User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `away`, `bot`, `silenced` (muted by a moderator), `admin` (has `manage_permissions` server-wide), `badges` [{`name`, `icon`, `admin`}] (their groups that have a picture, which `icon` names as for channels; `admin` if the group allows `manage_permissions`; missing without any). Clients mark administrators with a symbol of their own unless one of the badges has `admin`. The `users` in `welcome`
+User: `session_id`, `nickname`, `account_id` (null without a database), `fingerprint` (of a profile, else null), `channel_id`, `muted`, `deafened`, `sharing`, `camera`, `away`, `bot`, `silenced` (muted by a moderator), `admin` (has `manage_permissions` server-wide), `badges` [{`name`, `icon`, `admin`}] (their groups that have a picture, which `icon` names as for channels; `admin` if the group allows `manage_permissions`; missing without any). Clients mark administrators with a symbol of their own unless one of the badges has `admin`. The `users` in `welcome`
 include the receiver. Changes are sent to everyone, including whoever caused them.
 
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
@@ -154,6 +154,9 @@ the user stays where they are), `kicked`, `banned`,
 `permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on
 their own. Their `message` is the reason given by the moderator and may be empty.
+
+`server_full` also comes when only the last quarter of the places is free, which is for addresses with
+fewer than 5 connections, bots, and accounts with a password.
 
 Whoever logs in while still connected, with the same account (without a database: the same profile)
 and the same nickname, replaces the older connection: the server may not have noticed yet that the line
@@ -260,8 +263,8 @@ or out of the AFK channel if they were there already.
 
 ## Files
 
-Files go directly from one client to another, over a WebRTC data channel that is encrypted from end
-to end (DTLS). The server only introduces the two sides and never stores anything.
+Files go directly from one client to another, over a WebRTC data channel that is encrypted between
+the two (DTLS). The server only introduces the two sides and never stores anything.
 
 1. The sender announces the file with `offer_file`: to its own channel with `channel_id`, or to one
    person with `session_id`. It needs `send_files` in the channel, or server-wide for a person.
