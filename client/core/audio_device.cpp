@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -34,9 +35,9 @@ public:
     explicit Device(const Lost& lost) : lost_{lost} {}
     ~Device() { close(); }
 
+    /// Runs then, but does nothing with the engine until activate().
     void open(ma_context& context, ma_device_type type, const ma_device_id* id,
               AudioEngine& engine) {
-        close();
         const bool capture = type == ma_device_type_capture;
         engine_ = &engine;
         capture_ = capture;
@@ -64,6 +65,9 @@ public:
         }
     }
 
+    void activate() { active_ = true; }
+    bool running() const { return open_ && !stopped_; }
+
     void close() {
         // Stopping on purpose is no loss.
         closing_ = true;
@@ -76,14 +80,20 @@ private:
     static Device& of(ma_device* device) { return *static_cast<Device*>(device->pUserData); }
 
     static void onCapture(ma_device* device, void*, const void* in, ma_uint32 frames) {
-        of(device).engine_->capture({static_cast<const float*>(in), frames});
+        if (of(device).active_)
+            of(device).engine_->capture({static_cast<const float*>(in), frames});
     }
     static void onPlayback(ma_device* device, void* out, const void*, ma_uint32 frames) {
-        of(device).engine_->renderStereo({static_cast<float*>(out), std::size_t{frames} * 2});
+        // Otherwise it stays silent.
+        if (of(device).active_)
+            of(device).engine_->renderStereo({static_cast<float*>(out), std::size_t{frames} * 2});
     }
     static void onNotification(const ma_device_notification* notification) {
         auto& self = of(notification->pDevice);
-        if (notification->type == ma_device_notification_type_stopped && !self.closing_ && self.lost_)
+        if (notification->type != ma_device_notification_type_stopped || self.closing_)
+            return;
+        self.stopped_ = true;
+        if (self.lost_)
             self.lost_(self.capture_);
     }
 
@@ -93,6 +103,8 @@ private:
     bool capture_ = false;
     bool open_ = false;
     std::atomic<bool> closing_ = false;
+    std::atomic<bool> stopped_ = false;
+    std::atomic<bool> active_ = false;
 };
 
 struct Found {
@@ -107,8 +119,8 @@ struct AudioDevices::Impl {
         check(ma_context_init(nullptr, 0, nullptr, &context), "cannot access the sound system");
     }
     ~Impl() {
-        microphone.close();
-        speaker.close();
+        microphone.reset();
+        speaker.reset();
         ma_context_uninit(&context);
     }
 
@@ -128,24 +140,32 @@ struct AudioDevices::Impl {
         return result;
     }
 
-    void use(Device& device, ma_device_type type, std::optional<std::size_t> index) {
-        if (!index) {
-            device.open(context, type, nullptr, engine);
-            return;
+    void use(std::unique_ptr<Device>& device, ma_device_type type, std::optional<std::size_t> index) {
+        // One that stopped by itself is of no use any more, and might be in the way.
+        if (device && !device->running())
+            device.reset();
+        ma_device_id id{};
+        if (index) {
+            const auto found = find(type);
+            if (*index >= found.count)
+                throw std::runtime_error("no such audio device");
+            id = found.infos[*index].id;
         }
-        const auto found = find(type);
-        if (*index >= found.count)
-            throw std::runtime_error("no such audio device");
-        const auto id = found.infos[*index].id;
-        device.open(context, type, &id, engine);
+        auto next = std::make_unique<Device>(lost);
+        next->open(context, type, index ? &id : nullptr, engine);
+        // Only now, so that a device that does not open leaves the one that works. The engine must
+        // not hear from both: closing waits until the old one is done with it.
+        device = nullptr;
+        next->activate();
+        device = std::move(next);
     }
 
     AudioEngine& engine;
     ma_context context{};
     // Before the devices, which refer to it.
     Lost lost;
-    Device microphone{lost};
-    Device speaker{lost};
+    std::unique_ptr<Device> microphone;
+    std::unique_ptr<Device> speaker;
 };
 
 AudioDevices::AudioDevices(AudioEngine& engine) : impl_{std::make_unique<Impl>(engine)} {}
@@ -161,9 +181,11 @@ void AudioDevices::useSpeaker(std::optional<std::size_t> index) {
     impl_->use(impl_->speaker, ma_device_type_playback, index);
 }
 void AudioDevices::stop() {
-    impl_->microphone.close();
-    impl_->speaker.close();
+    impl_->microphone.reset();
+    impl_->speaker.reset();
 }
+bool AudioDevices::microphoneRuns() const { return impl_->microphone && impl_->microphone->running(); }
+bool AudioDevices::speakerRuns() const { return impl_->speaker && impl_->speaker->running(); }
 void AudioDevices::setOnLost(std::function<void(bool microphone)> lost) { impl_->lost = std::move(lost); }
 
 }  // namespace openspeak

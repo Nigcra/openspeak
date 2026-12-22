@@ -92,6 +92,7 @@
 #include "app/settings_dialog.hpp"
 #include "app/sounds.hpp"
 #include "app/share_dialog.hpp"
+#include "app/sound_capture.hpp"
 #include "app/updates.hpp"
 #include "app/video_view.hpp"
 #include "core/audio_engine.hpp"
@@ -1493,6 +1494,112 @@ private Q_SLOTS:
         QVERIFY(shown.contains(QStringLiteral("authority")));
         QCOMPARE(closed.size(), 1);
         QVERIFY(connection.state() == Connection::State::Offline);
+
+        // A link leads elsewhere while the question is open: the answer is not for that server.
+        const ServerAddress elsewhere{QStringLiteral("127.0.0.1:1"), false, {}};
+        bool clicked = false;
+        QTimer::singleShot(0, this, [&] {
+            if (auto* box = w.findChild<QMessageBox*>(QStringLiteral("publicCertificateBox"))) {
+                connection.open(elsewhere, QStringLiteral("Anna"), {}, Profile::create("test"));
+                connection.close();
+                for (auto* button : box->buttons())
+                    if (box->buttonRole(button) == QMessageBox::AcceptRole) {
+                        clicked = true;
+                        button->click();
+                    }
+            }
+        });
+        connection.closeForTest({CloseReason::Untrusted, "certificate_now_public", {}, {}, std::string(43, 'A')});
+        QVERIFY(clicked);
+        QVERIFY(connection.state() == Connection::State::Offline);
+        QVERIFY(trustedCertificate(elsewhere).isEmpty());
+        QVERIFY(trustedCertificate({QStringLiteral("127.0.0.1:%1").arg(port_), false, {}}).isEmpty());
+    }
+
+    void keysOfLinksCountOnceTheyWork() {
+        Window w;
+        auto& connection = w.connection();
+        // Nobody is there, so nothing vouches for the key in the link.
+        const ServerAddress wrong{QStringLiteral("127.0.0.1:1"), true, QString(43, u'C')};
+        w.login(wrong, QStringLiteral("Anna"), {});
+        QTRY_VERIFY_WITH_TIMEOUT(connection.state() == Connection::State::Offline, 15000);
+        QVERIFY(trustedCertificate(wrong).isEmpty());
+    }
+
+    void brokenEncryptionIsTriedAgain() {
+        Window w;
+        w.login(port_, QStringLiteral("Anna"));
+        auto& connection = w.connection();
+        QTRY_COMPARE_WITH_TIMEOUT(connection.state(), Connection::State::Online, 10000);
+        // The line broke in the middle of setting up the encryption.
+        connection.closeForTest({CloseReason::Untrusted, {}, "TLS connection failed", {}, {}});
+        QCOMPARE(connection.state(), Connection::State::Reconnecting);
+        QTRY_COMPARE_WITH_TIMEOUT(connection.state(), Connection::State::Online, 15000);
+        // Another key is another matter.
+        connection.closeForTest({CloseReason::Untrusted, "certificate_changed", {}, {}, {}});
+        QCOMPARE(connection.state(), Connection::State::Offline);
+    }
+
+    void volumesBelongToThePersonNotTheName() {
+        Window w;
+        auto& connection = w.connection();
+        User anna;
+        anna.nickname = "Anna";
+        anna.fingerprint = "AAAA-1111";
+        anna.accountId = 1;
+        auto impostor = anna;
+        impostor.fingerprint = "BBBB-2222";
+        impostor.accountId = 2;
+        connection.setVolumeOf(anna, 30);
+        connection.setScreenVolumeOf(anna, 40, true);
+        QCOMPARE(connection.volumeOf(impostor), 100);
+        QCOMPARE(connection.screenVolumeOf(impostor), 100);
+        QVERIFY(!connection.screenMutedOf(impostor));
+        anna.nickname = "Anna 2";
+        QCOMPARE(connection.volumeOf(anna), 30);
+        QCOMPARE(connection.screenVolumeOf(anna), 40);
+        QVERIFY(connection.screenMutedOf(anna));
+
+        // Without a database the keys are others after each restart, so there the name counts.
+        User ben;
+        ben.nickname = "Ben";
+        ben.fingerprint = "CCCC-3333";
+        connection.setVolumeOf(ben, 60);
+        connection.setScreenVolumeOf(ben, 70, false);
+        ben.fingerprint = "DDDD-4444";
+        QCOMPARE(connection.volumeOf(ben), 60);
+        QCOMPARE(connection.screenVolumeOf(ben), 70);
+    }
+
+    void silentCamerasAreReported() {
+        qputenv("OPENSPEAK_TEST_CAMERA", "silent");
+        struct Reset {
+            ~Reset() { qunsetenv("OPENSPEAK_TEST_CAMERA"); }
+        } reset;
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        a.cameraCapture().setPatience(300);
+        QSignalSpy failed{&a.cameraCapture(), &CameraCapture::failed};
+        a.get<QPushButton>("camera")->click();
+        QVERIFY(a.connection().cameraOn());
+        QTRY_COMPARE(failed.size(), 1);
+        QVERIFY(!a.connection().cameraOn());
+        QVERIFY(!a.cameraCapture().running());
+    }
+
+    void closedWindowsGiveNoSound() {
+#ifdef Q_OS_WIN
+        // Recording the own program would send the voices of the others back to them.
+        ScreenSound sound;
+        SoundCapture capture{sound};
+        QSignalSpy failed{&capture, &SoundCapture::failed};
+        ScreenCapture::Source source;
+        source.window = reinterpret_cast<HWND>(std::intptr_t{0x7ffffff0});
+        capture.start(source);
+        QVERIFY(!capture.running());
+        QTRY_COMPARE(failed.size(), 1);
+#endif
     }
 
     void updatesAreOffered() {

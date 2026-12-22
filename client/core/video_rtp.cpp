@@ -40,6 +40,8 @@ constexpr std::uint8_t kStartCode[] = {0, 0, 0, 1};
 /// With the headers of all layers this fits into what every network transports.
 constexpr std::size_t kMaxPart = 1150;
 constexpr std::size_t kHistory = 2048;
+/// Packets to send before working out how many of them got lost.
+constexpr std::size_t kEnoughSent = 30;
 
 // Feedback messages of RFC 3550 and RFC 4585.
 constexpr unsigned kSenderReport = 200, kReceiverReport = 201, kTransportFeedback = 205,
@@ -161,7 +163,7 @@ bool readH264(const RtpPacket& packet, std::uint8_t& flags, std::vector<std::uin
     return true;
 }
 
-VideoPacketizer::VideoPacketizer(std::uint32_t ssrc) : ssrc_{ssrc}, history_(kHistory) {
+VideoPacketizer::VideoPacketizer(std::uint32_t ssrc) : ssrc_{ssrc}, history_(kHistory), asked_(kHistory) {
     std::random_device random;
     sequence_ = static_cast<std::uint16_t>(random() & 0x7fff);
 }
@@ -179,11 +181,13 @@ std::vector<Packet> VideoPacketizer::split(const EncodedFrame& frame) {
         packet.marker = i + 1 == parts.size();
         packets.push_back(serializeRtp(packet));
         history_[packet.sequence % kHistory] = packets.back();
+        asked_[packet.sequence % kHistory] = false;
+        ++sentSince_;
     }
     return packets;
 }
 
-VideoPacketizer::Feedback VideoPacketizer::feedback(std::span<const std::byte> control) const {
+VideoPacketizer::Feedback VideoPacketizer::feedback(std::span<const std::byte> control) {
     Feedback result;
     // Several messages may share one packet.
     while (control.size() >= 8) {
@@ -213,10 +217,21 @@ VideoPacketizer::Feedback VideoPacketizer::feedback(std::span<const std::byte> c
             for (unsigned i = 0; i <= 16; ++i) {
                 const auto wanted = (first + i) & 0xffff;
                 const auto& packet = history_[wanted % kHistory];
-                if ((bits >> i & 1) && !packet.empty() && read(packet, 2, 2) == wanted)
+                if ((bits >> i & 1) && !packet.empty() && read(packet, 2, 2) == wanted) {
                     result.missing.push_back(packet);
+                    if (!asked_[wanted % kHistory]) {
+                        asked_[wanted % kHistory] = true;
+                        ++askedSince_;
+                    }
+                }
             }
         }
+    }
+    // Of a few packets, a single one would be a large share.
+    if (result.loss && sentSince_ >= kEnoughSent) {
+        const auto asked = static_cast<double>(askedSince_) / static_cast<double>(sentSince_);
+        result.loss = std::clamp(asked, *result.loss, 1.0);
+        sentSince_ = askedSince_ = 0;
     }
     return result;
 }

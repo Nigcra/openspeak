@@ -196,7 +196,13 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     connect(&updates_, &Updates::available, this, [](const Release& release) {
         log::info("OpenSpeak " + release.version.toStdString() + " is available");
     });
-    away_.setBusy([this] { return audio_.engine().transmitting() || looksOn(); });
+    away_.setBusy([this] {
+        // Whoever always sends is only speaking while there is something to hear.
+        const auto& engine = audio_.engine();
+        const bool speaks = engine.transmitting() && (settings_.gate.mode != TransmitMode::Continuous ||
+                                                      engine.microphoneDb() >= settings_.gate.thresholdDb);
+        return speaks || looksOn();
+    });
     connect(&away_, &AwayDetector::changed, this, [this](bool away) {
         connection_.setAway(away);
         if (connection_.state() == Connection::State::Online)
@@ -440,7 +446,7 @@ bool MainWindow::askToTrustLink(const ServerAddress& address) {
     return true;
 }
 
-void MainWindow::askToTrust(const QString& fingerprint) {
+void MainWindow::askToTrust(const ServerAddress& server, const QString& fingerprint) {
     // Groups of four letters are easier to compare.
     QString grouped;
     for (qsizetype i = 0; i < fingerprint.size(); i += 4)
@@ -449,7 +455,7 @@ void MainWindow::askToTrust(const QString& fingerprint) {
                     tr("This is the first connection to %1. It encrypts with a certificate it made "
                        "for itself. To be sure it is the right server, compare this key with the one "
                        "on the overview page of its web interface or in its log:")
-                        .arg(settings_.server.host),
+                        .arg(server.host),
                     QMessageBox::NoButton, this};
     box.setTextFormat(Qt::PlainText);
     box.setInformativeText(grouped);
@@ -459,17 +465,17 @@ void MainWindow::askToTrust(const QString& fingerprint) {
     box.exec();
     if (box.clickedButton() == trust) {
         connectPage_->showError({});
-        connection_.trustAndRetry(fingerprint);
+        connection_.trustAndRetry(server, fingerprint);
     }
 }
 
-void MainWindow::askAboutPublicCertificate() {
+void MainWindow::askAboutPublicCertificate(const ServerAddress& server) {
     QMessageBox box{QMessageBox::Warning, tr("Another certificate"),
                     tr("So far you trusted the key of the certificate %1 made for itself. Now it has a "
                        "certificate that an authority signed for this address, with another key. That is right if "
                        "whoever runs the server set it up. It may also be somebody trying to listen in. Trust it "
                        "only if whoever runs the server told you so.")
-                        .arg(settings_.server.host),
+                        .arg(server.host),
                     QMessageBox::NoButton, this};
     box.setObjectName("publicCertificateBox");
     box.setTextFormat(Qt::PlainText);
@@ -478,17 +484,17 @@ void MainWindow::askAboutPublicCertificate() {
     box.exec();
     if (box.clickedButton() == trust) {
         connectPage_->showError({});
-        connection_.trustAndRetry(QString::fromLatin1(kPublicCertificate));
+        connection_.trustAndRetry(server, QString::fromLatin1(kPublicCertificate));
     }
 }
 
-void MainWindow::askAboutKnownServer(const QString& serverId, const QStringList& hosts) {
+void MainWindow::askAboutKnownServer(const ServerAddress& server, const QString& serverId, const QStringList& hosts) {
     QMessageBox box{QMessageBox::Warning, tr("Is this the same server?"),
                     tr("%1 says it is a server that you know from another address: %2. That is right if the "
                        "same server can be reached in both ways. If not, it is trying to log in to the other "
                        "server as you, with all your rights there. Connect only if whoever runs the server "
                        "told you about this address.")
-                        .arg(settings_.server.host, hosts.join(QStringLiteral(", "))),
+                        .arg(server.host, hosts.join(QStringLiteral(", "))),
                     QMessageBox::NoButton, this};
     box.setObjectName("knownServerBox");
     box.setTextFormat(Qt::PlainText);
@@ -497,7 +503,7 @@ void MainWindow::askAboutKnownServer(const QString& serverId, const QStringList&
     box.exec();
     if (box.clickedButton() == accept) {
         connectPage_->showError({});
-        connection_.acceptServerAndRetry(serverId);
+        connection_.acceptServerAndRetry(server, serverId);
     }
 }
 

@@ -63,6 +63,7 @@ enable_testing()
 find_package(doctest CONFIG REQUIRED)
 add_executable(openspeak-tests
     tests/audio_engine_test.cpp
+    tests/device_retry_test.cpp
     tests/file_transfer_test.cpp
     tests/jitter_buffer_test.cpp
     tests/main.cpp

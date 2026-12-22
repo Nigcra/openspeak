@@ -78,10 +78,18 @@ public:
               const Profile& profile, std::optional<std::uint32_t> channel = std::nullopt);
     void close();
     /// After certificateUnknown(): trusts the certificate with this key from now on, and connects
-    /// again as before.
-    void trustAndRetry(const QString& fingerprint);
+    /// again as before. Does nothing if `server` is not the one of the last attempt any more, as a
+    /// link may have led elsewhere while the user was asked.
+    void trustAndRetry(const ServerAddress& server, const QString& fingerprint);
     /// After serverKnownElsewhere(): takes the server for that one from now on, and connects again.
-    void acceptServerAndRetry(const QString& serverId);
+    /// With the same limit.
+    void acceptServerAndRetry(const ServerAddress& server, const QString& serverId);
+
+    /// How loud somebody is for this user.
+    struct Volume {
+        int percent = 100;
+        bool muted = false;
+    };
 
     State state() const { return state_; }
     bool voiceReady() const { return voiceReady_; }
@@ -262,13 +270,13 @@ Q_SIGNALS:
     void updateNeeded(const QString& version);
     /// The server's certificate is not trusted yet; closed() comes first. The user may compare
     /// `fingerprint` with what the server shows, and trust it with trustAndRetry().
-    void certificateUnknown(const QString& fingerprint);
+    void certificateUnknown(const ServerAddress& server, const QString& fingerprint);
     /// Instead of the key we trust, the server has a certificate of an authority; closed() comes
     /// first. trustAndRetry() with kPublicCertificate accepts it.
-    void certificateNowPublic();
+    void certificateNowPublic(const ServerAddress& server);
     /// The server says it is one we know, but from other places than this one; closed() comes
     /// first. If the user knows better, acceptServerAndRetry() goes on.
-    void serverKnownElsewhere(const QString& serverId, const QStringList& hosts);
+    void serverKnownElsewhere(const ServerAddress& server, const QString& serverId, const QStringList& hosts);
 
 private:
     struct Listener;
@@ -276,6 +284,7 @@ private:
     void start();
     void stop();
     void retry();
+    bool mayRetry(const ServerAddress& server) const;
     void setState(State state);
     void sendState();
     void sendWhisper();
@@ -314,11 +323,7 @@ private:
     bool muted_ = false;
     bool deafened_ = false;
     bool away_ = false;
-    struct Volume {
-        int percent = 100;
-        bool muted = false;
-    };
-    /// Read from the settings once, by userVolumeKey().
+    /// Read from the settings once, by the key of the profile or the name.
     mutable QHash<QString, Volume> volumes_;
     const Volume& volume(const User& user) const;
     void storeVolume(const User& user, const Volume& volume);

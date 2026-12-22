@@ -441,6 +441,43 @@ TEST_CASE("a key frame is requested when nothing else helps") {
     CHECK(push(sender.split(made(10, true, 8))[0], 2800).frames.size() == 1);
 }
 
+TEST_CASE("packets the server had to ask for count as lost") {
+    // The report of a server that got everything in the end, and its question for one packet.
+    const auto report = [] {
+        Packet p(32);
+        p[0] = std::byte{0x81}, p[1] = std::byte{201}, p[3] = std::byte{7}, p[11] = std::byte{42};
+        return p;
+    }();
+    const auto question = [](const Packet& lost) {
+        Packet p(16);
+        p[0] = std::byte{0x81}, p[1] = std::byte{205}, p[3] = std::byte{3}, p[11] = std::byte{42};
+        p[12] = lost[2], p[13] = lost[3];
+        return p;
+    };
+    VideoPacketizer sender{42};
+    std::vector<Packet> sent;
+    const auto send = [&](int packets) {
+        sent.clear();
+        for (int i = 0; i < packets; ++i)
+            sent.push_back(sender.split(made(10, false, 1))[0]);
+    };
+    send(100);
+    // Asking twice for the same does not make it two.
+    for (std::size_t i = 0; i < 20; ++i)
+        for (int again = 0; again < 2; ++again)
+            CHECK(sender.feedback(question(sent[i])).missing.size() == 1);
+    CHECK(sender.feedback(report).loss == doctest::Approx(0.2));
+    // Each only once, also over a long time.
+    send(5000);
+    CHECK(sender.feedback(report).loss == 0.0);
+    // One of a few says little.
+    send(5);
+    sender.feedback(question(sent[0]));
+    CHECK(sender.feedback(report).loss == 0.0);
+    send(45);
+    CHECK(sender.feedback(report).loss == doctest::Approx(0.02));
+}
+
 TEST_CASE("packets that are sent again are recognized, and garbage is harmless") {
     VideoPacketizer sender{42};
     VideoAssembler receiver;

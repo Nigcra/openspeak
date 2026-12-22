@@ -235,16 +235,15 @@ void Connection::open(const ServerAddress& server, const QString& nickname,
                       std::optional<std::uint32_t> channel) {
     stop();
     address_ = server;
-    // A link brings the key of the certificate the server made for itself, which counts for a
-    // server not met before. Another than the one trusted must have been confirmed, see
-    // MainWindow::askToTrustLink().
-    if (trustedCertificate(server).isEmpty())
-        trustCertificate(server, server.fingerprint);
     config_.url = server.url().toStdString();
     config_.nickname = nickname.trimmed().toStdString();
     config_.password = password.toStdString();
     config_.profile = profile;
-    config_.trustedKey = trustedCertificate(server).toStdString();
+    // A link brings the key of the certificate the server made for itself, which counts for a
+    // server not met before, and is remembered once it got us in: see onWelcome(). Another than the
+    // one trusted must have been confirmed, see MainWindow::askToTrustLink().
+    const auto known = trustedCertificate(server);
+    config_.trustedKey = (known.isEmpty() ? server.fingerprint : known).toStdString();
     wantedChannel_ = channel;
     chosenChannel_.reset();
     attempts_ = 0;
@@ -258,8 +257,12 @@ void Connection::open(const ServerAddress& server, const QString& nickname,
     start();
 }
 
-void Connection::trustAndRetry(const QString& fingerprint) {
-    if (state_ != State::Offline || config_.url.empty())
+bool Connection::mayRetry(const ServerAddress& server) const {
+    return state_ == State::Offline && !config_.url.empty() && server.sameServer(address_);
+}
+
+void Connection::trustAndRetry(const ServerAddress& server, const QString& fingerprint) {
+    if (!mayRetry(server))
         return;
     trustCertificate(address_, fingerprint);
     config_.trustedKey = fingerprint.toStdString();
@@ -267,8 +270,8 @@ void Connection::trustAndRetry(const QString& fingerprint) {
     retry();
 }
 
-void Connection::acceptServerAndRetry(const QString& serverId) {
-    if (state_ != State::Offline || config_.url.empty())
+void Connection::acceptServerAndRetry(const ServerAddress& server, const QString& serverId) {
+    if (!mayRetry(server))
         return;
     rememberServer(serverId.toStdString(), {config_.url});
     log::warning("taking " + config_.url + " for the known server " + serverId.toStdString() + " from now on");
@@ -1149,30 +1152,49 @@ void Connection::setAway(bool away) {
 }
 
 namespace {
-/// The key of a profile stays the same when somebody changes their nickname. Accounts with a
-/// password and bots have none, and servers without a database derive other keys after each
-/// restart: so the nickname is kept as well.
-QString userVolumeKey(const User& user) {
-    return user.fingerprint.empty() ? QString{}
-                                    : QStringLiteral("userVolumes/key-") + QString::fromStdString(user.fingerprint);
+/// Where to find what was set for somebody. The key of a profile stays the same when they change
+/// their nickname, and tells them apart from others with that name.
+QString volumeKey(const User& user) {
+    return user.fingerprint.empty() ? QString{} : QStringLiteral("/key-") + QString::fromStdString(user.fingerprint);
 }
 
-QString userVolumeName(const User& user) {
-    return QStringLiteral("userVolumes/name-") + QString::fromStdString(user.nickname).toUtf8().toHex();
+/// Accounts with a password and bots have no key, and servers without a database derive other keys
+/// after each restart. Only there the nickname counts; empty otherwise.
+QString volumeName(const User& user) {
+    if (!user.fingerprint.empty() && user.accountId)
+        return {};
+    return QStringLiteral("/name-") + QString::fromStdString(user.nickname).toUtf8().toHex();
 }
+
+Connection::Volume readVolume(const QString& group, const User& user) {
+    const QSettings settings;
+    for (const auto& id : {volumeKey(user), volumeName(user)})
+        if (!id.isEmpty() && settings.contains(group + id + QStringLiteral("/percent")))
+            return {settings.value(group + id + QStringLiteral("/percent"), 100).toInt(),
+                    settings.value(group + id + QStringLiteral("/muted"), false).toBool()};
+    return {};
+}
+
+void writeVolume(const QString& group, const User& user, const Connection::Volume& v) {
+    QSettings settings;
+    for (const auto& id : {volumeKey(user), volumeName(user)}) {
+        if (id.isEmpty())
+            continue;
+        settings.setValue(group + id + QStringLiteral("/percent"), v.percent);
+        settings.setValue(group + id + QStringLiteral("/muted"), v.muted);
+    }
+}
+
+const auto kUserVolumes = QStringLiteral("userVolumes");
+const auto kScreenVolumes = QStringLiteral("screenVolumes");
 }  // namespace
 
 const Connection::Volume& Connection::volume(const User& user) const {
-    const auto key = userVolumeKey(user);
-    const auto name = userVolumeName(user);
-    const auto& cacheKey = key.isEmpty() ? name : key;
+    const auto key = volumeKey(user);
+    const auto cacheKey = key.isEmpty() ? volumeName(user) : key;
     if (const auto it = volumes_.constFind(cacheKey); it != volumes_.cend())
         return *it;
-    const QSettings settings;
-    const auto& stored =
-        !key.isEmpty() && settings.contains(key + QStringLiteral("/percent")) ? key : name;
-    return *volumes_.insert(cacheKey, {settings.value(stored + QStringLiteral("/percent"), 100).toInt(),
-                                       settings.value(stored + QStringLiteral("/muted"), false).toBool()});
+    return *volumes_.insert(cacheKey, readVolume(kUserVolumes, user));
 }
 
 int Connection::volumeOf(const User& user) const { return volume(user).percent; }
@@ -1180,16 +1202,10 @@ int Connection::volumeOf(const User& user) const { return volume(user).percent; 
 bool Connection::mutedForMe(const User& user) const { return volume(user).muted; }
 
 void Connection::storeVolume(const User& user, const Volume& v) {
-    const auto key = userVolumeKey(user);
-    const auto name = userVolumeName(user);
+    const auto key = volumeKey(user);
+    const auto name = volumeName(user);
     volumes_[key.isEmpty() ? name : key] = v;
-    QSettings settings;
-    for (const auto& group : {key, name}) {
-        if (group.isEmpty())
-            continue;
-        settings.setValue(group + QStringLiteral("/percent"), v.percent);
-        settings.setValue(group + QStringLiteral("/muted"), v.muted);
-    }
+    writeVolume(kUserVolumes, user, v);
     // Others with the name may have been read before.
     if (!key.isEmpty())
         volumes_.remove(name);
@@ -1213,24 +1229,12 @@ void Connection::applyVolume(const User& user) {
     audio_.engine().setUserVolume(user.sessionId, v.muted ? 0.0f : static_cast<float>(v.percent) / 100);
 }
 
-namespace {
-QString screenVolumeKey(const User& user) {
-    return QStringLiteral("screenVolumes/") + QString::fromStdString(user.nickname).toUtf8().toHex();
-}
-}  // namespace
+int Connection::screenVolumeOf(const User& user) const { return readVolume(kScreenVolumes, user).percent; }
 
-int Connection::screenVolumeOf(const User& user) const {
-    return QSettings{}.value(screenVolumeKey(user) + QStringLiteral("/percent"), 100).toInt();
-}
-
-bool Connection::screenMutedOf(const User& user) const {
-    return QSettings{}.value(screenVolumeKey(user) + QStringLiteral("/muted"), false).toBool();
-}
+bool Connection::screenMutedOf(const User& user) const { return readVolume(kScreenVolumes, user).muted; }
 
 void Connection::setScreenVolumeOf(const User& user, int percent, bool muted) {
-    QSettings settings;
-    settings.setValue(screenVolumeKey(user) + QStringLiteral("/percent"), percent);
-    settings.setValue(screenVolumeKey(user) + QStringLiteral("/muted"), muted);
+    writeVolume(kScreenVolumes, user, {percent, muted});
     applyScreenVolume(user);
 }
 
@@ -1368,8 +1372,9 @@ void Connection::onClosed(const Closed& closed) {
     constexpr std::array kDelaysMs{1000, 2000, 5000, 10000, 30000};
     voiceReady_ = false;
     // While reconnecting, the server may still consider the old connection alive and the
-    // nickname taken, or not be fully up yet. Every other refusal is final.
-    const bool temporary = closed.reason != CloseReason::Untrusted &&
+    // nickname taken, or not be fully up yet. Every other refusal is final. Without a code, the
+    // encrypted connection broke off while it was being set up, which says nothing about trust.
+    const bool temporary = (closed.reason != CloseReason::Untrusted || closed.code.empty()) &&
                            closed.reason != CloseReason::ProtocolMismatch &&
                            (closed.reason != CloseReason::Refused ||
                             closed.code == "nickname_in_use" || closed.code == "server_full" ||
@@ -1389,20 +1394,22 @@ void Connection::onClosed(const Closed& closed) {
         return;
     }
     const auto reason = explain(closed);
+    // A copy, as the questions stay open while a link may lead elsewhere.
+    const auto server = address_;
     stop();
     setState(State::Offline);
     Q_EMIT this->closed(reason);
     if (closed.reason == CloseReason::Untrusted && closed.code == "unknown_certificate" &&
         !closed.fingerprint.empty())
-        Q_EMIT certificateUnknown(QString::fromStdString(closed.fingerprint));
+        Q_EMIT certificateUnknown(server, QString::fromStdString(closed.fingerprint));
     if (closed.reason == CloseReason::Untrusted && closed.code == "certificate_now_public")
-        Q_EMIT certificateNowPublic();
+        Q_EMIT certificateNowPublic(server);
     if (closed.reason == CloseReason::Untrusted && closed.code == "server_elsewhere") {
         QStringList hosts;
         for (const auto& place : config_.knownServers[closed.serverId])
             if (const QUrl url{QString::fromStdString(place)}; !url.host().isEmpty())
                 hosts << url.authority();
-        Q_EMIT serverKnownElsewhere(QString::fromStdString(closed.serverId), hosts);
+        Q_EMIT serverKnownElsewhere(server, QString::fromStdString(closed.serverId), hosts);
     }
     const auto client = QString::fromStdString(closed.client);
     if (isNewer(client, QStringLiteral(OPENSPEAK_VERSION)))

@@ -14,7 +14,13 @@
 namespace openspeak::app {
 namespace {
 
-bool testCamera() { return qEnvironmentVariable("OPENSPEAK_TEST_CAMERA") == QStringLiteral("1"); }
+bool silentCamera() { return qEnvironmentVariable("OPENSPEAK_TEST_CAMERA") == QStringLiteral("silent"); }
+bool testCamera() {
+    return qEnvironmentVariable("OPENSPEAK_TEST_CAMERA") == QStringLiteral("1") || silentCamera();
+}
+
+/// Some cameras need more than five seconds to wake up.
+constexpr int kPatienceMs = 12000;
 
 /// Pictures of the own camera shown in the window; more would only cost time.
 constexpr int kPreviewMs = 100;
@@ -39,6 +45,14 @@ std::vector<CameraCapture::Device> CameraCapture::devices() {
 CameraCapture::CameraCapture(ScreenEngine& engine, QObject* parent) : QObject{parent}, engine_{engine} {
     test_.setInterval(1000 / 15);
     connect(&test_, &QTimer::timeout, this, &CameraCapture::testPicture);
+    // Some broken cameras, and some that another program uses, start without an error and then
+    // deliver nothing.
+    patience_.setSingleShot(true);
+    patience_.setInterval(kPatienceMs);
+    connect(&patience_, &QTimer::timeout, this, [this] {
+        log::warning("camera: no picture has come");
+        fail(run_, tr("The camera delivers no picture. Another program may be using it."));
+    });
 }
 
 CameraCapture::~CameraCapture() { stop(); }
@@ -52,7 +66,9 @@ void CameraCapture::start(const QString& id) {
     const auto chosen = wanted != all.end() ? wanted->id : all.empty() ? QString{} : all.front().id;
     if (chosen == QLatin1StringView{kTestDevice}) {
         log::info("camera: showing the test picture");
-        test_.start();
+        patience_.start();
+        if (!silentCamera())
+            test_.start();
         return;
     }
     QCameraDevice device;
@@ -90,6 +106,7 @@ void CameraCapture::start(const QString& id) {
         QMetaObject::invokeMethod(this, [this, reason, run = run_] { fail(run, reason); }, Qt::QueuedConnection);
     });
     log::info("camera: starting " + device.description().toStdString());
+    patience_.start();
     camera_->start();
 }
 
@@ -104,6 +121,7 @@ void CameraCapture::stop() {
     ++run_;
     running_ = false;
     test_.stop();
+    patience_.stop();
     if (camera_)
         camera_->stop();
     if (sink_)
@@ -128,6 +146,8 @@ QImage CameraCapture::turned(const QImage& picture) const {
 }
 
 void CameraCapture::onFrame(const QVideoFrame& frame) {
+    if (frame.isValid())
+        patience_.stop();
     const bool previewDue = !previewClock_.isValid() || previewClock_.hasExpired(kPreviewMs);
     // Turning it into a picture costs time, which is only spent when somebody needs it.
     if (!running_ || !frame.isValid() || (!engine_.wanted() && !previewDue))
@@ -138,6 +158,7 @@ void CameraCapture::onFrame(const QVideoFrame& frame) {
 void CameraCapture::deliver(const QImage& original) {
     if (original.isNull())
         return;
+    patience_.stop();
     const auto picture = turned(original);
     // BGRA in memory, as the engine wants it.
     const auto bgra = picture.format() == QImage::Format_RGB32 || picture.format() == QImage::Format_ARGB32

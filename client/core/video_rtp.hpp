@@ -27,15 +27,19 @@ public:
     struct Feedback {
         bool keyframeWanted = false;
         std::vector<Packet> missing;  ///< To be sent again.
-        std::optional<double> loss;   ///< Share of packets lost recently, 0 to 1.
+        /// Share of packets lost recently, 0 to 1. What the server reports leaves out those that
+        /// arrived when sent again, so this counts what it had to ask for as well.
+        std::optional<double> loss;
     };
     /// What the server has to say about it (RTCP).
-    Feedback feedback(std::span<const std::byte> control) const;
+    Feedback feedback(std::span<const std::byte> control);
 
 private:
     std::uint32_t ssrc_;
     std::uint16_t sequence_;
     std::vector<Packet> history_;  ///< By sequence number modulo its size.
+    std::vector<bool> asked_;      ///< Whether the packet there was asked for already.
+    std::size_t sentSince_ = 0, askedSince_ = 0;  ///< Since the loss was last worked out.
 };
 
 /// Puts the frames together again and asks for whatever is missing.

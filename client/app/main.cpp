@@ -155,7 +155,20 @@ void receiveLinks(QLocalServer& server, openspeak::app::MainWindow& window) {
 
 }  // namespace
 
+/// Windows 11 makes the timers of a program coarse while its window is covered or minimized. Then
+/// fewer pictures of a shared screen would be sent, just when the game is in front.
+void keepTimersExact() {
+#ifdef Q_OS_WIN
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    // Older versions of Windows do not know it, and do not need it.
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof state);
+#endif
+}
+
 int main(int argc, char** argv) {
+    keepTimersExact();
     QApplication::setOrganizationName(QStringLiteral("OpenSpeak"));
     QApplication::setApplicationName(QStringLiteral("OpenSpeak"));
     applyScale();

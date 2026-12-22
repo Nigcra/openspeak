@@ -18,7 +18,8 @@ class QVideoSink;
 namespace openspeak::app {
 
 /// Hands the pictures of a webcam to a ScreenEngine. With OPENSPEAK_TEST_CAMERA=1 there is
-/// also a camera that shows a moving test picture, for tests and for computers without one.
+/// also a camera that shows a moving test picture, for tests and for computers without one; with
+/// "silent" that one never shows anything.
 class CameraCapture : public QObject {
     Q_OBJECT
 
@@ -41,6 +42,8 @@ public:
     /// How the picture is turned before anybody sees it: `degrees` clockwise (0, 90, 180 or
     /// 270), then mirrored left to right. Applies at once, also while the camera is on.
     void setTurn(int degrees, bool mirror);
+    /// How long a camera may take until its first picture.
+    void setPatience(int milliseconds) { patience_.setInterval(milliseconds); }
 
 Q_SIGNALS:
     /// The camera could not be started, or went away.
@@ -62,6 +65,7 @@ private:
     std::unique_ptr<QMediaCaptureSession> session_;
     std::unique_ptr<QVideoSink> sink_;
     QTimer test_;
+    QTimer patience_;
     int testFrame_ = 0;
     int degrees_ = 0;
     bool mirror_ = false;

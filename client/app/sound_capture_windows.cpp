@@ -95,7 +95,17 @@ void SoundCapture::start(const ScreenCapture::Source& source) {
     DWORD process = GetCurrentProcessId();
     auto mode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
     if (const auto* window = std::any_cast<HWND>(&source.window); window && *window) {
-        GetWindowThreadProcessId(*window, &process);
+        // A window that was closed has no process. Its sound must not become that of OpenSpeak, which
+        // is the voices of the others.
+        DWORD owner = 0;
+        if (GetWindowThreadProcessId(*window, &owner) == 0 || owner == 0 || owner == process) {
+            log::warning("sound of the screen: the window has no program of its own");
+            QMetaObject::invokeMethod(
+                this, [this] { Q_EMIT failed(tr("There is no sound to record for this window.")); },
+                Qt::QueuedConnection);
+            return;
+        }
+        process = owner;
         mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
     }
     impl_->running = true;

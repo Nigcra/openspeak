@@ -14,6 +14,7 @@
 #include "app/settings.hpp"
 #include "core/audio_device.hpp"
 #include "core/audio_engine.hpp"
+#include "core/device_retry.hpp"
 #include "core/key_watcher.hpp"
 
 namespace openspeak::app {
@@ -65,14 +66,25 @@ Q_SIGNALS:
     void deafenKeyPressed();
 
 private:
+    struct Direction {
+        const bool microphone;
+        /// The chosen device is not in use, because it is not connected or does not work.
+        bool missing = false;
+        DeviceRetry retry{};
+    };
+
     void setUsers(int users);
+    /// Whether anything is open and works.
+    bool runs(const Direction& direction) const;
+    const QString& chosen(const Direction& direction) const;
+    /// By its place in the list, or the system default for -1. False if it does not open.
+    bool use(const Direction& direction, qsizetype index);
     /// A device stopped by itself, as if it had been unplugged.
-    void deviceLost(bool microphone);
-    /// `quietly` when only trying whether a device is back.
-    void openMicrophone(bool quietly = false);
-    void openSpeaker(bool quietly = false);
-    /// Goes back to the chosen devices once they are there again.
-    void tryChosenDevices();
+    void deviceLost(Direction& direction);
+    /// The chosen device, or else the system default; `quietly` when only trying again.
+    void open(Direction& direction, bool quietly = false);
+    /// Goes back to the chosen device once it is there again.
+    void tryAgain(Direction& direction);
     void updateRetry();
     void watchKeys();
     void closeDevices();
@@ -88,13 +100,10 @@ private:
     std::unique_ptr<AudioDevices> devices_;
     Settings settings_;
     int users_ = 0;
-    // Whether the chosen device is not in use, because it is missing or would not open.
-    bool microphoneMissing_ = false;
-    bool speakerMissing_ = false;
+    Direction microphone_{true};
+    Direction speaker_{false};
     QTimer retry_;
-    // A device that keeps stopping is given up after a few times.
-    QElapsedTimer lossesSince_;
-    int losses_ = 0;
+    QElapsedTimer clock_;
     /// Tells the engine whether to speak with priority; with `keysMutex_` held.
     void updatePriority();
 

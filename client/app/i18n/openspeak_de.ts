@@ -106,6 +106,30 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <source>The speaker cannot be opened. You will not hear anybody.</source>
         <translation>Der Lautsprecher lässt sich nicht öffnen. Du hörst niemanden.</translation>
     </message>
+    <message>
+        <source>The microphone “%1” cannot be opened. Using the system default.</source>
+        <translation>Das Mikrofon „%1“ lässt sich nicht öffnen. Es wird das Standardgerät verwendet.</translation>
+    </message>
+    <message>
+        <source>The speaker “%1” cannot be opened. Using the system default.</source>
+        <translation>Der Lautsprecher „%1“ lässt sich nicht öffnen. Es wird das Standardgerät verwendet.</translation>
+    </message>
+    <message>
+        <source>The microphone “%1” keeps stopping. Using the system default.</source>
+        <translation>Das Mikrofon „%1“ hört immer wieder auf. Es wird das Standardgerät verwendet.</translation>
+    </message>
+    <message>
+        <source>The speaker “%1” keeps stopping. Using the system default.</source>
+        <translation>Der Lautsprecher „%1“ hört immer wieder auf. Es wird das Standardgerät verwendet.</translation>
+    </message>
+    <message>
+        <source>The microphone works again.</source>
+        <translation>Das Mikrofon funktioniert wieder.</translation>
+    </message>
+    <message>
+        <source>The speaker works again.</source>
+        <translation>Der Lautsprecher funktioniert wieder.</translation>
+    </message>
 </context>
 <context>
     <name>openspeak::app::CameraCapture</name>
@@ -120,6 +144,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
     <message>
         <source>The camera does not work.</source>
         <translation>Die Kamera funktioniert nicht.</translation>
+    </message>
+    <message>
+        <source>The camera delivers no picture. Another program may be using it.</source>
+        <translation>Die Kamera liefert kein Bild. Vielleicht verwendet sie gerade ein anderes Programm.</translation>
     </message>
 </context>
 <context>
@@ -2124,6 +2152,10 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>This version of Windows cannot record the sound of programs. It needs Windows 10 version 2004 or later.</source>
         <translation>Diese Windows-Version kann den Ton von Programmen nicht aufnehmen. Dafür braucht es Windows 10 Version 2004 oder neuer.</translation>
+    </message>
+    <message>
+        <source>There is no sound to record for this window.</source>
+        <translation>Für dieses Fenster gibt es keinen Ton, der sich aufnehmen lässt.</translation>
     </message>
     <message>
         <source>Recording the sound did not start.</source>

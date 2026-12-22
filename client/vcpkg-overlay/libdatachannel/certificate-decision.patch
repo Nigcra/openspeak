@@ -40,10 +40,27 @@ index c1eba76..2610310 100644
  #if OPENSSL_VERSION_NUMBER >= 0x40000000
  			openssl::check(SSL_set1_dnsname(mSsl, mHost->c_str()), "Failed to set SSL dnsname");
 diff --git a/src/impl/verifiedtlstransport.cpp b/src/impl/verifiedtlstransport.cpp
-index 9724ee7..73f2a5a 100644
+index 9724ee7..dc44f2b 100644
 --- a/src/impl/verifiedtlstransport.cpp
 +++ b/src/impl/verifiedtlstransport.cpp
-@@ -17,8 +17,10 @@ static const string PemBeginCertificateTag = "-----BEGIN CERTIFICATE-----";
+@@ -11,14 +11,27 @@
+ 
+ #if RTC_ENABLE_WEBSOCKET
+ 
++#if defined(_WIN32) && !USE_GNUTLS && !USE_MBEDTLS
++#include <openssl/x509v3.h>
++// After OpenSSL, as both use some of the same names.
++#define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
++#include <windows.h>
++#include <wincrypt.h>
++#ifdef _MSC_VER
++#pragma comment(lib, "crypt32")
++#endif
++#endif
++
+ namespace rtc::impl {
+ 
+ static const string PemBeginCertificateTag = "-----BEGIN CERTIFICATE-----";
  
  VerifiedTlsTransport::VerifiedTlsTransport(
      variant<shared_ptr<TcpTransport>, shared_ptr<HttpProxyTransport>> lower, string host,
@@ -56,15 +73,78 @@ index 9724ee7..73f2a5a 100644
  
  	PLOG_DEBUG << "Setting up TLS certificate verification";
  
-@@ -69,9 +71,35 @@ VerifiedTlsTransport::VerifiedTlsTransport(
+@@ -69,8 +82,101 @@ VerifiedTlsTransport::VerifiedTlsTransport(
  #endif
  	SSL_set_verify(mSsl, SSL_VERIFY_PEER, NULL);
  	SSL_set_verify_depth(mSsl, 4);
 +	if (mVerifier)
 +		SSL_CTX_set_cert_verify_callback(mCtx, VerifyCallback, this);
++#endif
++}
++
++#if defined(_WIN32) && !USE_GNUTLS && !USE_MBEDTLS
++// OpenSpeak: Windows fetches the root of an authority only when a program of its own needs it, so
++// it may be missing in the store that OpenSSL reads. Windows is asked itself then.
++static bool WindowsTrusts(X509_STORE_CTX *ctx, X509 *leaf, const string &host) {
++	// Made by the server for itself. No need to wait for Windows, which may look for it online.
++	if (host.empty() || X509_self_signed(leaf, 0) != 0)
++		return false;
++	if (X509_check_ip_asc(leaf, host.c_str(), 0) != 1 &&
++	    X509_check_host(leaf, host.c_str(), host.size(), 0, nullptr) != 1)
++		return false;
++
++	HCERTSTORE store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr);
++	if (!store)
++		return false;
++	auto add = [store](X509 *x509, PCCERT_CONTEXT *context) {
++		unsigned char *der = nullptr;
++		int length = i2d_X509(x509, &der);
++		if (length <= 0)
++			return false;
++		BOOL added = CertAddEncodedCertificateToStore(store, X509_ASN_ENCODING, der,
++		                                              static_cast<DWORD>(length),
++		                                              CERT_STORE_ADD_ALWAYS, context);
++		OPENSSL_free(der);
++		return added != FALSE;
++	};
++
++	bool trusted = false;
++	PCCERT_CONTEXT context = nullptr;
++	if (add(leaf, &context)) {
++		STACK_OF(X509) *sent = X509_STORE_CTX_get0_untrusted(ctx);
++		for (int i = 0; i < sk_X509_num(sent); ++i)
++			add(sk_X509_value(sent, i), nullptr);
++
++		char usage[] = szOID_PKIX_KP_SERVER_AUTH;
++		LPSTR usages[] = {usage};
++		CERT_CHAIN_PARA para = {};
++		para.cbSize = sizeof(para);
++		para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
++		para.RequestedUsage.Usage.cUsageIdentifier = 1;
++		para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
++		para.dwUrlRetrievalTimeout = 4000; // milliseconds
++		PCCERT_CHAIN_CONTEXT chain = nullptr;
++		if (CertGetCertificateChain(nullptr, context, nullptr, store, &para, 0, nullptr, &chain)) {
++			SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl = {};
++			ssl.cbSize = sizeof(ssl);
++			ssl.dwAuthType = AUTHTYPE_SERVER;
++			CERT_CHAIN_POLICY_PARA policy = {};
++			policy.cbSize = sizeof(policy);
++			policy.pvExtraPolicyPara = &ssl;
++			CERT_CHAIN_POLICY_STATUS status = {};
++			status.cbSize = sizeof(status);
++			trusted = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy,
++			                                           &status) &&
++			          status.dwError == 0;
++			CertFreeCertificateChain(chain);
++		}
++		CertFreeCertificateContext(context);
++	}
++	CertCloseStore(store, 0);
++	return trusted;
++}
  #endif
- }
- 
++
 +#if !USE_GNUTLS && !USE_MBEDTLS
 +int VerifiedTlsTransport::VerifyCallback(X509_STORE_CTX *ctx, void *arg) {
 +	auto *transport = static_cast<VerifiedTlsTransport *>(arg);
@@ -74,6 +154,10 @@ index 9724ee7..73f2a5a 100644
 +	int length = leaf ? i2d_X509(leaf, nullptr) : 0;
 +	if (length <= 0)
 +		return 0;
++#ifdef _WIN32
++	if (!trusted)
++		trusted = WindowsTrusts(ctx, leaf, transport->mHost.value_or(""));
++#endif
 +	binary der(length);
 +	auto *out = reinterpret_cast<unsigned char *>(der.data());
 +	i2d_X509(leaf, &out);
@@ -86,12 +170,11 @@ index 9724ee7..73f2a5a 100644
 +	}
 +	X509_STORE_CTX_set_error(ctx, X509_V_OK);
 +	return 1;
-+}
+ }
 +#endif
-+
+ 
  VerifiedTlsTransport::~VerifiedTlsTransport() {
  	stop();
- #if USE_MBEDTLS
 diff --git a/src/impl/verifiedtlstransport.hpp b/src/impl/verifiedtlstransport.hpp
 index 0d38feb..fc28cd1 100644
 --- a/src/impl/verifiedtlstransport.hpp

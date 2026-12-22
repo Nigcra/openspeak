@@ -131,8 +131,8 @@ sharer has chosen, 1080p, 1440p or up to 4K, and sent at 15, 30 or 60 per second
 makes lost packets visible. Packets of a large frame are spread over time, because voice shares the line.
 
 Lost packets are requested again on both legs, and the sharer sends them twice, as the server only
-remembers about the last 100 packets. If more than 10 % get lost between sharer and server, the bitrate is
-reduced, and slowly raised again later. In simulated networks this is good with 2 % loss per
+remembers about the last 100 packets. If more than 10 % get lost between sharer and server, counting
+those that only arrived when sent again, the bitrate is reduced, and slowly raised again later. In simulated networks this is good with 2 % loss per
 leg, usable with 5 % and poor with 10 %.
 
 `ScreenCapture` takes the pictures. On Windows it uses Windows.Graphics.Capture directly, which
