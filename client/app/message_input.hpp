@@ -15,6 +15,8 @@ class MessageInput : public QPlainTextEdit {
 
 public:
     explicit MessageInput(QWidget* parent = nullptr);
+    /// Shown while nothing is written, shortened to one line.
+    void setHint(const QString& hint);
 
     QString text() const { return toPlainText(); }
     void setText(const QString& text) { setPlainText(text); }
@@ -36,6 +38,9 @@ protected:
 
 private:
     void fit();
+    void fitHint();
+
+    QString hint_;
 };
 
 }  // namespace openspeak::app

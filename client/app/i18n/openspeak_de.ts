@@ -778,6 +778,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Dem neuen Zertifikat vertrauen</translation>
     </message>
     <message>
+        <source>Sharing had already ended, so nothing was changed.</source>
+        <translation>Das Teilen war schon beendet, deshalb wurde nichts geändert.</translation>
+    </message>
+    <message>
         <source>Turn to the right</source>
         <translation>Nach rechts drehen</translation>
     </message>
@@ -1088,6 +1092,14 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Forget whom you whisper to</source>
         <translation>Auswahl der Personen und Channels aufheben</translation>
+    </message>
+    <message>
+        <source>Change…</source>
+        <translation>Ändern…</translation>
+    </message>
+    <message>
+        <source>Share another screen or window, or in another quality. Those watching stay.</source>
+        <translation>Einen anderen Bildschirm, ein anderes Fenster oder in anderer Qualität teilen. Wer zusieht, bleibt dabei.</translation>
     </message>
     <message>
         <source>Stop sharing</source>
@@ -1999,6 +2011,10 @@ Klicken für den Verbindungsstatus</translation>
         <translation>Bildschirm teilen</translation>
     </message>
     <message>
+        <source>Change what you share</source>
+        <translation>Ändern, was du teilst</translation>
+    </message>
+    <message>
         <source>What to share</source>
         <translation>Was geteilt wird</translation>
     </message>
@@ -2041,6 +2057,10 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Share</source>
         <translation>Teilen</translation>
+    </message>
+    <message>
+        <source>Change</source>
+        <translation>Ändern</translation>
     </message>
     <message>
         <source>Cancel</source>

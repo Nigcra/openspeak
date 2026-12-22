@@ -127,6 +127,9 @@ public:
     /// to any more, or lose the connection.
     /// With `sound`, the sound recorded into screenSound() is shared as well.
     void startSharing(const ScreenEngine::Quality& quality, bool sound = false);
+    /// From now on, other pictures are shared, in this quality; whoever watches goes on watching.
+    /// Nothing submitted before is sent after this.
+    void changeSharing(const ScreenEngine::Quality& quality, bool sound);
     ScreenSound& screenSound() { return sound_; }
     /// How loud the sound of somebody's screen is played. Kept across connections.
     int screenVolumeOf(const User& user) const;

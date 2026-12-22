@@ -351,6 +351,19 @@ void Connection::startSharing(const ScreenEngine::Quality& quality, bool sound) 
     Q_EMIT sharingChanged();
 }
 
+void Connection::changeSharing(const ScreenEngine::Quality& quality, bool sound) {
+    if (!wantsToShare_)
+        return;
+    quality_ = quality;
+    soundWanted_ = sound && server_.screenSound;
+    // Otherwise it begins like this once the server has agreed.
+    if (!shareRequested_) {
+        screen_.share(quality_);
+        sound_.setSharing(false);  // Forgets what was recorded before.
+        sound_.setSharing(soundWanted_);
+    }
+    Q_EMIT sharingChanged();
+}
 void Connection::stopSharing() {
     if (session_ && wantsToShare_)
         session_->setSharing(false);

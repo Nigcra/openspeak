@@ -2,6 +2,8 @@
 
 #include <QDialog>
 
+#include <optional>
+
 #include "app/screen_capture.hpp"
 
 class QCheckBox;
@@ -17,7 +19,9 @@ class ShareDialog : public QDialog {
 
 public:
     /// `serverKbps` is the most the server allows us to send, which is the most to choose.
-    ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent = nullptr);
+    /// `current` is what is being shared already, if this is about changing it.
+    ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent = nullptr,
+                const std::optional<ScreenCapture::Source>& current = {});
 
     ScreenCapture::Source source() const;
     ScreenEngine::Quality quality() const;

@@ -330,7 +330,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
     });
     connect(serverPage_, &ServerPage::attentionWanted, this, [this](const QString& title, const QString& text) {
         // Whoever watches our whole screen would read it, too.
-        const bool seen = connection_.sharing() && sharesWholeScreen_;
+        const bool seen = connection_.sharing() && shared_.screen;
         if (settings_.notify == Settings::Notify::Off || seen || (isActiveWindow() && !isMinimized()))
             return;
         if (settings_.notify == Settings::Notify::Message)
@@ -543,11 +543,25 @@ void MainWindow::connectToServer() {
 }
 
 void MainWindow::askWhatToShare() {
-    ShareDialog dialog{ScreenCapture::sources(), connection_.server().maxScreenKbps, this};
+    const bool changing = connection_.sharing();
+    ShareDialog dialog{ScreenCapture::sources(), connection_.server().maxScreenKbps, this,
+                       changing ? std::optional{shared_} : std::nullopt};
     if (dialog.exec() != QDialog::Accepted)
         return;
-    sharesWholeScreen_ = dialog.source().screen;
-    connection_.startSharing(dialog.quality(), dialog.sound());
+    if (changing) {
+        // Not to begin anew: it may have ended because we are in another channel now.
+        if (!connection_.sharing()) {
+            serverPage_->log(tr("Sharing had already ended, so nothing was changed."));
+            return;
+        }
+        // First of all, so that nothing of it comes after the change.
+        capture_.stop();
+        soundCapture_.stop();
+        connection_.changeSharing(dialog.quality(), dialog.sound());
+    } else {
+        connection_.startSharing(dialog.quality(), dialog.sound());
+    }
+    shared_ = dialog.source();
     // The connection may have ended while the window was open.
     if (connection_.sharing()) {
         capture_.start(dialog.source(), dialog.quality().fps);

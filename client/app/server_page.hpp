@@ -54,7 +54,7 @@ Q_SIGNALS:
     void settingsRequested();
     /// See Chat::attentionWanted().
     void attentionWanted(const QString& title, const QString& text);
-    /// The person wants to choose a screen to share.
+    /// The person wants to choose a screen to share, or another one while sharing.
     void shareRequested();
     /// The person wants to turn their webcam on or off.
     void cameraRequested();
@@ -73,6 +73,8 @@ private:
     void rebuildTree();
     /// Arranges everything for the theme and the width of the window.
     void dress();
+    /// Leaves only the symbols on the buttons for microphone and sound if there is no room for more.
+    void fitButtons();
     void updateState();
     void updateSpeaking();
     enum class Voice { Silent, Speaking, Whispering, Priority };
@@ -125,10 +127,13 @@ private:
     QString shared_;
     QLabel* shareCodec_;
     QTimer shareTimer_;
+    QPushButton* shareChange_;
     QPushButton* shareStop_;
+    QBoxLayout* sharing_;  ///< What is shared, and the buttons next to or below it.
     QSplitter* parts_;
     QWidget* side_;        ///< The channels, with the name of the server above them.
     QWidget* footer_;
+    QBoxLayout* controls_;
     QBoxLayout* bottom_;   ///< We and our buttons, next to each other in a wide window.
     QLabel* own_;
     QPushButton* microphone_;

@@ -77,6 +77,13 @@ QList<ScreenCapture::Source> ScreenCapture::windows() {
     return result;
 }
 
+bool ScreenCapture::same(const Source& a, const Source& b) {
+    if (a.screen || b.screen)
+        return a.screen == b.screen;
+    const auto *one = std::any_cast<QCapturableWindow>(&a.window), *other = std::any_cast<QCapturableWindow>(&b.window);
+    return one && other && *one == *other;
+}
+
 ScreenCapture::ScreenCapture(ScreenEngine& engine, QObject* parent)
     : QObject{parent}, engine_{engine}, platform_{std::make_unique<Platform>(engine)} {
     auto& p = *platform_;

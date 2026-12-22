@@ -24,6 +24,8 @@ public:
     };
     /// What can be shown right now, screens first.
     static QList<Source> sources();
+    /// Whether both are the same screen or window, even if its title has changed.
+    static bool same(const Source& a, const Source& b);
 
     explicit ScreenCapture(ScreenEngine& engine, QObject* parent = nullptr);
     ~ScreenCapture() override;

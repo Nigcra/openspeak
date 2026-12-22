@@ -93,8 +93,6 @@ constexpr int kBadgeStep = kBadgeSize + 4;
 /// More would leave no room for the name. All are named when pointing at the last one.
 constexpr int kMaxBadges = 5;
 constexpr int kMaxReason = 200;
-/// Below this width, the buttons for microphone and sound are symbols only.
-constexpr int kNarrowBelow = 440;
 /// From this width on, the chat is next to the channels instead of below them.
 constexpr int kWideFrom = 760;
 /// How long it stays visible who has whispered. Pauses between words must not make it flicker.
@@ -378,14 +376,20 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     shareCodec_ = new QLabel;
     shareCodec_->setObjectName("shareCodec");
     shareCodec_->setTextFormat(Qt::PlainText);
+    shareChange_ = new QPushButton{tr("Change…")};
+    shareChange_->setObjectName("shareChange");
+    shareChange_->setToolTip(tr("Share another screen or window, or in another quality. Those watching stay."));
     shareStop_ = new QPushButton{tr("Stop sharing")};
     shareStop_->setObjectName("shareStop");
     shareBar_ = new QWidget;
-    auto* sharing = new QHBoxLayout{shareBar_};
-    sharing->setContentsMargins({});
-    sharing->addWidget(shareText_, 1);
-    sharing->addWidget(shareCodec_);
-    sharing->addWidget(shareStop_);
+    auto* shareControls = new QHBoxLayout;
+    shareControls->addWidget(shareCodec_, 1);
+    shareControls->addWidget(shareChange_);
+    shareControls->addWidget(shareStop_);
+    sharing_ = new QBoxLayout{QBoxLayout::TopToBottom, shareBar_};
+    sharing_->setContentsMargins({});
+    sharing_->addWidget(shareText_, 1);
+    sharing_->addLayout(shareControls);
     hint_ = new QLabel;
     hint_->setObjectName("hint");
     hint_->setTextFormat(Qt::PlainText);
@@ -419,23 +423,26 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
     for (auto* button : {share_, camera_, priority_, link_, settings_, disconnect_})
         button->setProperty("quiet", true);  // For the style sheet.
 
-    auto* controls = new QHBoxLayout;
-    controls->addWidget(microphone_);
-    controls->addWidget(sound_);
-    controls->addWidget(share_);
-    controls->addWidget(camera_);
-    controls->addWidget(priority_);
-    controls->addStretch(1);
-    controls->addWidget(link_);
-    controls->addWidget(settings_);
-    controls->addWidget(disconnect_);
+    controls_ = new QHBoxLayout;
+    controls_->addWidget(microphone_);
+    controls_->addWidget(sound_);
+    controls_->addWidget(share_);
+    controls_->addWidget(camera_);
+    controls_->addWidget(priority_);
+    controls_->addStretch(1);
+    controls_->addWidget(link_);
+    controls_->addWidget(settings_);
+    controls_->addWidget(disconnect_);
+    // Next to the buttons, the text gives way.
+    for (auto* label : {own_, hint_})
+        label->setMinimumWidth(1);
     auto* who = new QVBoxLayout;
     who->setSpacing(0);
     who->addWidget(own_);
     who->addWidget(hint_);
     bottom_ = new QBoxLayout{QBoxLayout::TopToBottom};
     bottom_->addLayout(who);
-    bottom_->addLayout(controls);
+    bottom_->addLayout(controls_);
     footer_ = new QFrame;
     footer_->setObjectName("footer");
     auto* footer = new QVBoxLayout{footer_};
@@ -507,6 +514,7 @@ ServerPage::ServerPage(Connection& connection, Audio& audio, QWidget* parent)
         else
             Q_EMIT shareRequested();
     });
+    connect(shareChange_, &QPushButton::clicked, this, &ServerPage::shareRequested);
     connect(shareStop_, &QPushButton::clicked, &connection_, &Connection::stopSharing);
     connect(tree_, &QTreeWidget::itemClicked, this, [this](const QTreeWidgetItem* item, int column) {
         if (item->type() == kUser && column == kCameraColumn && !item->icon(kCameraColumn).isNull()) {
@@ -573,7 +581,10 @@ void ServerPage::updatePriority() {
     const bool allowed = connection_.state() == Connection::State::Online && connection_.mayPrioritySpeak();
     audio_.setPriorityAllowed(allowed);
     audio_.setPriorityButton(allowed && priority_->isDown());
-    priority_->setVisible(allowed);
+    if (priority_->isHidden() == allowed) {
+        priority_->setVisible(allowed);
+        fitButtons();
+    }
     priority_->setToolTip(
         priorityKey_.isEmpty()
             ? tr("Hold to speak with priority: everyone in the channel hears you, and the others turned down")
@@ -732,13 +743,15 @@ void ServerPage::changeEvent(QEvent* event) {
         dress();
     if (event->type() == QEvent::PaletteChange)
         updateState();
+    // The style sheet, which decides how much room buttons take, comes after the colors.
+    if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange)
+        fitButtons();
     QWidget::changeEvent(event);
 }
 
 void ServerPage::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    if ((width() < kNarrowBelow) != (event->oldSize().width() < kNarrowBelow))
-        updateState();
+    fitButtons();
     const auto wanted = width() >= kWideFrom ? Qt::Horizontal : Qt::Vertical;
     if (parts_->orientation() == wanted)
         return;
@@ -763,6 +776,7 @@ void ServerPage::dress() {
     own_->setVisible(wide);
     bottom_->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     bottom_->setStretch(0, wide ? 1 : 0);
+    sharing_->setDirection(bottom_->direction());
 
     for (auto* button : {microphone_, sound_, share_, camera_, link_, settings_, disconnect_})
         button->setIconSize(native ? QSize{16, 16} : QSize{19, 19});
@@ -784,6 +798,28 @@ void ServerPage::dress() {
     tree_->header()->resizeSection(kScreenColumn, native ? 30 : 92);
 }
 
+void ServerPage::fitButtons() {
+    const auto show = [this](bool texts) {
+        for (auto* button : {microphone_, sound_}) {
+            // Qt leaves hardly any room between symbol and text.
+            const auto text = !texts ? QString{} : (nativeLook() ? QString{} : QStringLiteral(" ")) + button->accessibleName();
+            if (button->text() == text)
+                continue;
+            const auto shortcut = button->shortcut();
+            button->setText(text);
+            button->setShortcut(shortcut);  // Changing the text removes it.
+        }
+    };
+    show(true);
+    controls_->setSpacing(nativeLook() ? -1 : 6);
+    const auto around = layout()->contentsMargins() + footer_->layout()->contentsMargins();
+    int free = width() - around.left() - around.right();
+    for (int i = 0; i < controls_->count(); ++i)
+        if (const auto* button = controls_->itemAt(i)->widget(); button && !button->isHidden())
+            free -= button->sizeHint().width() + std::max(controls_->spacing(), 6);
+    show(free >= 0);
+    controls_->setSpacing(nativeLook() ? -1 : free >= 0 ? 6 : 3);
+}
 void ServerPage::updateState() {
     const auto state = connection_.state();
     const bool online = state == Connection::State::Online;
@@ -803,14 +839,11 @@ void ServerPage::updateState() {
 
     const bool muted = connection_.muted(), deafened = connection_.deafened();
     const auto normal = palette().color(QPalette::ButtonText);
-    const bool narrow = !nativeLook() && width() < kNarrowBelow;
     const auto update = [&](QPushButton* button, bool off, const QString& name, const QString& text,
                             const QKeySequence& shortcut) {
         button->setIcon(icon(off ? name + QStringLiteral("-off") : name, off ? warningColor() : normal));
-        // Qt leaves hardly any room between symbol and text.
-        button->setText(narrow ? QString{} : nativeLook() ? text : u' ' + text);
-        button->setAccessibleName(text);
-        button->setShortcut(shortcut);  // Changing the text removes it.
+        button->setAccessibleName(text);  // Also its text, see fitButtons().
+        button->setShortcut(shortcut);
         if (button->property("off").toBool() != off) {
             button->setProperty("off", off);  // For the style sheet, which has to look again.
             button->style()->unpolish(button);
@@ -836,6 +869,7 @@ void ServerPage::updateState() {
     updatePriority();
     updateSharing();
     updateCamera();
+    fitButtons();
 
     if (online)
         speakingTimer_.start();

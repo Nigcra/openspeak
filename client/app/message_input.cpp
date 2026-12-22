@@ -37,6 +37,19 @@ MessageInput::MessageInput(QWidget* parent) : QPlainTextEdit{parent} {
     fit();
 }
 
+void MessageInput::setHint(const QString& hint) {
+    hint_ = hint;
+    fitHint();
+}
+
+void MessageInput::fitHint() {
+    // It would go on in a second line, for which there is no room.
+    const int room = viewport()->width() - static_cast<int>(std::ceil(2 * document()->documentMargin())) - 1;
+    const auto shown = fontMetrics().elidedText(hint_, Qt::ElideRight, std::max(0, room));
+    if (shown != placeholderText())
+        setPlaceholderText(shown);
+}
+
 void MessageInput::fit() {
     // The size of a plain text document is in lines, including those that were wrapped.
     const int lines = std::max(1, static_cast<int>(std::ceil(document()->size().height())));
@@ -66,13 +79,16 @@ void MessageInput::keyPressEvent(QKeyEvent* event) {
 
 void MessageInput::changeEvent(QEvent* event) {
     QPlainTextEdit::changeEvent(event);
-    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
         fit();
+        fitHint();
+    }
 }
 
 void MessageInput::resizeEvent(QResizeEvent* event) {
     QPlainTextEdit::resizeEvent(event);
     fit();
+    fitHint();
 }
 
 void MessageInput::dragEnterEvent(QDragEnterEvent* event) {

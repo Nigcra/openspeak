@@ -184,10 +184,14 @@ TEST_CASE("a slow viewer skips pictures instead of falling behind") {
     // Three seconds, after which more than a hundred pictures would be waiting.
     auto next = std::chrono::steady_clock::now();
     for (int i = 0; i < 180; ++i) {
-        const std::vector<std::uint8_t> pixels(320 * 180 * 4, static_cast<std::uint8_t>(i == 179 ? 250 : 20 + i % 50));
+        const std::vector<std::uint8_t> pixels(320 * 180 * 4, static_cast<std::uint8_t>(20 + i % 50));
         sharer.submit(pixels.data(), 320 * 4, 320, 180);
         std::this_thread::sleep_until(next += 16667us);
     }
+    // After a pause: whoever wakes up late sends the next one so soon that it is left out.
+    std::this_thread::sleep_for(30ms);
+    const std::vector<std::uint8_t> last(320 * 180 * 4, std::uint8_t{250});
+    sharer.submit(last.data(), 320 * 4, 320, 180);
     std::this_thread::sleep_for(300ms);
     MESSAGE(sharer.stats().framesSent << " sent, " << shown.load() << " shown");
     CHECK(sharer.stats().framesSent > 100);
@@ -526,9 +530,29 @@ TEST_CASE("a screen gets from one engine to another, if somebody is watching") {
     }
     show(50);
     CHECK(waitFor(50));
-    const std::lock_guard lock{mutex};
-    for (const auto light : seen)
-        CHECK(light < 80);
+    {
+        const std::lock_guard lock{mutex};
+        for (const auto light : seen)
+            CHECK(light < 80);
+    }
+
+    // The same without stopping: whoever watches sees what comes next, in another size.
+    show(180);
+    std::this_thread::sleep_for(100ms);
+    sharer.share({.fps = 30});
+    std::this_thread::sleep_for(300ms);  // What was on its way has arrived.
+    {
+        const std::lock_guard lock{mutex};
+        seen.clear();
+    }
+    std::this_thread::sleep_for(500ms);
+    {
+        const std::lock_guard lock{mutex};
+        CHECK(seen.empty());
+    }
+    const std::vector<std::uint8_t> wider(640 * 200 * 4, std::uint8_t{110});
+    sharer.submit(wider.data(), 640 * 4, 640, 200);
+    CHECK(waitFor(110));
 }
 
 namespace {

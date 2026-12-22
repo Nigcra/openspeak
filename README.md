@@ -41,8 +41,8 @@ with screen sharing, webcams, files and bots
 
 ### Share your screen
 
-Whole screens or single windows, for those in the channel who want to watch. Their sound can come
-along (Windows 10 2004 and later), with a volume of its own for each viewer. If you have your
+Whole screens or single windows, for those in the channel who want to watch. You can switch to
+another one while they keep watching. Their sound can come along (Windows 10 2004 and later), with a volume of its own for each viewer. If you have your
 webcam on, it appears in a corner, which every viewer chooses.
 
 <img src="docs/images/screen.png" alt="A shared game with the webcam of the person sharing it in the corner">

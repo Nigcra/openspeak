@@ -26,9 +26,10 @@ constexpr int kMinKbps = 500;
 
 }  // namespace
 
-ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent)
+ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent,
+                         const std::optional<ScreenCapture::Source>& current)
     : QDialog{parent}, sources_{sources}, serverKbps_{std::max(kMinKbps, serverKbps)} {
-    setWindowTitle(tr("Share screen"));
+    setWindowTitle(current ? tr("Change what you share") : tr("Share screen"));
     resize(420, 420);
 
     list_ = new QListWidget;
@@ -89,13 +90,16 @@ ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, int server
                                "Sharing ends when you change the channel.")};
     hint->setWordWrap(true);
     auto* buttons = new QDialogButtonBox;
-    auto* confirm = buttons->addButton(tr("Share"), QDialogButtonBox::AcceptRole);
+    auto* confirm = buttons->addButton(current ? tr("Change") : tr("Share"), QDialogButtonBox::AcceptRole);
     buttons->addButton(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(list_, &QListWidget::itemDoubleClicked, this, &QDialog::accept);
     confirm->setEnabled(!sources_.isEmpty());
     list_->setCurrentRow(sources_.isEmpty() ? -1 : 0);
+    for (int i = 0; current && i < sources_.size(); ++i)
+        if (ScreenCapture::same(sources_[i], *current))
+            list_->setCurrentRow(i);
 
     auto* form = new QFormLayout;
     form->addRow(tr("Optimize for"), quality_);

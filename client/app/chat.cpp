@@ -397,7 +397,7 @@ void Chat::updatePages() {
     const auto update = [](const Page& page, bool enabled, const QString& hint) {
         page.input->setEnabled(enabled);
         page.submit->setEnabled(enabled);
-        page.input->setPlaceholderText(hint);
+        page.input->setHint(hint);
     };
     const bool files = online && connection_.filesSupported();
     for (auto* button : {pages_.front().file, pages_.front().folder}) {

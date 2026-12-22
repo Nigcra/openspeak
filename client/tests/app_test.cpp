@@ -1790,6 +1790,27 @@ private Q_SLOTS:
         QCOMPARE(codec->text(), QCoreApplication::translate("openspeak::app::MainWindow", "VP9 (processor)"));
         picture(a, QStringLiteral("23-sharing"));
         picture(b.screenWindow(), QStringLiteral("24-screen"));
+        // Something else in another size, and Ben sees it without doing anything.
+        QSignalSpy wanted{page, &ServerPage::shareRequested};
+        disconnect(page, &ServerPage::shareRequested, &a, nullptr);  // It would open a window.
+        a.get<QPushButton>("shareChange")->click();
+        QCOMPARE(wanted.count(), 1);
+        QSignalSpy ended{&b.connection(), &Connection::watchingChanged};
+        a.connection().changeSharing({.fps = 30}, true);
+        QVERIFY(a.connection().sharing());
+        const auto before = desk;
+        desk = desk.copy(0, 0, 640, 400);
+        paint({240, 200, 90});
+        QTRY_VERIFY(sees({240, 200, 90}));
+        QTRY_VERIFY(a.connection().screenSound().wanted());
+        a.connection().changeSharing({}, false);
+        QVERIFY(!a.connection().screenSound().wanted());
+        desk = before;
+        paint({200, 220, 250});
+        QTRY_VERIFY(sees({200, 220, 250}));
+        QCOMPARE(ended.count(), 0);
+        QVERIFY(!b.connection().watching().empty());
+        QVERIFY(a.get<QLabel>("shareText")->text().contains(QStringLiteral("Ben")));
         QTest::keyClick(&b.screenWindow(), Qt::Key_F11);
         QVERIFY(b.screenWindow().isFullScreen());
         QTest::keyClick(&b.screenWindow(), Qt::Key_Escape);
@@ -2360,6 +2381,108 @@ private Q_SLOTS:
         ShareDialog stricter{sources, 4000};
         QCOMPARE(stricter.findChild<QDoubleSpinBox*>("bitrate")->value(), 4.0);
         QCOMPARE(stricter.quality().maxKbps, 0);
+        // While sharing, that is chosen already.
+        sources[1].screen = nullptr;
+        ShareDialog change{QList{sources[1], sources[0]}, 4000, nullptr, sources[0]};
+        QCOMPARE(change.source().name, sources[0].name);
+        QVERIFY(change.windowTitle() != again.windowTitle());
+        QSettings{}.remove(QStringLiteral("share"));
+    }
+
+    /// In every look and size of text, nothing is cut off.
+    void buttonsHaveRoom() {
+        Window a;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        a.connection().startSharing({});
+        const auto font = QApplication::font();
+        const auto cut = [&]() -> QString {
+            for (const auto* name : {"microphone", "sound", "share", "camera", "priority", "link", "shareChange", "shareStop"}) {
+                const auto* button = a.get<QPushButton>(name);
+                if (button->isVisible() && button->width() < button->sizeHint().width())
+                    return QString::fromLatin1(name);
+            }
+            const auto* input = a.get<MessageInput>("message");
+            if (input->fontMetrics().horizontalAdvance(input->placeholderText()) > input->viewport()->width() - 10)
+                return QStringLiteral("hint");
+            const auto* bar = a.get<QTabWidget>("conversations")->tabBar();
+            auto shown = bar->font();
+            if (nativeLook() ? false : shown.weight() != QFont::DemiBold)
+                return QStringLiteral("the font of the tabs");
+            const int needed = QFontMetrics{shown}.horizontalAdvance(bar->tabText(0));
+            return bar->tabRect(0).width() < needed + (nativeLook() ? 0 : 24) ? QStringLiteral("tab") : QString{};
+        };
+        for (const auto theme : {Theme::Native, Theme::NightBlue, Theme::TealLight})
+            for (const int percent : {100, 150})
+                for (const int width : {460, 380, 440, 500, 640, 800}) {
+                    applyTheme(theme, font, percent);
+                    a.get<QPushButton>("priority")->show();  // Not everybody has it.
+                    a.resize(width, 620);
+                    QTest::qWait(30);
+                    const auto where = QStringLiteral("%1-%2-%3").arg(static_cast<int>(theme)).arg(percent).arg(width);
+                    picture(a, QStringLiteral("room-") + where);
+                    QTRY_VERIFY2(cut().isEmpty(), qPrintable(where + u' ' + cut()));
+                    if (width == 800 && percent == 100)
+                        QVERIFY(!a.get<QPushButton>("microphone")->text().isEmpty());
+                    QVERIFY(!a.get<QPushButton>("microphone")->shortcut().isEmpty());
+                }
+        applyTheme(Theme::Native, font);
+    }
+
+    /// From one window to another in the program itself, while somebody watches.
+    void whatIsSharedChanges() {
+        if (!qEnvironmentVariableIsSet("OPENSPEAK_CAPTURE"))
+            QSKIP("needs a desktop, see OPENSPEAK_CAPTURE");
+        Window a, b;
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
+        std::array<QProcess, 2> others;
+        std::array<QString, 2> titles;
+        for (std::size_t i = 0; i < 2; ++i) {
+            titles[i] = QStringLiteral("OpenSpeak change %1 %2").arg(i).arg(QCoreApplication::applicationPid());
+            others[i].start(QCoreApplication::applicationFilePath(), {QStringLiteral("--window"), titles[i]});
+            QTRY_VERIFY(hasSource(titles[i]));
+        }
+        const auto choose = [&](const char* button, const QString& title, const QString& before) {
+            bool found = false;
+            QTimer::singleShot(0, &a, [&] {
+                auto* dialog = qobject_cast<ShareDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                if (!before.isEmpty())
+                    QCOMPARE(dialog->source().name, before);
+                auto* list = dialog->findChild<QListWidget*>(QStringLiteral("sources"));
+                for (int i = 0; i < list->count(); ++i)
+                    if (list->item(i)->text() == title) {
+                        list->setCurrentRow(i);
+                        found = true;
+                    }
+                found ? dialog->accept() : dialog->reject();
+            });
+            a.get<QPushButton>(button)->click();
+            return found;
+        };
+        QVERIFY(choose("share", titles[0], {}));
+        QTRY_VERIFY(b.connection().mayWatch(*a.connection().self()));
+        b.connection().watch(a.connection().self()->sessionId);
+        QTRY_VERIFY_WITH_TIMEOUT(!b.screenWindow().picture().isNull(), 10000);
+        QSignalSpy ended{&b.connection(), &Connection::watchingChanged};
+        QVERIFY(choose("shareChange", titles[1], titles[0]));
+        QVERIFY(a.get<QLabel>("shareText")->text().contains(titles[1]));
+        // The first one is gone, which does not matter any more. Pictures go on.
+        others[0].kill();
+        QVERIFY(others[0].waitForFinished());
+        QTest::qWait(1000);
+        const auto seen = a.connection().screen().stats().framesSent;
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().screen().stats().framesSent > seen + 2, 10000);
+        QVERIFY(a.connection().sharing());
+        QCOMPARE(ended.count(), 0);
+        QVERIFY(!b.connection().watching().empty());
+        // The second one does.
+        others[1].kill();
+        QVERIFY(others[1].waitForFinished());
+        QTRY_VERIFY(!a.connection().sharing());
         QSettings{}.remove(QStringLiteral("share"));
     }
 

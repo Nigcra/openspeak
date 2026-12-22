@@ -69,7 +69,7 @@ QPushButton:default:hover, QPushButton#submit:hover { border-color: @text; }
 QPushButton#submit { padding: 7px 14px; border-radius: 6px; }
 QPushButton#submit:disabled { color: @quiet; background: transparent; border-color: transparent; }
 QPushButton[off="true"] { color: @warn; background: @tint; border-color: @warn; }
-QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding: 9px; }
+QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding: 9px 6px; }
 QPushButton[quiet="true"]:hover { background: @chosen; }
 QPushButton[quiet="true"]:focus { border-color: @accent; }
 
@@ -104,9 +104,11 @@ openspeak--app--Chat QToolButton:hover { background: @chosen; }
 #connectionStatus { background: @base; border: 1px solid @line; }
 
 QTabWidget::pane { border: none; }
+/* Not only for the tabs: Qt measures them with the font of the whole bar. */
+QTabBar { font-weight: 600; }
 QTabBar::tab {
     color: @quiet; background: transparent; border: none; border-bottom: 2px solid transparent;
-    padding: 11px 12px 9px 12px; font-weight: 600; }
+    padding: 11px 12px 9px 12px; }
 QTabBar::tab:hover { color: @text; }
 QTabBar::tab:selected { color: @text; border-bottom-color: @accent; }
 
