@@ -403,17 +403,18 @@ struct AudioEngine::Impl {
         // The microphone was changed, or gone for a moment. The time goes on all the same, and what
         // comes now begins anew: receivers would take it for late packets otherwise.
         const double now = config.clock();
-        if (const double before = lastFrameMs.exchange(now); before > 0 && now - before > kPauseMs) {
+        const double before = lastFrameMs.exchange(now);
+        const bool paused = before > 0 && now - before > kPauseMs;
+        if (paused) {
             const auto frames = static_cast<std::uint32_t>((now - before) / config.frameMs);
             timestamp += frames * static_cast<std::uint32_t>(frameSamples);
-            tail = 0;
         }
         whispering = open && audience;
         prioritySpeaking = open && priority;
         // The end of it as well, so that the others come back up gently.
         if (open)
             withPriority = priority;
-        const bool starting = open && tail == 0;
+        const bool starting = open && (tail == 0 || paused);
         const bool send = open || tail > 0;
         if (open) {
             tail = 2;

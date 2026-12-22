@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -326,6 +327,32 @@ TEST_CASE("nothing whispered reaches the channel") {
     engine.setMuted(true);
     speak(10);
     CHECK(speak(10).empty());
+}
+
+TEST_CASE("after a pause of the microphone the time goes on") {
+    std::atomic<double> now{1000};
+    auto config = unprocessed();
+    config.clock = [&now] { return now.load(); };
+    AudioEngine engine{config};
+    Recorder recorder{engine};
+    engine.setGate({.mode = TransmitMode::Continuous});
+    speakFor(engine, 10);
+    const auto before = recorder.take();
+    REQUIRE(before.size() == 5);
+    now = 2000;  // Another microphone, for example.
+    speakFor(engine, 10);
+    const auto after = recorder.take();
+    REQUIRE(after.size() == 5);
+    CHECK(parseRtp(after[0])->marker);
+    CHECK_FALSE(parseRtp(after[1])->marker);
+    // One second, at 48 kHz.
+    CHECK(parseRtp(after[0])->timestamp - parseRtp(before[4])->timestamp == 48000 + 960);
+
+    // What was going on still ends in silence, also if the pause came just before that.
+    now = 3000;
+    engine.setMuted(true);
+    speakFor(engine, 10);
+    CHECK(recorder.take().size() == 2);
 }
 
 TEST_CASE("muting stops transmission in every mode") {
