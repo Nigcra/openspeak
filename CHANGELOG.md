@@ -3,6 +3,39 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.24
+
+Please update servers and clients: this version fixes many bugs that a review of the whole program
+found, some of them about security. Old and new versions still work together.
+
+- **A backup every day:** The server now saves everything once a day into the folder `backups` next
+  to its database, and keeps the last 7 days. `openspeak-server backup <file>` writes one at any
+  time. The files hold all secrets of the server and are on the same disk, so copy them to a safe
+  place now and then.
+- **“Your microphone is off”:** If you talk while your microphone is off, the client now tells you.
+- **Push-to-talk keeps the last syllable:** It goes on for a moment after you release the key.
+- **Watching counts as being there:** Whoever watches a screen or a webcam is no longer moved to
+  the AFK channel.
+- **Invite others:** Right-click a channel or the free space below and choose “Copy invitation
+  link”. In the web interface, there is a button next to the link. That link now always has the
+  right port.
+- **A quieter chat:** It only tells who comes to and leaves your own channel. Your own
+  fingerprint is now shown in the settings while you are connected.
+- **More careful about who the server is:** The client asks before it logs in to a server that
+  claims to be one you know from another address, and before another kind of certificate replaces
+  the one you trust. Updates are checked again right before they are installed.
+- **Files:** Two downloads with the same name no longer get in each other's way, a full disk is
+  noticed, and folders with thousands of files arrive. For those, both sides need 0.1.24.
+- **Screens and webcams:** Sharing goes on after the graphics card was reset, for example by a new
+  driver, and errors of a webcam no longer bring the client down.
+- **Moderation:** Moving, muting, removing and banning always meet the person you chose, also if
+  the server was restarted in the meantime. Whoever is removed also loses running file transfers
+  through the server.
+- **Restoring old backups:** Newer permissions, such as for webcams, are no longer missing
+  afterwards.
+- **Bots:** They connect again after errors of a proxy. An address without a port now means 9870,
+  as in the client; bots that go through a proxy on port 443 need `:443` in their address.
+
 ## 0.1.23
 
 - **Volumes stay:** How loud you set somebody else is now remembered, also after the connection
