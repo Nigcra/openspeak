@@ -1,0 +1,61 @@
+{
+  "Name": "OpenSpeak",
+  "Description": "Steuert OpenSpeak: Mikrofon, Kopfhörer, Kamera und das Teilen des aktiven Fensters.",
+  "io.github.bonkersger.openspeak.microphone": {
+    "Name": "Mikrofon",
+    "Tooltip": "Schaltet dein Mikrofon aus und ein",
+    "States": [
+      {
+        "Name": "Mikrofon an"
+      },
+      {
+        "Name": "Mikrofon aus"
+      }
+    ]
+  },
+  "io.github.bonkersger.openspeak.sound": {
+    "Name": "Kopfhörer",
+    "Tooltip": "Schaltet den Ton aus und ein, und dein Mikrofon mit",
+    "States": [
+      {
+        "Name": "Ton an"
+      },
+      {
+        "Name": "Ton aus"
+      }
+    ]
+  },
+  "io.github.bonkersger.openspeak.camera": {
+    "Name": "Kamera",
+    "Tooltip": "Zeigt den anderen in deinem Kanal deine Kamera",
+    "States": [
+      {
+        "Name": "Kamera aus"
+      },
+      {
+        "Name": "Kamera an"
+      }
+    ]
+  },
+  "io.github.bonkersger.openspeak.screen": {
+    "Name": "Aktives Fenster teilen",
+    "Tooltip": "Teilt das Fenster im Vordergrund; nochmal drücken beendet es",
+    "States": [
+      {
+        "Name": "Nicht teilen"
+      },
+      {
+        "Name": "Teilen"
+      }
+    ]
+  },
+  "io.github.bonkersger.openspeak.switch": {
+    "Name": "Geteiltes Fenster wechseln",
+    "Tooltip": "Teilt stattdessen das Fenster im Vordergrund, ohne zu beenden",
+    "States": [
+      {
+        "Name": "Wechseln"
+      }
+    ]
+  }
+}

@@ -19,6 +19,7 @@ add_library(openspeak_ui STATIC
     app/meeting_window.cpp app/meeting_window.hpp
     app/message_input.cpp app/message_input.hpp
     app/picture.cpp app/picture.hpp
+    app/remote_control.cpp app/remote_control.hpp
     app/screen_capture.cpp app/screen_capture.hpp
     app/sound_capture.hpp
     app/screen_window.cpp app/screen_window.hpp

@@ -128,6 +128,7 @@ private:
     QComboBox* notify_;
     QComboBox* closing_;
     QCheckBox* connectAtStart_;
+    QCheckBox* remoteControl_;
     QSpinBox* awayMinutes_;
     QSpinBox* uploads_;
     QSpinBox* downloads_;

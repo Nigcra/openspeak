@@ -24,6 +24,16 @@ namespace {
 /// The least that makes sense to choose, in kbit/s.
 constexpr int kMinKbps = 500;
 
+ScreenEngine::Quality qualityOf(int fps, int height, int kbps, int serverKbps) {
+    ScreenEngine::Quality quality;
+    quality.fps = fps;
+    // In either orientation, see fromBgra().
+    quality.maxHeight = height;
+    quality.maxWidth = height * 16 / 9;
+    quality.maxKbps = kbps >= serverKbps ? 0 : kbps;
+    return quality;
+}
+
 }  // namespace
 
 ShareDialog::ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent,
@@ -129,14 +139,15 @@ ScreenCapture::Source ShareDialog::source() const {
 bool ShareDialog::sound() const { return sound_->isChecked(); }
 
 ScreenEngine::Quality ShareDialog::quality() const {
-    ScreenEngine::Quality quality;
-    quality.fps = quality_->currentData().toInt();
-    // In either orientation, see fromBgra().
-    quality.maxHeight = resolution_->currentData().toInt();
-    quality.maxWidth = quality.maxHeight * 16 / 9;
-    const int kbps = static_cast<int>(std::lround(bitrate_->value() * 1000));
-    quality.maxKbps = kbps >= serverKbps_ ? 0 : kbps;
-    return quality;
+    return qualityOf(quality_->currentData().toInt(), resolution_->currentData().toInt(),
+                     static_cast<int>(std::lround(bitrate_->value() * 1000)), serverKbps_);
 }
+
+ScreenEngine::Quality ShareDialog::rememberedQuality(int serverKbps) {
+    // The dialog knows what may be chosen, and what counts if something else is stored.
+    return ShareDialog{{}, serverKbps}.quality();
+}
+
+bool ShareDialog::rememberedSound() { return QSettings{}.value("share/sound", false).toBool(); }
 
 }  // namespace openspeak::app

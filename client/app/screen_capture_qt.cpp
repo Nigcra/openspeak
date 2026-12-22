@@ -77,6 +77,8 @@ QList<ScreenCapture::Source> ScreenCapture::windows() {
     return result;
 }
 
+std::optional<ScreenCapture::Source> ScreenCapture::inFront(const std::any&) { return std::nullopt; }
+
 bool ScreenCapture::same(const Source& a, const Source& b) {
     if (a.screen || b.screen)
         return a.screen == b.screen;

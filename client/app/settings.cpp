@@ -189,6 +189,8 @@ Settings Settings::load() {
     s.skippedVersion = text("updates/skipped", QString{});
     s.closeToTray = flag("window/closeToTray", false);
     s.connectAtStart = flag("server/connectAtStart", false);
+    if (store.contains(QStringLiteral("remote/allowed")))
+        s.remoteControl = flag("remote/allowed", false);
     s.muteCode = number("keys/muteCode", 0, 0, 0xffff);
     s.muteName = text("keys/muteName");
     s.deafenCode = number("keys/deafenCode", 0, 0, 0xffff);
@@ -268,6 +270,8 @@ void Settings::save() const {
     set("updates/skipped", skippedVersion);
     set("window/closeToTray", closeToTray);
     set("server/connectAtStart", connectAtStart);
+    if (remoteControl)
+        set("remote/allowed", *remoteControl);
     set("keys/muteCode", muteCode);
     set("keys/muteName", muteName);
     set("keys/deafenCode", deafenCode);

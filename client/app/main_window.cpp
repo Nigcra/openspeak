@@ -53,6 +53,7 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
       connection_{audio_},
       sounds_{audio_, connection_},
       tray_{connection_},
+      remote_{[this](const QString& what, const QString& to) { return control(what, to); }},
       font_{QApplication::font()},
       capture_{connection_.screen()},
       soundCapture_{connection_.screenSound()},
@@ -225,6 +226,11 @@ MainWindow::MainWindow(bool useDevices, QWidget* parent)
         if (connected())
             connection_.setDeafened(!connection_.deafened());
     });
+    connect(&remote_, &RemoteControl::permissionWanted, this, &MainWindow::askAboutRemote);
+    connect(&connection_, &Connection::stateChanged, this, &MainWindow::tellRemote);
+    connect(&connection_, &Connection::serverChanged, this, &MainWindow::tellRemote);
+    connect(&connection_, &Connection::sharingChanged, this, &MainWindow::tellRemote);
+    connect(&connection_, &Connection::cameraChanged, this, &MainWindow::tellRemote);
     connect(connectPage_, &ConnectPage::serversChanged, this, [this](const QList<SavedServer>& servers) {
         settings_.servers = servers;
         settings_.save();
@@ -557,27 +563,130 @@ void MainWindow::askWhatToShare() {
                        changing ? std::optional{shared_} : std::nullopt};
     if (dialog.exec() != QDialog::Accepted)
         return;
-    if (changing) {
-        // Not to begin anew: it may have ended because we are in another channel now.
-        if (!connection_.sharing()) {
-            serverPage_->log(tr("Sharing had already ended, so nothing was changed."));
-            return;
-        }
+    // Not to begin anew: it may have ended because we are in another channel now.
+    if (changing && !connection_.sharing()) {
+        serverPage_->log(tr("Sharing had already ended, so nothing was changed."));
+        return;
+    }
+    share(dialog.source(), dialog.quality(), dialog.sound());
+}
+
+void MainWindow::share(const ScreenCapture::Source& source, const ScreenEngine::Quality& quality, bool sound) {
+    // Also if a Stream Deck began to share while we were asked what to.
+    if (connection_.sharing()) {
         // First of all, so that nothing of it comes after the change.
         capture_.stop();
         soundCapture_.stop();
-        connection_.changeSharing(dialog.quality(), dialog.sound());
+        connection_.changeSharing(quality, sound);
     } else {
-        connection_.startSharing(dialog.quality(), dialog.sound());
+        connection_.startSharing(quality, sound);
     }
-    shared_ = dialog.source();
-    // The connection may have ended while the window was open.
+    shared_ = source;
+    // The connection may have ended meanwhile, or not allow it.
     if (connection_.sharing()) {
-        capture_.start(dialog.source(), dialog.quality().fps);
-        serverPage_->setSharedSource(dialog.source().name, !dialog.source().screen);
-        if (dialog.sound())
-            soundCapture_.start(dialog.source());
+        capture_.start(source, quality.fps);
+        serverPage_->setSharedSource(source.name, !source.screen);
+        if (sound)
+            soundCapture_.start(source);
     }
+}
+
+QString MainWindow::control(const QString& what, const QString& to) {
+    // Windows does not see it as input, but whoever presses a key is there.
+    away_.noteActivity();
+    const bool front = what == QStringLiteral("share") && to == QStringLiteral("front");
+    if (!front && to != QStringLiteral("on") && to != QStringLiteral("off") && to != QStringLiteral("toggle"))
+        return QStringLiteral("unknown");
+    const auto wanted = [&to](bool now) { return to == QStringLiteral("toggle") ? !now : to == QStringLiteral("on"); };
+    const auto state = connection_.state();
+    // The same as for the keys: whoever mutes while reconnecting must not be heard afterwards.
+    if (state != Connection::State::Online && state != Connection::State::Reconnecting)
+        return QStringLiteral("not-connected");
+
+    if (what == QStringLiteral("microphone")) {
+        const bool now = !connection_.muted() && !connection_.deafened();
+        if (const bool on = wanted(now); on != now)
+            connection_.setMuted(!on);
+        return {};
+    }
+    if (what == QStringLiteral("sound")) {
+        const bool now = !connection_.deafened();
+        if (const bool on = wanted(now); on != now)
+            connection_.setDeafened(!on);
+        return {};
+    }
+    if (what == QStringLiteral("camera")) {
+        const bool on = wanted(connection_.cameraOn());
+        if (on != connection_.cameraOn())
+            toggleCamera();
+        return on == connection_.cameraOn() ? QString{} : QStringLiteral("no-right");
+    }
+    if (what != QStringLiteral("share"))
+        return QStringLiteral("unknown");
+    const bool sharing = connection_.sharing();
+    if (front && !sharing)
+        return QStringLiteral("not-sharing");
+    if (!front) {
+        const bool on = wanted(sharing);
+        if (!on)
+            connection_.stopSharing();
+        if (on == sharing || !on)
+            return {};
+        if (!connection_.mayShare())
+            return QStringLiteral("no-right");
+    }
+    const auto source = inFront_();
+    if (!source)
+        return QStringLiteral("no-window");
+    if (front && ScreenCapture::same(*source, shared_))
+        return {};
+    share(*source, ShareDialog::rememberedQuality(connection_.server().maxScreenKbps), ShareDialog::rememberedSound());
+    if (!connection_.sharing())
+        return QStringLiteral("no-right");
+    // Nobody was asked, and our window is behind that one: say what the others see now.
+    tray_.tell(tr("You are sharing this window now"), source->name);
+    return {};
+}
+
+void MainWindow::tellRemote() {
+    const auto state = connection_.state();
+    RemoteControl::State told;
+    told.connected = state == Connection::State::Online || state == Connection::State::Reconnecting;
+    if (told.connected) {
+        told.microphone = !connection_.muted() && !connection_.deafened();
+        told.sound = !connection_.deafened();
+        told.camera = connection_.cameraOn();
+        told.share = connection_.sharing();
+        told.mayCamera = connection_.mayShowCamera();
+        told.mayShare = connection_.mayShare();
+    }
+    remote_.setState(told);
+}
+
+void MainWindow::askAboutRemote() {
+    if (settings_.remoteControl || remoteBox_)
+        return;
+    // It could not be answered behind another question.
+    if (QApplication::activeModalWidget()) {
+        QTimer::singleShot(std::chrono::seconds{1}, this, &MainWindow::askAboutRemote);
+        return;
+    }
+    remoteBox_ = new QMessageBox{QMessageBox::Question, tr("Stream Deck"),
+                                 tr("A Stream Deck wants to control OpenSpeak. Its keys could then turn microphone, "
+                                    "sound and camera on and off and share the window in front, without asking again. "
+                                    "Allow this? You can change it in the settings."),
+                                 QMessageBox::Yes | QMessageBox::No, this};
+    remoteBox_->setObjectName("remoteBox");
+    remoteBox_->setAttribute(Qt::WA_DeleteOnClose);
+    remoteBox_->setDefaultButton(QMessageBox::No);
+    connect(remoteBox_, &QMessageBox::finished, this, [this](int answer) {
+        settings_.remoteControl = answer == QMessageBox::Yes;
+        settings_.save();
+        remote_.setAllowed(settings_.remoteControl);
+    });
+    // Not to stop everything else until it is answered.
+    remoteBox_->setModal(false);
+    remoteBox_->show();
 }
 
 void MainWindow::toggleCamera() {
@@ -836,6 +945,10 @@ void MainWindow::applySettings(const Settings& settings) {
         cameraCapture_.start(settings_.cameraDevice);
     audio_.apply(settings_);
     sounds_.apply(settings_);
+    remote_.setAllowed(settings_.remoteControl);
+    // Answered in the settings.
+    if (settings_.remoteControl && remoteBox_)
+        remoteBox_->deleteLater();
     if (applyTheme(settings_.theme, font_, settings_.textPercent))
         connectPage_->setServers(settings_.servers);  // Its icons have the old colors.
     // Tests choose for themselves, whatever the computer is doing.

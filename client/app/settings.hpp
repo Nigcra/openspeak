@@ -102,6 +102,8 @@ struct Settings {
     QString skippedVersion;  ///< Not offered again.
     bool closeToTray = false;     ///< Closing the window leaves OpenSpeak running.
     bool connectAtStart = false;  ///< To the server used last.
+    /// Whether a Stream Deck may press our buttons, see RemoteControl; nothing until asked.
+    std::optional<bool> remoteControl;
 
     /// Short sounds for what happens, at this share of the output volume; 0 for none.
     int soundPercent = 50;

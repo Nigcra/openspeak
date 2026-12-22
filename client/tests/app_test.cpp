@@ -24,6 +24,7 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocalSocket>
 #include <QListWidget>
 #include <QMenu>
 #include <QNetworkAccessManager>
@@ -85,6 +86,7 @@
 #include "app/meeting_window.hpp"
 #include "app/message_input.hpp"
 #include "app/chat.hpp"
+#include "app/remote_control.hpp"
 #include "app/screen_window.hpp"
 #include "app/secrets.hpp"
 #include "app/server_page.hpp"
@@ -286,6 +288,50 @@ struct Window : MainWindow {
         return channels.join(QStringLiteral(" | "));
     }
 };
+
+/// Speaks with a RemoteControl as the plugin for the Stream Deck does.
+struct Remote {
+    QLocalSocket socket;
+    QJsonObject state;
+    QList<QJsonObject> answers;
+    int states = 0;
+
+    explicit Remote(const QString& name) {
+        QObject::connect(&socket, &QLocalSocket::readyRead, &socket, [this] {
+            while (socket.canReadLine()) {
+                const auto message = QJsonDocument::fromJson(socket.readLine()).object();
+                if (message["event"].toString() == QStringLiteral("state")) {
+                    state = message;
+                    ++states;
+                } else {
+                    answers << message;
+                }
+            }
+        });
+        socket.connectToServer(name);
+    }
+    /// Why it was refused, "done", or "nothing" if there was no answer.
+    QString ask(const char* what, const char* to) {
+        answers.clear();
+        const int id = ++id_;
+        socket.write(QJsonDocument{QJsonObject{{"id", id}, {"do", what}, {"to", to}}}.toJson(QJsonDocument::Compact) + '\n');
+        if (!QTest::qWaitFor([&] { return !answers.isEmpty(); }) || answers.first()["id"].toInt() != id)
+            return QStringLiteral("nothing");
+        const auto reason = answers.first()["reason"].toString();
+        return reason.isEmpty() ? answers.first()["event"].toString() : reason;
+    }
+    bool shows(const char* what, const char* value) {
+        return QTest::qWaitFor([&] { return state[QLatin1StringView{what}].toString() == QLatin1StringView{value}; });
+    }
+
+private:
+    int id_ = 0;
+};
+
+/// A name for a pipe that no other test uses.
+QString pipeName(const char* test) {
+    return QStringLiteral("OpenSpeak-test-%1-%2").arg(QLatin1StringView{test}).arg(QCoreApplication::applicationPid());
+}
 
 bool hasSource(const QString& name) {
     return std::ranges::any_of(ScreenCapture::sources(), [&](const auto& s) { return s.name == name; });
@@ -2797,6 +2843,267 @@ private Q_SLOTS:
         QVERIFY(others[1].waitForFinished());
         QTRY_VERIFY(!a.connection().sharing());
         QSettings{}.remove(QStringLiteral("share"));
+    }
+
+    void remoteControlTalks() {
+        QStringList asked;
+        RemoteControl control{[&](const QString& what, const QString& to) {
+            asked << what + u' ' + to;
+            return what == QStringLiteral("share") ? QStringLiteral("no-window") : QString{};
+        }};
+        QSignalSpy wanted{&control, &RemoteControl::permissionWanted};
+        const auto name = pipeName("talks");
+        QVERIFY(control.listen(name));
+        control.setState({.connected = true, .microphone = true, .sound = true, .mayShare = true});
+
+        // Until the user has said yes, nothing is done, and nothing is told.
+        Remote remote{name};
+        QTRY_COMPARE(remote.states, 1);
+        QCOMPARE(wanted.size(), 1);
+        QVERIFY(!remote.state["allowed"].toBool() && !remote.state["connected"].toBool());
+        QCOMPARE(remote.ask("microphone", "off"), QStringLiteral("not-allowed"));
+        control.setAllowed(false);
+        QCOMPARE(remote.ask("microphone", "off"), QStringLiteral("not-allowed"));
+        control.setState({.connected = true, .microphone = true, .sound = true, .share = false, .mayShare = true});
+        QVERIFY(asked.isEmpty());
+
+        control.setAllowed(true);
+        QTRY_VERIFY(remote.state["allowed"].toBool() && remote.state["connected"].toBool());
+        QCOMPARE(remote.state["version"].toString(), QStringLiteral(OPENSPEAK_VERSION));
+        QCOMPARE(remote.state["microphone"].toString(), QStringLiteral("on"));
+        QCOMPARE(remote.state["camera"].toString(), QStringLiteral("off"));
+        QVERIFY(remote.state["may"].toObject()["share"].toBool() && !remote.state["may"].toObject()["camera"].toBool());
+        QCOMPARE(remote.ask("microphone", "off"), QStringLiteral("done"));
+        QCOMPARE(remote.ask("share", "on"), QStringLiteral("no-window"));
+        QCOMPARE(asked, (QStringList{QStringLiteral("microphone off"), QStringLiteral("share on")}));
+
+        // Only what has changed is told, to everybody.
+        Remote second{name};
+        QTRY_COMPARE(second.states, 1);
+        QCOMPARE(wanted.size(), 1);
+        const int before = remote.states;
+        control.setState({.connected = true, .microphone = true, .sound = true, .mayShare = true});
+        control.setState({.connected = true, .sound = true, .mayShare = true});
+        QVERIFY(remote.shows("microphone", "off") && second.shows("microphone", "off"));
+        QCOMPARE(remote.states, before + 1);
+
+        // Several in one go, half of one, and what is no message at all.
+        asked.clear();
+        remote.answers.clear();
+        remote.socket.write("{\"do\":\"sound\",\"to\":\"off\"}\n\n{\"do\":\"sound\",\"to\":\"on\"}\n{\"do\":\"cam");
+        QTRY_COMPARE(remote.answers.size(), 2);
+        remote.socket.write("era\",\"to\":\"on\",\"later\":1}\n");
+        QTRY_COMPARE(remote.answers.size(), 3);
+        QCOMPARE(asked, (QStringList{QStringLiteral("sound off"), QStringLiteral("sound on"), QStringLiteral("camera on")}));
+        remote.socket.write("nonsense\n[1]\n");
+        QTRY_COMPARE(remote.answers.size(), 5);
+
+        // Too long a line ends the connection, for this one only.
+        remote.socket.write(QByteArray(3 * RemoteControl::kLine, 'x'));
+        QTRY_COMPARE(remote.socket.state(), QLocalSocket::UnconnectedState);
+        QCOMPARE(second.ask("sound", "on"), QStringLiteral("done"));
+
+        // Not more than so many at once; others may come when one has gone.
+        std::vector<std::unique_ptr<Remote>> many;
+        for (int i = 1; i < RemoteControl::kConnections; ++i)
+            many.push_back(std::make_unique<Remote>(name));
+        for (const auto& each : many)
+            QTRY_COMPARE(each->states, 1);
+        Remote tooMany{name};
+        QTRY_COMPARE(tooMany.socket.state(), QLocalSocket::UnconnectedState);
+        QCOMPARE(tooMany.states, 0);
+        many.pop_back();
+        QTest::qWait(200);
+        Remote next{name};
+        QTRY_COMPARE(next.states, 1);
+    }
+
+    void remoteControlBelongsToTheFirst() {
+#ifdef Q_OS_WIN
+        using namespace std::chrono_literals;
+        const auto name = pipeName("first");
+        auto first = std::make_unique<RemoteControl>([](const QString&, const QString&) { return QStringLiteral("first"); });
+        RemoteControl second{[](const QString&, const QString&) { return QStringLiteral("second"); }};
+        for (auto* control : {first.get(), &second}) {
+            control->setAllowed(true);
+            control->listenWhenFree(name, 50ms);
+        }
+        for (int i = 0; i < 5; ++i) {
+            Remote remote{name};
+            QCOMPARE(remote.ask("sound", "on"), QStringLiteral("first"));
+        }
+        // Whoever is left takes over.
+        first.reset();
+        QTest::qWait(200);
+        Remote remote{name};
+        QCOMPARE(remote.ask("sound", "on"), QStringLiteral("second"));
+#else
+        QSKIP("only on Windows");
+#endif
+    }
+
+    void remoteControlPressesTheButtons() {
+        Window a;
+        const auto name = pipeName("presses");
+        QVERIFY(a.remoteControl().listen(name));
+        std::optional<ScreenCapture::Source> front;
+        a.setWindowInFront([&] { return front; });
+
+        // Asked once, and what was answered is kept.
+        Remote remote{name};
+        QTRY_VERIFY(a.findChild<QMessageBox*>("remoteBox"));
+        Remote impatient{name};
+        QTRY_COMPARE(impatient.states, 1);
+        QCOMPARE(a.findChildren<QMessageBox*>("remoteBox").size(), 1);
+        QVERIFY(!Settings::load().remoteControl);
+        picture(*a.findChild<QMessageBox*>("remoteBox"), QStringLiteral("60-remote"));
+        a.findChild<QMessageBox*>("remoteBox")->button(QMessageBox::Yes)->click();
+        QTRY_VERIFY(remote.state["allowed"].toBool());
+        QCOMPARE(Settings::load().remoteControl, std::optional{true});
+        QCOMPARE(remote.ask("microphone", "toggle"), QStringLiteral("not-connected"));
+        QVERIFY(!a.connection().muted());
+
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        QTRY_VERIFY(remote.state["connected"].toBool() && remote.state["may"].toObject()["share"].toBool());
+        QVERIFY(remote.shows("microphone", "on") && remote.shows("sound", "on"));
+        QCOMPARE(remote.ask("microphone", "toggle"), QStringLiteral("done"));
+        QVERIFY(a.connection().muted() && remote.shows("microphone", "off"));
+        QCOMPARE(remote.ask("microphone", "off"), QStringLiteral("done"));
+        QVERIFY(a.connection().muted());
+        // The buttons in the window reach the keys.
+        a.get<QPushButton>("microphone")->click();
+        QVERIFY(remote.shows("microphone", "on"));
+        // Without sound, we are not heard; the microphone brings back both.
+        QCOMPARE(remote.ask("sound", "off"), QStringLiteral("done"));
+        QVERIFY(a.connection().deafened() && remote.shows("sound", "off") && remote.shows("microphone", "off"));
+        QCOMPARE(remote.ask("microphone", "on"), QStringLiteral("done"));
+        QVERIFY(!a.connection().deafened() && remote.shows("sound", "on") && remote.shows("microphone", "on"));
+
+        QCOMPARE(remote.ask("share", "on"), QStringLiteral("no-window"));
+        QCOMPARE(remote.ask("share", "front"), QStringLiteral("not-sharing"));
+        QVERIFY(!a.connection().sharing());
+        a.connection().startSharing({});
+        QVERIFY(remote.shows("share", "on"));
+        // Rather go on with what is shared than show nothing.
+        QCOMPARE(remote.ask("share", "front"), QStringLiteral("no-window"));
+        QVERIFY(a.connection().sharing());
+        QCOMPARE(remote.ask("share", "toggle"), QStringLiteral("done"));
+        QVERIFY(!a.connection().sharing() && remote.shows("share", "off"));
+        QCOMPARE(remote.ask("share", "off"), QStringLiteral("done"));
+        QCOMPARE(remote.ask("microphone", "front"), QStringLiteral("unknown"));
+        QCOMPARE(remote.ask("reboot", "on"), QStringLiteral("unknown"));
+
+        // Taken back in the settings, whose other changes leave it as it is.
+        QTimer::singleShot(0, &a, [&] {
+            auto* dialog = qobject_cast<SettingsDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto* box = dialog->findChild<QCheckBox*>(QStringLiteral("remoteControl"));
+            QVERIFY(box->isChecked());
+            box->click();
+            dialog->accept();
+        });
+        a.get<QPushButton>("settings")->click();
+        QCOMPARE(Settings::load().remoteControl, std::optional{false});
+        QTRY_VERIFY(!remote.state["allowed"].toBool() && !remote.state["connected"].toBool());
+        QCOMPARE(remote.ask("microphone", "off"), QStringLiteral("not-allowed"));
+    }
+
+    void settingsDoNotAnswerForTheUser() {
+        Audio audio{false};
+        SettingsDialog dialog{Settings::load(), audio};
+        QSignalSpy changed{&dialog, &SettingsDialog::changed};
+        dialog.findChild<QCheckBox*>(QStringLiteral("echoCancellation"))->click();
+        QVERIFY(!changed.last().first().value<Settings>().remoteControl);
+        auto* box = dialog.findChild<QCheckBox*>(QStringLiteral("remoteControl"));
+        box->click();
+        QCOMPARE(changed.last().first().value<Settings>().remoteControl, std::optional{true});
+        box->click();
+        QCOMPARE(changed.last().first().value<Settings>().remoteControl, std::optional{false});
+    }
+
+    /// Shares the window in front and then another one, while somebody watches.
+    void windowsInFrontAreShared() {
+#ifdef Q_OS_WIN
+        if (!qEnvironmentVariableIsSet("OPENSPEAK_CAPTURE"))
+            QSKIP("needs a desktop, see OPENSPEAK_CAPTURE");
+        std::array<QProcess, 2> others;
+        std::array<QString, 2> titles;
+        std::array<HWND, 2> windows{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            titles[i] = QStringLiteral("OpenSpeak front %1 %2").arg(i).arg(QCoreApplication::applicationPid());
+            others[i].start(QCoreApplication::applicationFilePath(), {QStringLiteral("--window"), titles[i]});
+            QTRY_VERIFY(hasSource(titles[i]));
+            windows[i] = FindWindowW(nullptr, reinterpret_cast<const wchar_t*>(titles[i].utf16()));
+            QVERIFY(windows[i]);
+        }
+        const auto nameOf = [](HWND window) {
+            const auto source = ScreenCapture::inFront(std::any{window});
+            return source ? source->name : QString{};
+        };
+        QCOMPARE(nameOf(windows[0]), titles[0]);
+        QCOMPARE(nameOf(windows[1]), titles[1]);
+        // Not the desktop, nor the task bar.
+        QCOMPARE(nameOf(GetShellWindow()), QString{});
+        QCOMPARE(nameOf(FindWindowW(L"Shell_TrayWnd", nullptr)), QString{});
+        // With our own in front, the one behind it.
+        QWidget own;
+        own.setWindowTitle(QStringLiteral("own"));
+        own.setAttribute(Qt::WA_ShowWithoutActivating);
+        own.show();
+        const auto ours = reinterpret_cast<HWND>(own.winId());
+        const UINT keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        for (const auto i : {0, 1}) {
+            // Both at the top, ours above that one.
+            QVERIFY(SetWindowPos(windows[i], HWND_TOPMOST, 0, 0, 0, 0, keep));
+            QVERIFY(SetWindowPos(ours, HWND_TOPMOST, 0, 0, 0, 0, keep));
+            QCOMPARE(nameOf(ours), titles[i]);
+        }
+        own.close();
+
+        Window a, b;
+        const auto name = pipeName("front");
+        QVERIFY(a.remoteControl().listen(name));
+        a.remoteControl().setAllowed(true);
+        HWND front = windows[0];
+        a.setWindowInFront([&] { return ScreenCapture::inFront(std::any{front}); });
+        QSignalSpy told{&a.tray(), &Tray::told};
+        a.login(port_, QStringLiteral("Anna"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().voiceReady(), 10000);
+        b.login(port_, QStringLiteral("Ben"));
+        QTRY_VERIFY_WITH_TIMEOUT(b.connection().voiceReady(), 10000);
+        Remote remote{name};
+        QCOMPARE(remote.ask("share", "toggle"), QStringLiteral("done"));
+        QVERIFY(remote.shows("share", "on"));
+        QCOMPARE(told.size(), 1);
+        QCOMPARE(told.first().at(1).toString(), titles[0]);
+        QTRY_VERIFY(b.connection().mayWatch(*a.connection().self()));
+        b.connection().watch(a.connection().self()->sessionId);
+        QTRY_VERIFY_WITH_TIMEOUT(!b.screenWindow().picture().isNull(), 10000);
+
+        // The same again changes nothing; another one is shared without those watching noticing an end.
+        QCOMPARE(remote.ask("share", "front"), QStringLiteral("done"));
+        QCOMPARE(told.size(), 1);
+        QSignalSpy ended{&b.connection(), &Connection::watchingChanged};
+        front = windows[1];
+        QCOMPARE(remote.ask("share", "front"), QStringLiteral("done"));
+        QCOMPARE(told.size(), 2);
+        QCOMPARE(told.last().at(1).toString(), titles[1]);
+        QVERIFY(a.get<QLabel>("shareText")->text().contains(titles[1]));
+        others[0].kill();
+        QVERIFY(others[0].waitForFinished());
+        QTest::qWait(1000);
+        const auto seen = a.connection().screen().stats().framesSent;
+        QTRY_VERIFY_WITH_TIMEOUT(a.connection().screen().stats().framesSent > seen + 2, 10000);
+        QCOMPARE(ended.count(), 0);
+        // A window that is closed ends it, which the key shows.
+        others[1].kill();
+        QVERIFY(others[1].waitForFinished());
+        QVERIFY(remote.shows("share", "off"));
+        QCOMPARE(remote.ask("share", "on"), QStringLiteral("no-window"));
+#else
+        QSKIP("only on Windows");
+#endif
     }
 
     void closedWindowsAreNoticed() {

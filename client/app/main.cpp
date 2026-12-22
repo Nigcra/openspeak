@@ -211,6 +211,9 @@ int main(int argc, char** argv) {
     window->show();
     QLocalServer links;
     receiveLinks(links, *window);
+#ifdef Q_OS_WIN
+    window->remoteControl().listenWhenFree(QStringLiteral("OpenSpeak-control-") + qEnvironmentVariable("USERNAME"));
+#endif
     if (!link.isEmpty())
         QTimer::singleShot(0, window.get(), [&window, link] { window->openLink(link); });
     else

@@ -23,6 +23,10 @@ public:
     ShareDialog(const QList<ScreenCapture::Source>& sources, int serverKbps, QWidget* parent = nullptr,
                 const std::optional<ScreenCapture::Source>& current = {});
 
+    /// What was chosen the last time, for sharing without asking.
+    static ScreenEngine::Quality rememberedQuality(int serverKbps);
+    static bool rememberedSound();
+
     ScreenCapture::Source source() const;
     ScreenEngine::Quality quality() const;
     /// Whether to share the sound as well.

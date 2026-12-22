@@ -12,6 +12,9 @@
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 
+#include <QFileInfo>
+#include <QStringList>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -20,6 +23,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <thread>
 
@@ -54,6 +58,56 @@ bool canBeShown(HWND window) {
     // Suspended apps and those on other desktops claim to be visible.
     DWORD cloaked = 0;
     return FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || !cloaked;
+}
+
+QString titleOf(HWND window) {
+    std::array<wchar_t, 512> title{};
+    GetWindowTextW(window, title.data(), static_cast<int>(title.size()));
+    return QString::fromWCharArray(title.data()).trimmed();
+}
+
+/// The name of the program a window belongs to, such as "notepad"; empty if Windows does not tell.
+QString programOf(HWND window) {
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    const winrt::handle opened{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process)};
+    std::array<wchar_t, 1024> path{};
+    auto size = static_cast<DWORD>(path.size());
+    if (!opened || !QueryFullProcessImageNameW(opened.get(), 0, path.data(), &size))
+        return {};
+    return QFileInfo{QString::fromWCharArray(path.data(), size)}.completeBaseName();
+}
+
+/// Ours, or one from which somebody may have pressed the key.
+bool isController(HWND window, const QString& program) {
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    return process == GetCurrentProcessId() || program.compare(QStringLiteral("openspeak"), Qt::CaseInsensitive) == 0 ||
+           program.compare(QStringLiteral("StreamDeck"), Qt::CaseInsensitive) == 0;
+}
+
+/// The desktop, the task bar, the start menu, the lock screen and the like.
+bool isPartOfWindows(HWND window, const QString& program) {
+    if (window == GetShellWindow())
+        return true;
+    if (program.compare(QStringLiteral("explorer"), Qt::CaseInsensitive) == 0) {
+        // Its folders are windows like any other.
+        std::array<wchar_t, 64> name{};
+        GetClassNameW(window, name.data(), static_cast<int>(name.size()));
+        return std::wstring_view{name.data()} != L"CabinetWClass";
+    }
+    static const QStringList kPrograms{
+        QStringLiteral("StartMenuExperienceHost"), QStringLiteral("SearchHost"), QStringLiteral("SearchApp"),
+        QStringLiteral("ShellExperienceHost"),     QStringLiteral("ShellHost"),  QStringLiteral("LockApp"),
+        QStringLiteral("LogonUI"),                 QStringLiteral("consent"),    QStringLiteral("TextInputHost")};
+    return kPrograms.contains(program, Qt::CaseInsensitive);
+}
+
+/// The window that a dialog belongs to, or the window itself.
+HWND mainWindowOf(HWND window) {
+    const HWND owner = GetAncestor(window, GA_ROOTOWNER);
+    // Some programs hide the owner of all their windows.
+    return owner && canBeShown(owner) && !IsIconic(owner) && !titleOf(owner).isEmpty() ? owner : window;
 }
 
 winrt::com_ptr<ID3D11Device> createDevice() {
@@ -296,15 +350,40 @@ QList<ScreenCapture::Source> ScreenCapture::windows() {
     QList<Source> result;
     EnumWindows(
         [](HWND window, LPARAM list) {
-            std::array<wchar_t, 512> title{};
-            if (!canBeShown(window) || GetWindowTextW(window, title.data(), static_cast<int>(title.size())) == 0)
+            if (!canBeShown(window))
                 return TRUE;
-            if (const auto name = QString::fromWCharArray(title.data()).trimmed(); !name.isEmpty())
+            if (const auto name = titleOf(window); !name.isEmpty())
                 reinterpret_cast<QList<Source>*>(list)->append({name, {}, window});
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&result));
     return result;
+}
+
+std::optional<ScreenCapture::Source> ScreenCapture::inFront(const std::any& given) {
+    const auto* chosen = std::any_cast<HWND>(&given);
+    HWND window = chosen ? *chosen : GetForegroundWindow();
+    if (!window)
+        return std::nullopt;
+    window = GetAncestor(window, GA_ROOT);
+    auto program = programOf(window);
+    if (isController(window, program)) {
+        // In the order in which they lie on top of each other. Overlays of games and drivers, which
+        // nobody can click on, are not what anybody works in.
+        do {
+            window = GetWindow(window, GW_HWNDNEXT);
+            program = window ? programOf(window) : QString{};
+        } while (window && (!canBeShown(window) || IsIconic(window) || titleOf(window).isEmpty() ||
+                            (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) ||
+                            isController(window, program)));
+    }
+    if (!window || isPartOfWindows(window, program))
+        return std::nullopt;
+    window = mainWindowOf(window);
+    if (!canBeShown(window) || IsIconic(window))
+        return std::nullopt;
+    const auto title = titleOf(window);
+    return Source{title.isEmpty() ? program : title, {}, window};
 }
 
 bool ScreenCapture::same(const Source& a, const Source& b) {

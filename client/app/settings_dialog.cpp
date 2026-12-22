@@ -258,6 +258,17 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
                         "keys from others then."));
     keys->setVisible(KeyWatcher::supported());
 
+    remoteControl_ = check(tr("Let a Stream Deck control OpenSpeak"), settings.remoteControl.value_or(false));
+    remoteControl_->setObjectName("remoteControl");
+    remoteControl_->setToolTip(tr("Its keys can turn microphone, sound and camera on and off and share the window in "
+                                  "front. Needs the OpenSpeak plugin for the Stream Deck."));
+    auto* remote = new QGroupBox{tr("Stream Deck")};
+    auto* remoteLayout = new QVBoxLayout{remote};
+    remoteLayout->addWidget(remoteControl_);
+#ifndef Q_OS_WIN
+    remote->hide();
+#endif
+
     auto* sounds = new QGroupBox{tr("Sounds")};
     auto* soundsForm = new QFormLayout{sounds};
     soundVolume_ = slider(0, 100, settings.soundPercent);
@@ -525,7 +536,7 @@ SettingsDialog::SettingsDialog(const Settings& settings, Audio& audio, QWidget* 
     auto* tabs = new QTabWidget;
     tabs->setObjectName("pages");
     tabs->addTab(page({devices, transmit, processing, hearing}), tr("Voice"));
-    tabs->addTab(page({keys, sounds, notifications}), tr("Keys and sounds"));
+    tabs->addTab(page({keys, remote, sounds, notifications}), tr("Keys and sounds"));
     tabs->addTab(page({view, startAndEnd, away, files, screens}), tr("Window"));
     tabs->addTab(page({profile, updates}), tr("Profile and updates"));
     auto* layout = new QVBoxLayout{this};
@@ -631,6 +642,9 @@ void SettingsDialog::collect() {
     settings_.slots = slots_->currentData().toInt();
     settings_.closeToTray = closing_->currentData().toBool();
     settings_.connectAtStart = connectAtStart_->isChecked();
+    // Whoever changes something else has not answered this yet.
+    if (remoteControl_->isChecked() != settings_.remoteControl.value_or(false))
+        settings_.remoteControl = remoteControl_->isChecked();
     settings_.awayMinutes = awayMinutes_->value();
     settings_.uploads = uploads_->value();
     settings_.downloads = downloads_->value();

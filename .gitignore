@@ -31,3 +31,13 @@ __pycache__/
 openspeak.db
 openspeak.db-*
 openspeak-before-restore-*.json
+
+# Stream Deck plugin; what build.mjs makes
+/streamdeck/node_modules/
+/streamdeck/dist/
+/streamdeck/*.sdPlugin/bin/
+/streamdeck/*.sdPlugin/logs/
+/streamdeck/*.sdPlugin/imgs/keys/
+/streamdeck/*.sdPlugin/imgs/list/
+/streamdeck/*.sdPlugin/imgs/category.svg
+/streamdeck/*.sdPlugin/LICENSES.txt

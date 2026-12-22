@@ -1,0 +1,134 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "io.github.bonkersger.openspeak",
+  "Name": "OpenSpeak",
+  "Version": "0.1.0.0",
+  "Author": "OpenSpeak",
+  "Description": "Control OpenSpeak: microphone, headphones, camera and sharing the active window.",
+  "URL": "https://github.com/bonkersGER/openspeak",
+  "SupportURL": "https://github.com/bonkersGER/openspeak/issues",
+  "Category": "OpenSpeak",
+  "CategoryIcon": "imgs/category",
+  "Icon": "imgs/plugin",
+  "CodePath": "bin/plugin.mjs",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24"
+  },
+  "Actions": [
+    {
+      "UUID": "io.github.bonkersger.openspeak.microphone",
+      "Name": "Microphone",
+      "Tooltip": "Turns your microphone off and on",
+      "Icon": "imgs/list/microphone",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/microphone-on",
+          "Name": "Microphone on",
+          "ShowTitle": true
+        },
+        {
+          "Image": "imgs/keys/microphone-off",
+          "Name": "Microphone off",
+          "ShowTitle": true
+        }
+      ]
+    },
+    {
+      "UUID": "io.github.bonkersger.openspeak.sound",
+      "Name": "Headphones",
+      "Tooltip": "Turns all sound off and on, and your microphone with it",
+      "Icon": "imgs/list/sound",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/sound-on",
+          "Name": "Sound on",
+          "ShowTitle": true
+        },
+        {
+          "Image": "imgs/keys/sound-off",
+          "Name": "Sound off",
+          "ShowTitle": true
+        }
+      ]
+    },
+    {
+      "UUID": "io.github.bonkersger.openspeak.camera",
+      "Name": "Camera",
+      "Tooltip": "Shows your camera to the others in your channel",
+      "Icon": "imgs/list/camera",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/camera-off",
+          "Name": "Camera off",
+          "ShowTitle": true
+        },
+        {
+          "Image": "imgs/keys/camera-on",
+          "Name": "Camera on",
+          "ShowTitle": true
+        }
+      ]
+    },
+    {
+      "UUID": "io.github.bonkersger.openspeak.screen",
+      "Name": "Share active window",
+      "Tooltip": "Shares the window in front; press again to stop",
+      "Icon": "imgs/list/screen",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/screen-off",
+          "Name": "Stop sharing",
+          "ShowTitle": true
+        },
+        {
+          "Image": "imgs/keys/screen-on",
+          "Name": "Share",
+          "ShowTitle": true
+        }
+      ]
+    },
+    {
+      "UUID": "io.github.bonkersger.openspeak.switch",
+      "Name": "Switch shared window",
+      "Tooltip": "Shares the window in front instead, without stopping",
+      "Icon": "imgs/list/switch",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/keys/switch-on",
+          "Name": "Switch",
+          "ShowTitle": true
+        }
+      ]
+    }
+  ]
+}

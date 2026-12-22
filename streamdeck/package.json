@@ -1,0 +1,23 @@
+{
+  "name": "openspeak-streamdeck",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "test": "node --test --test-timeout=30000 \"tests/*.test.ts\"",
+    "validate": "streamdeck validate --no-update-check io.github.bonkersger.openspeak.sdPlugin",
+    "pack": "streamdeck pack --no-update-check --force --output dist io.github.bonkersger.openspeak.sdPlugin"
+  },
+  "dependencies": {
+    "@elgato/streamdeck": "^3.0.8"
+  },
+  "devDependencies": {
+    "@elgato/cli": "^1.10.7",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "ws": "^8.19.0"
+  }
+}

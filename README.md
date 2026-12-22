@@ -343,6 +343,7 @@ database tests against it as well. Neither CI nor Docker builds it.
 ```powershell
 scripts\test-server.ps1                 # server tests, including those with a database
 scripts\build-web.ps1 -Test             # web interface in a real browser (Edge)
+scripts\build-streamdeck.ps1            # Stream Deck plugin; also packs it into streamdeck\dist
 scripts\build-client.ps1                # also runs the client's tests; the windows need a server build
 scripts\e2e.ps1                         # C++ clients against the server, with and without encryption (Linux: e2e.sh)
 scripts\test-installer.ps1              # installs, updates and uninstalls the installer silently

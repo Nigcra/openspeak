@@ -2,6 +2,7 @@
 
 #include <QFont>
 #include <QMainWindow>
+#include <QPointer>
 #include <QTimer>
 
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include "app/away.hpp"
 #include "app/connection.hpp"
 #include "app/camera_capture.hpp"
+#include "app/remote_control.hpp"
 #include "app/screen_capture.hpp"
 #include "app/sound_capture.hpp"
 #include "app/settings.hpp"
@@ -24,6 +26,7 @@
 #include "core/profile.hpp"
 
 class QLabel;
+class QMessageBox;
 class QProgressBar;
 class QPushButton;
 class QStackedWidget;
@@ -84,6 +87,10 @@ public:
     /// Shows the window again, whether it is minimized or closed while the program goes on.
     void bringToFront();
     Tray& tray() { return tray_; }
+    /// For the Stream Deck; whoever starts the program lets it listen.
+    RemoteControl& remoteControl() { return remote_; }
+    /// What tells which window is in front; tests replace it.
+    void setWindowInFront(std::function<std::optional<ScreenCapture::Source>()> inFront) { inFront_ = std::move(inFront); }
 
 Q_SIGNALS:
     /// The program shall end: the window was closed for good, or an installer replaces it.
@@ -112,6 +119,13 @@ private:
     bool askToTrustLink(const ServerAddress& address);
     void openSettings();
     void askWhatToShare();
+    /// Begins to share, or changes to this if something is shared already.
+    void share(const ScreenCapture::Source& source, const ScreenEngine::Quality& quality, bool sound);
+    /// See RemoteControl::Handler.
+    QString control(const QString& what, const QString& to);
+    void tellRemote();
+    /// Asks once whether a Stream Deck may control us.
+    void askAboutRemote();
     void showWatching();
     /// Who the meeting window shows, and which webcams are drawn over screens.
     void updateCameras();
@@ -132,6 +146,9 @@ private:
     Sounds sounds_;
     AwayDetector away_;
     Tray tray_;
+    RemoteControl remote_;
+    QPointer<QMessageBox> remoteBox_;  ///< While that is asked.
+    std::function<std::optional<ScreenCapture::Source>()> inFront_ = [] { return ScreenCapture::inFront(); };
     bool quitting_ = false;  ///< Closing the window must not be refused any more.
     QFont font_;  ///< Of the system, which the chosen text size is a share of.
     bool wasOnline_ = false;

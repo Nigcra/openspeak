@@ -870,6 +870,18 @@
         <translation>Das Teilen war schon beendet, deshalb wurde nichts geändert.</translation>
     </message>
     <message>
+        <source>You are sharing this window now</source>
+        <translation>Du teilst jetzt dieses Fenster</translation>
+    </message>
+    <message>
+        <source>Stream Deck</source>
+        <translation>Stream Deck</translation>
+    </message>
+    <message>
+        <source>A Stream Deck wants to control OpenSpeak. Its keys could then turn microphone, sound and camera on and off and share the window in front, without asking again. Allow this? You can change it in the settings.</source>
+        <translation>Ein Stream Deck möchte OpenSpeak steuern. Seine Tasten könnten dann ohne weitere Rückfrage Mikrofon, Ton und Kamera ein- und ausschalten und das Fenster im Vordergrund teilen. Erlauben? Du kannst es in den Einstellungen ändern.</translation>
+    </message>
+    <message>
         <source>Turn to the right</source>
         <translation>Nach rechts drehen</translation>
     </message>
@@ -1706,6 +1718,18 @@ Klicken für den Verbindungsstatus</translation>
     <message>
         <source>Sound off and on</source>
         <translation>Ton aus und ein</translation>
+    </message>
+    <message>
+        <source>Let a Stream Deck control OpenSpeak</source>
+        <translation>Steuerung durch ein Stream Deck erlauben</translation>
+    </message>
+    <message>
+        <source>Its keys can turn microphone, sound and camera on and off and share the window in front. Needs the OpenSpeak plugin for the Stream Deck.</source>
+        <translation>Seine Tasten können Mikrofon, Ton und Kamera ein- und ausschalten und das Fenster im Vordergrund teilen. Dazu braucht es das OpenSpeak-Addon für das Stream Deck.</translation>
+    </message>
+    <message>
+        <source>Stream Deck</source>
+        <translation>Stream Deck</translation>
     </message>
     <message>
         <source>Sounds</source>
