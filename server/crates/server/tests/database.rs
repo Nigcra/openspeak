@@ -2285,13 +2285,15 @@ async fn administrators_can_add_a_code_from_an_app(kind: Kind) {
     let secret = secret.as_str().unwrap().to_owned();
     let body = json!({ "password": PASSWORD, "secret": secret, "code": app_code(&secret, 0) });
     bea.ok("PUT", "/me/two-factor", body).await;
-    let login = json!({ "name": "Bea", "password": PASSWORD, "code": app_code(&secret, 0) });
+    // The very same one again later: a new one may be due in between, and that one would do.
+    let used = app_code(&secret, 0);
+    let login = json!({ "name": "Bea", "password": PASSWORD, "code": used });
     let token = anonymous.ok("POST", "/login", login).await["token"].as_str().unwrap().to_owned();
     let bea = Api { server, token };
     let backup = api.get("/backup").await;
     let saved = backup["accounts"].as_array().unwrap().iter().find(|a| a["name"] == "Bea").unwrap();
     assert!(saved["totp_secret"].is_string(), "{saved}");
-    let body = json!({ "password": PASSWORD, "code": app_code(&secret, 0) });
+    let body = json!({ "password": PASSWORD, "code": used });
     assert_eq!(bea.err("DELETE", "/me/two-factor", body).await, "authentication_failed");
     let body = json!({ "password": PASSWORD, "code": app_code(&secret, 1) });
     bea.ok("DELETE", "/me/two-factor", body).await;
