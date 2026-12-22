@@ -29,7 +29,8 @@ the user confirms that it is the same server.
 Clients before 0.1.6 that connect without TLS from another computer get only `error` with
 `unsupported_version` and `client` set to `0.1.6`, and the connection closes.
 
-1. The server sends `challenge` with `nonce` and `server_id`.
+1. The server sends `challenge` with `nonce` and `server_id`, and `bound` if clients should say which
+   server they see, see [Profiles](#profiles).
 2. The client sends `hello` within 10 seconds. Anything else first is an error.
 3. The server answers `welcome`, or `error` and closes the connection.
 4. The client sends `media_offer`, the server answers `media_answer`.
@@ -76,7 +77,23 @@ bytes and derives a separate Ed25519 key for every server from it:
 tell that two keys belong to the same person.
 
 `identity` holds the Base64 of the 32-byte `public_key` and of the `signature` of
-`"openspeak login v1\n" + nonce + "\n" + server_id` with that key. The server stores only the
+`"openspeak login v1\n" + nonce + "\n" + server_id` with that key.
+
+A server that somebody visits could pass on the challenge of another one and log in there with the
+answer. So if the `challenge` has `bound`, and the connection is encrypted, `identity` also holds
+`server`: `key`, the fingerprint of the key in the certificate that the client sees, as in links, and
+`host`, the name it connected to in lower case, without the port. `host` is only set if an authority
+signed the certificate for that name, and empty otherwise. The signature is then of
+`"openspeak login v2\n" + nonce + "\n" + server_id + "\n" + key + "\n" + host`. The server compares
+`key` with its own certificate, or `host` with the names given with `--public-host`, and refuses
+anything else with `wrong_server`. Behind a proxy without `--public-host` it cannot compare, and does not
+send `bound`.
+
+Clients before 0.1.31 do not send `server` and are let in, unless the server runs with
+`--refuse-old-logins`, or the profile has sent it before: then the login may come from somebody in
+between who left out `bound`. The answer is `unsupported_version`, with `client` set to `0.1.31`.
+
+The server stores only the
 public key. A profile it does not know yet gets an account with the profile's nickname, which
 admins can then put into groups; until then it has the rights that everybody has. The
 fingerprint shown to people and admins is the first 8 bytes of SHA-256 of the public key, as
@@ -132,7 +149,7 @@ include the receiver. Changes are sent to everyone, including whoever caused the
 Error codes: `unsupported_version`, `bad_message`, `not_authenticated`, `authentication_failed`,
 `invalid_nickname`, `nickname_in_use`, `server_full`, `unknown_channel`, `media_failed`,
 `account_required` (the nickname belongs to an account, a bot or a profile with groups),
-`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `too_many_messages` (this text was not delivered), `flooding` (far too much of anything; the server closes the connection), `too_many_channel_changes` (`join` came too often;
+`profile_required` (`hello` without `identity`, `account_password` or `bot_key`), `too_many_attempts`, `wrong_server` (the profile signed that it sees another server), `too_many_messages` (this text was not delivered), `flooding` (far too much of anything; the server closes the connection), `too_many_channel_changes` (`join` came too often;
 the user stays where they are), `kicked`, `banned`,
 `permission_denied`, `invalid_request`, `name_taken`, `not_found`, `unavailable` (no database).
 After `kicked` and `banned` the server closes the connection, and clients must not reconnect on

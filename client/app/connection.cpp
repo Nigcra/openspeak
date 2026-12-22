@@ -1464,6 +1464,9 @@ QString Connection::describe(const std::string& code, const std::string& message
     const auto reason = QString::fromStdString(message);
     if (code == "authentication_failed")
         return config_.password.empty() ? tr("This server needs a password.") : tr("The password is wrong.");
+    if (code == "wrong_server")
+        return tr("The login was refused, as you do not see the server's own certificate. Either somebody is in "
+                  "between, or whoever runs the server has to name its address with --public-host.");
     if (code == "account_required")
         return tr("This name belongs to somebody else on this server. Choose another one.");
     if (code == "too_many_attempts")

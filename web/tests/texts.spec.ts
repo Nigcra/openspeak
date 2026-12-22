@@ -34,6 +34,7 @@ const elsewhere = [
   "this account needs a code from an authenticator app; connect with a profile instead",
   "this file is not offered any more",
   "this id marks speaking with priority",
+  "this login was made for another server; somebody may be in between",
   "this is too many to whisper to",
   "this name belongs to somebody else here, choose another one",
   "this nickname is already in use",

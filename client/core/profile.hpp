@@ -27,8 +27,16 @@ struct ProfileLogin {
     std::string fingerprint;
 };
 
-/// Derives the key for the server `serverId` and signs what the protocol asks for.
-ProfileLogin signLogin(const Profile& profile, const std::string& nonce, const std::string& serverId);
+/// The server at the other end of the encrypted connection, as we see it.
+struct SeenServer {
+    std::string key;   ///< The keyFingerprint() of its certificate.
+    std::string host;  ///< The name we connected to, if an authority vouches for it; else empty.
+};
+
+/// Derives the key for the server `serverId` and signs what the protocol asks for. With `seen`, the
+/// login is only good for that server, and nobody can use it to log in elsewhere.
+ProfileLogin signLogin(const Profile& profile, const std::string& nonce, const std::string& serverId,
+                       const std::optional<SeenServer>& seen = std::nullopt);
 
 /// The profile as text for a file, encrypted with `password`, to take it to another computer.
 std::string exportProfile(const Profile& profile, const std::string& password);

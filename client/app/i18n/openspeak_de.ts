@@ -485,6 +485,10 @@ OpenSpeak legt auf diesem Computer ein Profil für dich an. Daran erkennen dich 
         <translation>Das Passwort ist falsch.</translation>
     </message>
     <message>
+        <source>The login was refused, as you do not see the server&apos;s own certificate. Either somebody is in between, or whoever runs the server has to name its address with --public-host.</source>
+        <translation>Die Anmeldung wurde abgelehnt, weil du nicht das eigene Zertifikat des Servers siehst. Entweder ist jemand dazwischen, oder wer den Server betreibt, muss seine Adresse mit --public-host angeben.</translation>
+    </message>
+    <message>
         <source>This name belongs to somebody else on this server. Choose another one.</source>
         <translation>Dieser Name gehört auf diesem Server jemand anderem. Wähle einen anderen.</translation>
     </message>

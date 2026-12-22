@@ -114,6 +114,9 @@ pub struct Account {
     pub screen_kbps: Option<u32>,
     /// Logs in to the web interface with a code from an authenticator app after the password.
     pub two_factor: bool,
+    /// A profile that has proven which server it sees when logging in. Without that it is not let in
+    /// any more, as somebody else might be passing on the login.
+    pub bound_login: bool,
 }
 
 impl Account {
@@ -475,6 +478,7 @@ mod tests {
             public_key: None,
             screen_kbps: None,
             two_factor: false,
+            bound_login: false,
         };
         let mut access = Access::open(&["Lobby".into(), "Private".into()], None);
         access.channels.get_mut(&PRIVATE).unwrap().inherit = false;
@@ -613,6 +617,7 @@ mod tests {
             public_key: None,
             screen_kbps: None,
             two_factor: false,
+            bound_login: false,
         };
         access.accounts.insert(MODERATOR, account);
         assert!(access.outranks(MODERATOR, Some(MEMBER)) && access.outranks(MODERATOR, None));

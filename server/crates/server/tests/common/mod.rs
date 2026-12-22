@@ -17,7 +17,10 @@ use str0m::rtp::RtpWrite;
 use str0m::{Candidate, Event, Input, Output, Rtc};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::time::timeout;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+
+pub trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 
 pub const WAIT: Duration = Duration::from_secs(10);
 pub const LOBBY: u32 = 1;
@@ -58,6 +61,8 @@ pub async fn start_server_config(
         }),
         metrics_token: None,
         tls: None,
+        public_hosts: vec![],
+        refuse_old_logins: false,
         stats_interval: std::time::Duration::from_secs(10),
     };
     change(&mut config);
@@ -83,10 +88,14 @@ pub async fn start_server_config(
 }
 
 pub struct Signaling {
-    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    ws: WebSocketStream<Box<dyn Io>>,
     /// From the server's challenge.
     pub nonce: String,
     pub server_id: String,
+    /// Whether the server asks which certificate we see.
+    pub bound: bool,
+    /// What we say to that: nothing, as clients from before 0.1.31, unless a test sets it.
+    pub seen: Option<openspeak_protocol::SeenServer>,
     /// Says in the hello that this client can show H.264.
     pub h264: bool,
 }
@@ -110,10 +119,23 @@ impl Signaling {
         if let Some(address) = address {
             request.headers_mut().insert("x-forwarded-for", address.parse().unwrap());
         }
-        let ws = tokio_tungstenite::connect_async(request).await.unwrap().0;
-        let mut this = Self { ws, nonce: String::new(), server_id: String::new(), h264: false };
+        let stream: Box<dyn Io> = Box::new(TcpStream::connect(server).await.unwrap());
+        Self::over(tokio_tungstenite::client_async(request, stream).await.unwrap().0).await
+    }
+
+    /// On a connection made by the test, such as an encrypted one.
+    pub async fn over(ws: WebSocketStream<Box<dyn Io>>) -> Self {
+        let mut this = Self {
+            ws,
+            nonce: String::new(),
+            server_id: String::new(),
+            bound: false,
+            seen: None,
+            h264: false,
+        };
         match this.recv().await {
-            Some(ServerMessage::Challenge { nonce, server_id }) => {
+            Some(ServerMessage::Challenge { nonce, server_id, bound }) => {
+                this.bound = bound;
                 this.nonce = nonce;
                 this.server_id = server_id;
             }
@@ -130,10 +152,15 @@ impl Signaling {
         use aws_lc_rs::signature::KeyPair;
         use base64::Engine;
         use base64::engine::general_purpose::STANDARD;
-        let message = openspeak_protocol::login_message(&self.nonce, &self.server_id);
+        let (nonce, id) = (&self.nonce, &self.server_id);
+        let message = match &self.seen {
+            Some(seen) => openspeak_protocol::bound_login_message(nonce, id, seen),
+            None => openspeak_protocol::login_message(nonce, id),
+        };
         openspeak_protocol::Identity {
             public_key: STANDARD.encode(key.public_key().as_ref()),
             signature: STANDARD.encode(key.sign(message.as_bytes()).as_ref()),
+            server: self.seen.clone(),
         }
     }
 

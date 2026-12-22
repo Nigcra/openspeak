@@ -82,6 +82,7 @@ both!(
     broken_backups_change_nothing,
     older_backups_get_the_rules_of_new_permissions,
     refused_logins_leave_nothing_behind,
+    whoever_says_which_server_they_see_has_to_go_on,
     administrators_can_add_a_code_from_an_app,
     wrong_codes_lock_the_account_for_every_address,
 );
@@ -2297,6 +2298,45 @@ async fn older_backups_get_the_rules_of_new_permissions(kind: Kind) {
     // Newer backups say which ones there were.
     let after = restore(without(&now, &["webcam", "priority_speaker"])).await;
     assert!(rules(&after, "webcam").is_empty() && rules(&after, "priority_speaker").is_empty());
+}
+
+async fn whoever_says_which_server_they_see_has_to_go_on(kind: Kind) {
+    let Some(db) = Database::create(kind).await else { return };
+    let store = db.open().await;
+    account(&store, "Admin", Some("Admin")).await;
+    let server = common::start_server_config(None, Some(store), |config| {
+        config.public_hosts = vec!["voice.example.org".into()];
+    })
+    .await;
+    let seen = Some(openspeak_protocol::SeenServer {
+        key: "of the proxy".into(),
+        host: "voice.example.org".into(),
+    });
+    let login = async |seen: &Option<openspeak_protocol::SeenServer>, name: &str| {
+        let mut ws = Signaling::open(server).await;
+        ws.seen = seen.clone();
+        ws.login(name, None).await
+    };
+    // An old client is let in, until the same profile has used a new one.
+    welcome_of(login(&None, "Pia").await);
+    welcome_of(login(&seen, "Pia").await);
+    let refused = login(&None, "Pia").await;
+    assert_eq!(error_code(refused), ErrorCode::UnsupportedVersion);
+    welcome_of(login(&seen, "Pia").await);
+    welcome_of(login(&None, "Max").await);
+    // One that starts with a new client as well.
+    welcome_of(login(&seen, "Zoe").await);
+    assert_eq!(error_code(login(&None, "Zoe").await), ErrorCode::UnsupportedVersion);
+
+    // Backups keep it.
+    let store = db.open().await;
+    let backup = store.backup().await.unwrap();
+    let bound = |name: &str| backup.accounts.iter().find(|a| a.name == name).unwrap().bound_login;
+    assert!(bound("Pia") && bound("Zoe") && !bound("Max") && !bound("Admin"));
+    let api = Api::login(server, "Admin").await;
+    api.ok("POST", "/restore", serde_json::to_value(&backup).unwrap()).await;
+    assert_eq!(error_code(login(&None, "Pia").await), ErrorCode::UnsupportedVersion);
+    welcome_of(login(&None, "Max").await);
 }
 
 async fn refused_logins_leave_nothing_behind(kind: Kind) {

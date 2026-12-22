@@ -27,11 +27,13 @@ pub struct Target {
     pub address: SocketAddr,
     /// The fingerprint of the server's key; `None` for a server without TLS.
     tls: Option<TlsConnector>,
+    /// Empty for a server without TLS.
+    pub key: String,
 }
 
 impl Target {
     pub fn plain(address: SocketAddr) -> Self {
-        Self { address, tls: None }
+        Self { address, tls: None, key: String::new() }
     }
 
     pub fn pinned(address: SocketAddr, key: &str) -> Self {
@@ -43,7 +45,7 @@ impl Target {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth();
-        Self { address, tls: Some(TlsConnector::from(Arc::new(config))) }
+        Self { address, tls: Some(TlsConnector::from(Arc::new(config))), key: key.to_owned() }
     }
 
     async fn stream(&self) -> Result<Box<dyn Io>> {

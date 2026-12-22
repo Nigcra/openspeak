@@ -106,12 +106,13 @@ async fn upgrade(
     request: Request,
 ) -> Response {
     let plain = plain(&request);
+    let encrypted = !matches!(request.extensions().get(), Some(tls::Encrypted(false)));
     ws.max_message_size(MAX_MESSAGE_BYTES).max_frame_size(MAX_MESSAGE_BYTES).on_upgrade(
         move |socket| async move {
             if plain {
                 session::refuse_unencrypted(socket).await;
             } else {
-                session::run(socket, server, ip).await;
+                session::run(socket, server, ip, encrypted).await;
             }
         },
     )

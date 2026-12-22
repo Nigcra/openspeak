@@ -16,10 +16,12 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::pki_types::CertificateDer;
+use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::server::TlsStream;
 use tokio_util::either::Either;
 use tower_service::Service;
@@ -153,6 +155,8 @@ pub struct Tls {
     config: RustlsConfig,
     /// Only for certificates the server made: others are from an authority clients trust.
     fingerprint: RwLock<Option<String>>,
+    /// Of whatever certificate is in use, and of the one before with the time it was replaced.
+    keys: RwLock<(String, Option<(String, Instant)>)>,
     /// Made by the server and kept in its database, rather than files someone gave it.
     pub own: bool,
     files: Option<Files>,
@@ -162,13 +166,25 @@ pub struct Tls {
 struct Files {
     certificate: PathBuf,
     key: PathBuf,
-    read: Mutex<[Option<SystemTime>; 2]>,
+    seen: Mutex<[Option<SystemTime>; 2]>,
 }
 
 impl Files {
     fn times(&self) -> [Option<SystemTime>; 2] {
         [&self.certificate, &self.key].map(|f| std::fs::metadata(f).ok()?.modified().ok())
     }
+
+    fn read(&self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        Ok((std::fs::read(&self.certificate)?, std::fs::read(&self.key)?))
+    }
+}
+
+/// The fingerprint of the first certificate in a PEM file, which is that of the server.
+fn key_in_pem(certificates: &[u8]) -> io::Result<String> {
+    CertificateDer::from_pem_slice(certificates)
+        .ok()
+        .and_then(|certificate| fingerprint_of(&certificate))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no certificate in the file"))
 }
 
 impl Tls {
@@ -177,7 +193,8 @@ impl Tls {
             RustlsConfig::from_der(vec![identity.certificate.clone()], identity.key.clone())
                 .await?;
         let fingerprint = RwLock::new(Some(identity.fingerprint()));
-        Ok(Arc::new(Self { config, fingerprint, own, files: None }))
+        let keys = RwLock::new((identity.fingerprint(), None));
+        Ok(Arc::new(Self { config, fingerprint, keys, own, files: None }))
     }
 
     /// From PEM files, such as those of Let's Encrypt.
@@ -186,13 +203,16 @@ impl Tls {
         key: &std::path::Path,
     ) -> anyhow::Result<Arc<Self>> {
         let files =
-            Files { certificate: certificate.into(), key: key.into(), read: Mutex::default() };
+            Files { certificate: certificate.into(), key: key.into(), seen: Mutex::default() };
         // Before reading, or a change in between would go unnoticed.
-        *files.read.lock().expect("not poisoned") = files.times();
-        let config = RustlsConfig::from_pem_file(certificate, key).await?;
+        *files.seen.lock().expect("not poisoned") = files.times();
+        let (certificate, key) = files.read()?;
+        let keys = RwLock::new((key_in_pem(&certificate)?, None));
+        let config = RustlsConfig::from_pem(certificate, key).await?;
         Ok(Arc::new(Self {
             config,
             fingerprint: RwLock::new(None),
+            keys,
             own: false,
             files: Some(files),
         }))
@@ -203,13 +223,16 @@ impl Tls {
     pub async fn reload_files(&self) -> io::Result<bool> {
         let Some(files) = &self.files else { return Ok(false) };
         let now = files.times();
-        if now == *files.read.lock().expect("not poisoned") {
+        if now == *files.seen.lock().expect("not poisoned") {
             return Ok(false);
         }
         // Certificate and key may not fit together yet. Then this fails, the old ones stay, and
         // the next time tries again.
-        self.config.reload_from_pem_file(&files.certificate, &files.key).await?;
-        *files.read.lock().expect("not poisoned") = now;
+        let (certificate, key) = files.read()?;
+        let fingerprint = key_in_pem(&certificate)?;
+        self.config.reload_from_pem(certificate, key).await?;
+        self.use_key(fingerprint);
+        *files.seen.lock().expect("not poisoned") = now;
         Ok(true)
     }
 
@@ -219,7 +242,26 @@ impl Tls {
             .reload_from_der(vec![identity.certificate.clone()], identity.key.clone())
             .await?;
         *self.fingerprint.write().expect("not poisoned") = Some(identity.fingerprint());
+        self.use_key(identity.fingerprint());
         Ok(())
+    }
+
+    fn use_key(&self, fingerprint: String) {
+        let mut keys = self.keys.write().expect("not poisoned");
+        if keys.0 != fingerprint {
+            let before = std::mem::replace(&mut keys.0, fingerprint);
+            keys.1 = Some((before, Instant::now()));
+        }
+    }
+
+    /// Whether this is the fingerprint of the key that connections see, or saw until a moment ago:
+    /// somebody may be logging in just now.
+    pub fn shows(&self, fingerprint: &str) -> bool {
+        let keys = self.keys.read().expect("not poisoned");
+        keys.0 == fingerprint
+            || keys.1.as_ref().is_some_and(|(before, replaced)| {
+                before == fingerprint && replaced.elapsed() < 2 * HANDSHAKE
+            })
     }
 
     pub fn fingerprint(&self) -> Option<String> {

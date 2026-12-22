@@ -162,7 +162,9 @@ It can be changed in the web interface, too; from then on only that one counts.
   are renewed. Behind a reverse proxy that encrypts,
   `--no-tls` together with `--trusted-proxy <address of the proxy>`: without it, everybody seems to
   come from the proxy, and limits for logins and bans do not work. The proxy has to pass on the
-  address of the client in `X-Forwarded-For`. Clients only connect without encryption on the same computer, and clients older
+  address of the client in `X-Forwarded-For`. Also name the address that people connect to with
+  `--public-host voice.example.org`: the server then refuses logins that another server passes on.
+  Clients only connect without encryption on the same computer, and clients older
   than 0.1.6 are told to update.
 - A shared screen uses up to 12 Mbit/s, enough for 1440p at 60 frames per second, and the
   server sends that to every watcher. The "Server" page of the web interface changes the limit

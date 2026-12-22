@@ -11,10 +11,11 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
             .await?;
     let groups: Vec<(i32, String, Option<String>)> =
         sqlx::query_as("SELECT id, name, icon FROM user_group").fetch_all(&mut *db).await?;
-    type AccountRow = (i32, String, bool, i32, bool, Option<Vec<u8>>, Option<Vec<u8>>, bool);
+    type AccountRow =
+        (i32, String, bool, i32, bool, Option<Vec<u8>>, Option<Vec<u8>>, bool, bool);
     let accounts: Vec<AccountRow> = sqlx::query_as(
         "SELECT id, name, disabled, password_version, bot, key_hash, public_key,
-            totp_secret IS NOT NULL
+            totp_secret IS NOT NULL, bound_login
          FROM account",
     )
     .fetch_all(&mut *db)
@@ -91,7 +92,9 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
         groups: groups.into_iter().map(|(id, name, _)| (id.cast_unsigned(), name)).collect(),
         accounts: accounts
             .into_iter()
-            .map(|(id, name, disabled, password_version, bot, key_hash, public_key, two_factor)| {
+            .map(|row| {
+                let (id, name, disabled, password_version, bot, key_hash, public_key, ..) = row;
+                let (.., two_factor, bound_login) = row;
                 let groups = memberships.remove(&id).unwrap_or_default();
                 let screen_kbps = account_screen_kbps.get(&id.cast_unsigned()).copied();
                 let account = Account {
@@ -104,6 +107,7 @@ pub(super) async fn load(db: &mut Conn) -> Result<Access, sqlx::Error> {
                     public_key,
                     screen_kbps,
                     two_factor,
+                    bound_login,
                 };
                 (id.cast_unsigned(), account)
             })
@@ -319,13 +323,12 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
             sqlx::query("DELETE FROM account WHERE id = $1").bind(account_id.cast_signed())
         }
         Change::HandOver { account_id, profile_id } => {
-            let key: Option<Vec<u8>> =
-                sqlx::query_scalar("SELECT public_key FROM account WHERE id = $1")
+            let profile: Option<(Option<Vec<u8>>, bool)> =
+                sqlx::query_as("SELECT public_key, bound_login FROM account WHERE id = $1")
                     .bind(profile_id.cast_signed())
                     .fetch_optional(&mut *db)
-                    .await?
-                    .flatten();
-            let Some(key) = key else { return Err(NOT_FOUND) };
+                    .await?;
+            let Some((Some(key), bound)) = profile else { return Err(NOT_FOUND) };
             forget_screen_limit(&mut *db, Subject::Account(*profile_id)).await?;
             // First, as keys are unique.
             sqlx::query("DELETE FROM account WHERE id = $1")
@@ -333,10 +336,11 @@ pub(super) async fn apply(db: &mut Conn, change: &Change) -> Result<Option<u32>,
                 .execute(&mut *db)
                 .await?;
             let name_key: String = key.iter().map(|b| format!("{b:02x}")).collect();
-            sqlx::query("UPDATE account SET public_key = $2, name_key = $3 WHERE id = $1")
+            sqlx::query("UPDATE account SET public_key = $2, name_key = $3, bound_login = $4 WHERE id = $1")
                 .bind(account_id.cast_signed())
                 .bind(key)
                 .bind(format!("#{name_key}"))
+                .bind(bound)
         }
         // Updating counts as a changed row even if the account is in the group already.
         Change::SetMembership { account_id, group_id, member: true } => sqlx::query(
@@ -644,29 +648,41 @@ pub(super) async fn server_id(db: &mut Conn) -> Result<String, sqlx::Error> {
 }
 
 /// Finds the profile with this key, or creates it, and notes that it came with this name.
-/// Returns whether anything in [`load`] changed.
+/// `bound`: it has proven which server it sees. Returns whether anything in [`load`] changed.
 pub(super) async fn seen_profile(
     db: &mut Conn,
     public_key: &[u8],
     name: &str,
+    bound: bool,
 ) -> Result<(AccountId, bool), sqlx::Error> {
-    let known: Option<(i32, String)> =
-        sqlx::query_as("SELECT id, name FROM account WHERE public_key = $1")
+    let known: Option<(i32, String, bool)> =
+        sqlx::query_as("SELECT id, name, bound_login FROM account WHERE public_key = $1")
             .bind(public_key)
             .fetch_optional(&mut *db)
             .await?;
-    if let Some((id, before)) = known {
-        sqlx::query(SEEN).bind(id).bind(name).execute(db).await?;
-        return Ok((id.cast_unsigned(), before != name));
+    if let Some((id, before, was_bound)) = known {
+        sqlx::query(SEEN).bind(id).bind(name).execute(&mut *db).await?;
+        if bound && !was_bound {
+            set_bound_login(db, id).await?;
+        }
+        return Ok((id.cast_unsigned(), before != name || (bound && !was_bound)));
     }
     let key: String = public_key.iter().map(|b| format!("{b:02x}")).collect();
     let id: i32 = sqlx::query_scalar(NEW_PROFILE)
         .bind(name)
         .bind(format!("#{key}"))
         .bind(public_key)
-        .fetch_one(db)
+        .fetch_one(&mut *db)
         .await?;
+    if bound {
+        set_bound_login(db, id).await?;
+    }
     Ok((id.cast_unsigned(), true))
+}
+
+async fn set_bound_login(db: &mut Conn, id: i32) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE account SET bound_login = TRUE WHERE id = $1").bind(id).execute(db).await?;
+    Ok(())
 }
 
 /// When each profile was last there, in seconds since 1970.
@@ -707,6 +723,11 @@ pub(super) async fn backup(db: &mut Conn) -> Result<Backup, sqlx::Error> {
             .await?
             .into_iter()
             .collect();
+    let bound: BTreeSet<i32> = sqlx::query_scalar("SELECT id FROM account WHERE bound_login")
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .collect();
     let channels: Vec<ChannelRow> =
         sqlx::query_as("SELECT id, name, inherit, parent_id, afk, icon FROM channel ORDER BY id")
             .fetch_all(&mut *db)
@@ -759,6 +780,7 @@ pub(super) async fn backup(db: &mut Conn) -> Result<Backup, sqlx::Error> {
                 last_seen,
                 groups: members.iter().filter(|(a, _)| *a == id).map(|(_, g)| *g).collect(),
                 totp_secret: encode_bytes(secrets.get(&id).cloned()),
+                bound_login: bound.contains(&id),
             })
             .collect(),
         channels: channels
@@ -879,6 +901,9 @@ pub(super) async fn restore(
                 .bind(secret)
                 .execute(&mut *db)
                 .await?;
+        }
+        if a.bound_login {
+            set_bound_login(&mut *db, a.id).await?;
         }
         for group in &a.groups {
             sqlx::query("INSERT INTO membership (account_id, group_id) VALUES ($1, $2)")

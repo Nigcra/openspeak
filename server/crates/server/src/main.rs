@@ -53,6 +53,15 @@ struct Args {
     /// servers they reach without encryption
     #[arg(long, env = "OPENSPEAK_NO_TLS", conflicts_with = "tls_cert")]
     no_tls: bool,
+    /// Name clients reach the server by, when a proxy in front of it has a certificate of an
+    /// authority for that name, such as voice.example.org; repeat for more, or separate them with
+    /// commas. The server then notices when somebody passes on a login meant for another one
+    #[arg(long = "public-host", env = "OPENSPEAK_PUBLIC_HOST", value_delimiter = ',')]
+    public_hosts: Vec<String>,
+    /// Refuses clients from before 0.1.31, whose login could have been passed on by another server.
+    /// Profiles that have used a newer client once are protected without this
+    #[arg(long, env = "OPENSPEAK_REFUSE_OLD_LOGINS")]
+    refuse_old_logins: bool,
     #[arg(long, env = "OPENSPEAK_NAME", default_value = "OpenSpeak")]
     name: String,
     /// Channel to create; repeat for more. Users arrive in the first one. With a
@@ -314,6 +323,12 @@ async fn main() -> anyhow::Result<()> {
     let mut args = Args::parse();
     // Empty means none, so that compose files can leave it out with ${OPENSPEAK_PASSWORD:-}.
     args.password = args.password.filter(|p| !p.is_empty());
+    args.public_hosts.retain(|h| !h.trim().is_empty());
+    let behind_proxy = args.no_tls || args.trusted_proxy.is_some();
+    ensure!(
+        !args.refuse_old_logins || !behind_proxy || !args.public_hosts.is_empty(),
+        "--refuse-old-logins behind a proxy needs --public-host, the name people connect to"
+    );
     let afk_channel = Some(args.afk_channel.clone()).filter(|name| !name.is_empty());
     // These are for the database of a server. A new one would only hide that it is elsewhere, unless
     // somebody names the place, to add accounts before the first start.
@@ -398,6 +413,8 @@ async fn main() -> anyhow::Result<()> {
         // Also turns NaN into 0.1, which from_secs_f64 would not take.
         stats_interval: Duration::from_secs_f64(args.stats_interval.max(0.1).clamp(0.1, 3600.0)),
         tls: tls.clone(),
+        public_hosts: args.public_hosts,
+        refuse_old_logins: args.refuse_old_logins,
     };
     if let Some(store) = config.store.clone().filter(|_| args.backup_keep > 0) {
         let folder = args.backup_folder.unwrap_or_else(|| store.folder().join("backups"));
@@ -447,6 +464,12 @@ async fn main() -> anyhow::Result<()> {
         warn!(
             "--no-tls without --trusted-proxy: behind a proxy, everybody seems to come from its \
              address, so limits for logins and bans do not work; pass the address of the proxy"
+        );
+    }
+    if behind_proxy && config.public_hosts.is_empty() {
+        warn!(
+            "without --public-host, the name people connect to, this server cannot notice when \
+             another one passes on the login of somebody"
         );
     }
     if !ip.is_loopback() {

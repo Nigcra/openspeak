@@ -35,15 +35,21 @@ public:
         server_ = std::make_unique<rtc::WebSocketServer>(config);
         server_->onClient([this](std::shared_ptr<rtc::WebSocket> client) {
             std::weak_ptr<rtc::WebSocket> weak = client;
-            client->onOpen([weak] {
+            client->onOpen([this, weak] {
                 if (const auto socket = weak.lock())
-                    socket->send(R"({"v":2,"type":"challenge","data":{"nonce":"n","server_id":"s"}})");
+                    for (const auto& challenge : challenges)
+                        socket->send(challenge);
             });
             client->onMessage([](const rtc::binary&) {},
                               [this, weak](const std::string& text) {
                                   const auto socket = weak.lock();
-                                  if (socket && text.find("\"hello\"") != std::string::npos)
+                                  if (socket && text.find("\"hello\"") != std::string::npos) {
+                                      {
+                                          const std::lock_guard lock{mutex_};
+                                          hellos_.push_back(text);
+                                      }
                                       script_(*socket);
+                                  }
                               });
             const std::lock_guard lock{mutex_};
             clients_.push_back(std::move(client));
@@ -56,6 +62,13 @@ public:
             client->resetCallbacks();
     }
 
+    /// What to send at the beginning. To be set before anybody connects.
+    std::vector<std::string> challenges{R"({"v":2,"type":"challenge","data":{"nonce":"n","server_id":"s"}})"};
+    std::vector<std::string> hellos() {
+        const std::lock_guard lock{mutex_};
+        return hellos_;
+    }
+
     std::string url() const {
         return (encrypted_ ? "wss://127.0.0.1:" : "ws://127.0.0.1:") + std::to_string(server_->port()) + "/ws";
     }
@@ -66,6 +79,7 @@ private:
     std::unique_ptr<rtc::WebSocketServer> server_;
     std::mutex mutex_;
     std::vector<std::shared_ptr<rtc::WebSocket>> clients_;
+    std::vector<std::string> hellos_;
 };
 
 void say(rtc::WebSocket& socket, const std::string& type, const std::string& data) {
@@ -196,6 +210,35 @@ TEST_CASE("ending a session while it sets up its voice connection") {
     }
     // What counts is that nothing broke down on the way.
     CHECK(true);
+}
+
+TEST_CASE("the login says which server it is for") {
+    // Asks twice: only the first gets an answer, as every login is worth something elsewhere.
+    const std::string bound = R"({"v":2,"type":"challenge","data":{"nonce":"n","server_id":"s","bound":true}})";
+    for (const bool encrypted : {true, false}) {
+        FakeServer server{[](rtc::WebSocket& socket) { say(socket, "welcome", kWelcome); }, encrypted};
+        server.challenges = {bound, bound};
+        AudioEngine engine{quiet()};
+        auto config = to(server);
+        config.profile = Profile::create("tester");
+        if (encrypted) {
+            Recorder recorder;
+            Session session{config, engine, recorder};
+            REQUIRE(recorder.waitFor([&] { return recorder.closed.has_value(); }));
+            config.trustedKey = recorder.closed->fingerprint;
+        }
+        Recorder recorder;
+        Session session{config, engine, recorder};
+        REQUIRE(recorder.waitFor([&] { return recorder.welcomes >= 1; }));
+        std::this_thread::sleep_for(200ms);
+        const auto hellos = server.hellos();
+        REQUIRE(hellos.size() == 1);
+        // Nobody vouches for a name, so only the key counts. Without encryption there is none.
+        const auto expected = signLogin(*config.profile, "n", "s",
+                                        encrypted ? std::optional{SeenServer{config.trustedKey, ""}} : std::nullopt);
+        CHECK(hellos[0].find(expected.signature) != std::string::npos);
+        CHECK((hellos[0].find("\"key\":\"" + config.trustedKey + "\"") != std::string::npos) == encrypted);
+    }
 }
 
 TEST_CASE("a server does not get a login meant for another one") {

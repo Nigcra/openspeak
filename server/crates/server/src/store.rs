@@ -137,6 +137,9 @@ pub struct BackupAccount {
     /// Of the authenticator app; missing in backups from before 0.1.11.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_secret: Option<String>,
+    /// Missing in backups from before 0.1.31.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bound_login: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -738,13 +741,14 @@ impl Store {
         &self,
         public_key: &[u8],
         name: &str,
+        bound: bool,
     ) -> Result<(AccountId, Option<Access>), sqlx::Error> {
         match &self.db {
             #[cfg(feature = "postgres")]
             Db::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 pg::lock(&mut tx).await?;
-                let (id, changed) = pg::seen_profile(&mut tx, public_key, name).await?;
+                let (id, changed) = pg::seen_profile(&mut tx, public_key, name, bound).await?;
                 let access = if changed {
                     sqlx::query("SELECT pg_notify($1, '')").bind(CHANGED).execute(&mut *tx).await?;
                     Some(pg::load(&mut tx).await?)
@@ -756,7 +760,7 @@ impl Store {
             }
             Db::Sqlite(pool) => {
                 let mut tx = pool.begin_with(WRITE).await?;
-                let (id, changed) = lite::seen_profile(&mut tx, public_key, name).await?;
+                let (id, changed) = lite::seen_profile(&mut tx, public_key, name, bound).await?;
                 let access = if changed { Some(lite::load(&mut tx).await?) } else { None };
                 tx.commit().await?;
                 Ok((id, access))

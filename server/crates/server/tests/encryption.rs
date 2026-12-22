@@ -7,9 +7,11 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{WAIT, start_server_config};
+use common::{Signaling, WAIT, start_server_config};
 use futures_util::StreamExt;
-use openspeak_protocol::{ENCRYPTED_CLIENT, ErrorCode, ServerMessage, decode};
+use openspeak_protocol::{
+    BOUND_CLIENT, ENCRYPTED_CLIENT, ErrorCode, SeenServer, ServerMessage, decode,
+};
 use openspeak_server::detect_ip;
 use openspeak_server::tls::{Identity, Tls};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -210,5 +212,114 @@ async fn encrypted_clients_get_in_with_the_certificate_of_the_server() {
         };
         assert!(matches!(first, Some(ServerMessage::Challenge { .. })), "{first:?}");
         assert_eq!(seen.lock().unwrap().as_deref(), Some(identity.certificate.as_slice()));
+    }
+}
+
+/// An encrypted connection to this server, whatever its certificate.
+async fn encrypted(address: SocketAddr) -> Signaling {
+    let provider = Arc::new(crypto::aws_lc_rs::default_provider());
+    let verifier = Remember { seen: Arc::default(), provider: provider.clone() };
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    let tcp = TcpStream::connect(address).await.unwrap();
+    let name = ServerName::from(address.ip());
+    let tls = TlsConnector::from(Arc::new(config)).connect(name, tcp).await.unwrap();
+    let stream: Box<dyn common::Io> = Box::new(tls);
+    let url = format!("wss://{address}/ws");
+    Signaling::over(tokio_tungstenite::client_async(url, stream).await.unwrap().0).await
+}
+
+fn seen(key: &str, host: &str) -> Option<SeenServer> {
+    Some(SeenServer { key: key.to_owned(), host: host.to_owned() })
+}
+
+async fn login(mut ws: Signaling, seen: Option<SeenServer>, name: &str) -> Result<(), ErrorCode> {
+    ws.seen = seen;
+    match ws.login(name, None).await {
+        ServerMessage::Welcome { .. } => Ok(()),
+        ServerMessage::Error { code, client, .. } => {
+            let update = (code == ErrorCode::UnsupportedVersion).then_some(BOUND_CLIENT);
+            assert_eq!(client.as_deref(), update);
+            Err(code)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn logins_made_for_another_server_are_refused() {
+    let (identity, local, _) = start().await;
+    let ws = encrypted(local).await;
+    assert!(ws.bound, "the server says that it checks");
+    assert_eq!(login(ws, seen(&identity.fingerprint(), ""), "Anna").await, Ok(()));
+    // Anna is at another server, which passes on our challenge to her, and her answer to us.
+    let elsewhere = Identity::make(None).unwrap().fingerprint();
+    for wrong in [seen(&elsewhere, ""), seen(&elsewhere, "evil.example.org"), seen("", "")] {
+        let refused = login(encrypted(local).await, wrong, "Anna").await;
+        assert_eq!(refused, Err(ErrorCode::WrongServer));
+    }
+    // It cannot say something else than she signed.
+    let mut ws = encrypted(local).await;
+    ws.seen = seen(&elsewhere, "");
+    let mut identity_sent = ws.identity(&common::profile_key("Anna"));
+    identity_sent.server = seen(&identity.fingerprint(), "");
+    ws.send(&openspeak_protocol::ClientMessage::Hello {
+        nickname: "Anna".into(),
+        password: None,
+        identity: Some(identity_sent),
+        account_password: None,
+        bot_key: None,
+        h264: false,
+    })
+    .await;
+    assert_eq!(ws.error().await, ErrorCode::AuthenticationFailed);
+    // Clients from before that get in, without a database to remember who can do better.
+    assert_eq!(login(encrypted(local).await, None, "Old").await, Ok(()));
+}
+
+#[tokio::test]
+async fn old_logins_can_be_refused_for_all() {
+    let identity = Identity::make(None).unwrap();
+    let tls = Tls::new(&identity, false).await.unwrap();
+    let server = start_server_config(None, None, |config| {
+        config.tls = Some(tls);
+        config.refuse_old_logins = true;
+    })
+    .await;
+    let refused = login(encrypted(server).await, None, "Old").await;
+    assert_eq!(refused, Err(ErrorCode::UnsupportedVersion));
+    assert_eq!(
+        login(encrypted(server).await, seen(&identity.fingerprint(), ""), "New").await,
+        Ok(())
+    );
+}
+
+#[tokio::test]
+async fn behind_a_proxy_the_name_counts() {
+    // Without the name of the proxy's certificate the server cannot tell, and does not ask.
+    let unknown = start_server_config(None, None, |_| {}).await;
+    assert!(!Signaling::open(unknown).await.bound);
+    let tls = Tls::new(&Identity::make(None).unwrap(), false).await.unwrap();
+    let encrypts_too = start_server_config(None, None, |config| {
+        config.tls = Some(tls);
+        config.trusted_proxy = Some([127, 0, 0, 1].into());
+    })
+    .await;
+    assert!(!encrypted(encrypts_too).await.bound);
+
+    let named = start_server_config(None, None, |config| {
+        config.public_hosts = vec!["Voice.example.org".into()];
+    })
+    .await;
+    let ws = Signaling::open(named).await;
+    assert!(ws.bound);
+    assert_eq!(login(ws, seen("whatever", "voice.example.org"), "Anna").await, Ok(()));
+    for host in ["evil.example.org", "", "voice.example.org\n"] {
+        let refused = login(Signaling::open(named).await, seen("whatever", host), "Ben").await;
+        assert!(refused.is_err(), "{host:?}");
     }
 }

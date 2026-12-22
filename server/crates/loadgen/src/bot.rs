@@ -251,8 +251,8 @@ impl Connection {
     async fn open(bot: &mut Bot) -> Result<Self> {
         let shared = bot.shared.clone();
         let mut ws = shared.target.websocket().await.context("connect")?;
-        let (nonce, server_id) = match next(&mut ws).await? {
-            ServerMessage::Challenge { nonce, server_id } => (nonce, server_id),
+        let (nonce, server_id, bound) = match next(&mut ws).await? {
+            ServerMessage::Challenge { nonce, server_id, bound } => (nonce, server_id, bound),
             other => bail!("expected a challenge, got {other:?}"),
         };
         let identity = {
@@ -260,10 +260,19 @@ impl Connection {
             use base64::Engine;
             use base64::engine::general_purpose::STANDARD;
             let key = profile_key(&bot.name);
-            let message = openspeak_protocol::login_message(&nonce, &server_id);
+            let seen =
+                (bound && !shared.target.key.is_empty()).then(|| openspeak_protocol::SeenServer {
+                    key: shared.target.key.clone(),
+                    host: String::new(),
+                });
+            let message = match &seen {
+                Some(seen) => openspeak_protocol::bound_login_message(&nonce, &server_id, seen),
+                None => openspeak_protocol::login_message(&nonce, &server_id),
+            };
             openspeak_protocol::Identity {
                 public_key: STANDARD.encode(key.public_key().as_ref()),
                 signature: STANDARD.encode(key.sign(message.as_bytes()).as_ref()),
+                server: seen,
             }
         };
         let hello = ClientMessage::Hello {

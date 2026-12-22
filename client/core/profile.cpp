@@ -111,7 +111,8 @@ Profile Profile::create(std::string name) {
     return profile;
 }
 
-ProfileLogin signLogin(const Profile& profile, const std::string& nonce, const std::string& serverId) {
+ProfileLogin signLogin(const Profile& profile, const std::string& nonce, const std::string& serverId,
+                       const std::optional<SeenServer>& seen) {
     // The same derivation everywhere: this is what keeps the key for a server the same.
     const auto seed = hmacSha256(profile.secret, "openspeak identity v1\n" + serverId);
     const std::unique_ptr<EVP_PKEY, PkeyFree> key{
@@ -121,7 +122,9 @@ ProfileLogin signLogin(const Profile& profile, const std::string& nonce, const s
     std::size_t size = publicKey.size();
     check(EVP_PKEY_get_raw_public_key(key.get(), publicKey.data(), &size) == 1 && size == 32, "public key");
 
-    const auto message = "openspeak login v1\n" + nonce + "\n" + serverId;
+    const auto message =
+        seen ? "openspeak login v2\n" + nonce + "\n" + serverId + "\n" + seen->key + "\n" + seen->host
+             : "openspeak login v1\n" + nonce + "\n" + serverId;
     const std::unique_ptr<EVP_MD_CTX, MdCtxFree> ctx{EVP_MD_CTX_new()};
     check(ctx && EVP_DigestSignInit(ctx.get(), nullptr, nullptr, nullptr, key.get()) == 1, "signing");
     Bytes signature(64);

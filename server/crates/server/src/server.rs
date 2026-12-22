@@ -50,6 +50,8 @@ pub enum Credentials<'a> {
     Profile {
         public_key: &'a [u8],
         password: Option<&'a str>,
+        /// It has also proven that it sees this server, and nobody in between.
+        bound: bool,
     },
     /// The password of the account called like the nickname.
     Account(&'a str),
@@ -96,6 +98,10 @@ pub struct Config {
     pub stats_interval: Duration,
     /// The certificate connections use; `None` when a proxy in front encrypts them.
     pub tls: Option<Arc<crate::tls::Tls>>,
+    /// Names clients reach the server by with a certificate of an authority, wherever that is.
+    pub public_hosts: Vec<String>,
+    /// Refuses profiles that do not prove which server they see: clients from before 0.1.31.
+    pub refuse_old_logins: bool,
 }
 
 /// Where clients find their public address and, if `ports` are given, a relay, so that they can
@@ -115,6 +121,8 @@ pub struct Server {
     pub started: Instant,
     pub metrics_token: Option<String>,
     pub tls: Option<Arc<crate::tls::Tls>>,
+    public_hosts: Vec<String>,
+    refuse_old_logins: bool,
     pub counters: Counters,
     pub history: History,
     pub machine: crate::machine::Machine,
@@ -209,6 +217,8 @@ impl Server {
             started: Instant::now(),
             metrics_token: config.metrics_token,
             tls: config.tls,
+            public_hosts: config.public_hosts.iter().map(|h| h.trim().to_lowercase()).collect(),
+            refuse_old_logins: config.refuse_old_logins,
             counters: Counters::default(),
             history: History::new(config.stats_interval),
             machine: crate::machine::Machine::new(),
@@ -289,6 +299,51 @@ impl Server {
         Ok(id)
     }
 
+    /// Whether this server can tell if a client sees it, and not somebody in between. Not behind
+    /// a proxy whose certificate nobody told it about. `encrypted`: the connection, up to here.
+    pub fn knows_its_certificate(&self, encrypted: bool) -> bool {
+        !self.public_hosts.is_empty()
+            || (encrypted && self.tls.is_some() && self.trusted_proxy.is_none())
+    }
+
+    /// Whether what the client sees is this server.
+    fn is_this(&self, seen: &openspeak_protocol::SeenServer) -> bool {
+        // Whoever holds a certificate of an authority for the name is this server as well.
+        self.tls.as_ref().is_some_and(|tls| tls.shows(&seen.key))
+            || self.public_hosts.contains(&seen.host)
+    }
+
+    /// Whether a profile has to prove which server it sees. Whoever did it once can do it always,
+    /// so a login without that may have been signed for somebody else.
+    pub fn needs_bound_login(&self, public_key: &[u8]) -> bool {
+        self.refuse_old_logins
+            || self.hub.with_access(|a| {
+                let account = a.profile_with_key(public_key).and_then(|id| a.accounts.get(&id));
+                account.is_some_and(|a| a.bound_login)
+            })
+    }
+
+    /// The key of a profile that has signed the challenge of this connection.
+    pub fn verify_identity(
+        &self,
+        identity: &openspeak_protocol::Identity,
+        nonce: &str,
+        server_id: &str,
+    ) -> Result<Vec<u8>, Refusal> {
+        let key = verify_identity(identity, nonce, server_id)?;
+        if identity.server.as_ref().is_some_and(|seen| !self.is_this(seen)) {
+            tracing::warn!(
+                "refused a login that was signed for another certificate. If a proxy in front of \
+                 this server encrypts, name the address that people use with --public-host"
+            );
+            return Err(refuse(
+                ErrorCode::WrongServer,
+                "this login was made for another server; somebody may be in between",
+            ));
+        }
+        Ok(key)
+    }
+
     /// Admits somebody to the voice server, with an account, as a bot or as a guest.
     pub async fn login(
         &self,
@@ -313,9 +368,9 @@ impl Server {
                 (Some(account), None)
             }
             Credentials::Bot(key) => (Some(self.check_bot(key, ip)?), None),
-            Credentials::Profile { public_key, password } => {
+            Credentials::Profile { public_key, password, bound } => {
                 self.check_server_password(password, ip).await?;
-                let account = self.profile_account(public_key, nickname, ip).await?;
+                let account = self.profile_account(public_key, nickname, ip, bound).await?;
                 (account, Some(fingerprint(public_key)))
             }
         };
@@ -360,6 +415,7 @@ impl Server {
         public_key: &[u8],
         nickname: &str,
         ip: IpAddr,
+        bound: bool,
     ) -> Result<Option<AccountId>, Refusal> {
         let nickname = nickname.trim();
         let known = self.hub.with_access(|a| a.profile_with_key(public_key));
@@ -379,7 +435,7 @@ impl Server {
             ));
         }
         let _updating = self.updating.lock().await;
-        let (id, access) = store.seen_profile(public_key, nickname).await?;
+        let (id, access) = store.seen_profile(public_key, nickname, bound).await?;
         if let Some(access) = access {
             self.hub.set_access(access);
         }
@@ -747,7 +803,7 @@ impl Server {
 }
 
 /// The key of a profile that has signed the challenge of this connection.
-pub fn verify_identity(
+fn verify_identity(
     identity: &openspeak_protocol::Identity,
     nonce: &str,
     server_id: &str,
@@ -761,7 +817,12 @@ pub fn verify_identity(
     if key.len() != 32 {
         return Err(WRONG);
     }
-    let message = openspeak_protocol::login_message(nonce, server_id);
+    let message = match &identity.server {
+        // Broken lines could make it mean something else.
+        Some(seen) if seen.key.contains('\n') || seen.host.contains('\n') => return Err(WRONG),
+        Some(seen) => openspeak_protocol::bound_login_message(nonce, server_id, seen),
+        None => openspeak_protocol::login_message(nonce, server_id),
+    };
     UnparsedPublicKey::new(&ED25519, &key)
         .verify(message.as_bytes(), &signature)
         .map_err(|_| WRONG)?;

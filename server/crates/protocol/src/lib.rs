@@ -13,6 +13,9 @@ pub const OLDEST_CLIENT: &str = "0.1.1";
 /// The first OpenSpeak client that encrypts every connection, which servers since then require.
 pub const ENCRYPTED_CLIENT: &str = "0.1.6";
 
+/// The first that signs which server it sees, see [`Identity::server`].
+pub const BOUND_CLIENT: &str = "0.1.31";
+
 /// RTP payload type of Opus. Fixed, so packets can be forwarded unmodified.
 pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 /// The same for shared screens in VP9, which every client can show.
@@ -291,11 +294,32 @@ pub struct Identity {
     pub public_key: String,
     /// Ed25519, 64 bytes in Base64.
     pub signature: String,
+    /// Which server the client sees; then the signature is of [`bound_login_message`]. Only for
+    /// servers that ask for it in the challenge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<SeenServer>,
 }
 
-/// What a profile signs to log in: unique for this connection and this server.
+/// The server at the other end of the encrypted connection, as the client sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenServer {
+    /// SHA-256 of the public key in its certificate, as in links.
+    pub key: String,
+    /// The name the client connected to, in lower case. Only if an authority signed the certificate
+    /// for that name, otherwise empty.
+    #[serde(default)]
+    pub host: String,
+}
+
+/// What a profile signs to log in to servers from before 0.1.31. A server that somebody visits
+/// could get it signed for another one.
 pub fn login_message(nonce: &str, server_id: &str) -> String {
     format!("openspeak login v1\n{nonce}\n{server_id}")
+}
+
+/// What a profile signs to log in: unique for this connection, this server and its certificate.
+pub fn bound_login_message(nonce: &str, server_id: &str, seen: &SeenServer) -> String {
+    format!("openspeak login v2\n{nonce}\n{server_id}\n{}\n{}", seen.key, seen.host)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +332,9 @@ pub enum ServerMessage {
         /// Stays the same for this server. Clients derive the profile's key for this server
         /// from it, so that servers cannot recognize people from other servers.
         server_id: String,
+        /// The server checks which certificate the client sees, see [`Identity::server`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bound: bool,
     },
     Welcome {
         session_id: SessionId,
@@ -591,6 +618,9 @@ pub enum ErrorCode {
     /// Only profiles, accounts and bots may log in; this client is too old.
     ProfileRequired,
     TooManyAttempts,
+    /// The profile signed that it sees another server: somebody passes on the login, or a proxy in
+    /// front of the server uses a certificate that the server does not know of.
+    WrongServer,
     /// Text messages came too quickly; this one was not delivered.
     TooManyMessages,
     /// Far more of anything than people cause; the connection ends.

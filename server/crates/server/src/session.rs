@@ -10,8 +10,8 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use openspeak_protocol::{
-    ClientMessage, DecodeError, ENCRYPTED_CLIENT, ErrorCode, OLDEST_CLIENT, ServerMessage,
-    SessionId, decode, encode,
+    BOUND_CLIENT, ClientMessage, DecodeError, ENCRYPTED_CLIENT, ErrorCode, OLDEST_CLIENT,
+    ServerMessage, SessionId, decode, encode,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
@@ -20,7 +20,7 @@ use tracing::{info, warn};
 use crate::access::Rate;
 use crate::hub::{self, OUTBOX_CAPACITY, allow};
 use crate::refusal::{Refusal, refuse};
-use crate::server::{Credentials, Server, random_hex, verify_identity};
+use crate::server::{Credentials, Server, random_hex};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -37,12 +37,13 @@ const MAX_SOUND: usize = 1275;
 const TOO_MANY_MESSAGES: Refusal =
     refuse(ErrorCode::Flooding, "too many messages in a short time, disconnected");
 
-pub async fn run(socket: WebSocket, server: Arc<Server>, ip: IpAddr) {
+/// `encrypted`: the connection, as far as this server can tell.
+pub async fn run(socket: WebSocket, server: Arc<Server>, ip: IpAddr, encrypted: bool) {
     let (sink, mut stream) = socket.split();
     let (outbox, outgoing) = mpsc::channel(OUTBOX_CAPACITY);
     let mut writer = tokio::spawn(write(sink, outgoing));
 
-    match timeout(HELLO_TIMEOUT, login(&mut stream, &server, ip, &outbox)).await {
+    match timeout(HELLO_TIMEOUT, login(&mut stream, &server, ip, encrypted, &outbox)).await {
         Ok(Some((id, bot))) => {
             info!(session = id, "connected");
             // From here on only the hub keeps the connection open: when it drops
@@ -68,12 +69,15 @@ async fn login(
     stream: &mut SplitStream<WebSocket>,
     server: &Server,
     ip: IpAddr,
+    encrypted: bool,
     outbox: &mpsc::Sender<ServerMessage>,
 ) -> Option<(SessionId, bool)> {
     // Profiles sign it, which proves they hold their key, now and here.
     let Ok(nonce) = random_hex() else { return None };
     let server_id = server.server_id().to_owned();
-    let challenge = ServerMessage::Challenge { nonce: nonce.clone(), server_id: server_id.clone() };
+    let bound = server.knows_its_certificate(encrypted);
+    let challenge =
+        ServerMessage::Challenge { nonce: nonce.clone(), server_id: server_id.clone(), bound };
     if outbox.try_send(challenge).is_err() {
         return None;
     }
@@ -92,8 +96,19 @@ async fn login(
             h264,
         }) => {
             let key = match (&identity, &account_password, &bot_key) {
-                (Some(identity), None, None) => match verify_identity(identity, &nonce, &server_id)
+                (Some(identity), None, None) => match server
+                    .verify_identity(identity, &nonce, &server_id)
                 {
+                    Ok(key)
+                        if bound && identity.server.is_none() && server.needs_bound_login(&key) =>
+                    {
+                        let _ = outbox.try_send(ServerMessage::Error {
+                            code: ErrorCode::UnsupportedVersion,
+                            message: "this login does not say for which server it is".to_owned(),
+                            client: Some(BOUND_CLIENT.to_owned()),
+                        });
+                        return None;
+                    }
                     Ok(key) => Some(key),
                     Err(refusal) => {
                         let _ = outbox.try_send(refused(refusal));
@@ -105,9 +120,11 @@ async fn login(
             let credentials = match (account_password.as_deref(), bot_key.as_deref(), &key) {
                 (_, Some(key), _) => Some(Credentials::Bot(key)),
                 (Some(password), None, _) => Some(Credentials::Account(password)),
-                (None, None, Some(public_key)) => {
-                    Some(Credentials::Profile { public_key, password: password.as_deref() })
-                }
+                (None, None, Some(public_key)) => Some(Credentials::Profile {
+                    public_key,
+                    password: password.as_deref(),
+                    bound: identity.as_ref().is_some_and(|i| i.server.is_some()),
+                }),
                 (None, None, None) => None,
             };
             match credentials {

@@ -146,6 +146,19 @@ bool allowed(std::string_view url) {
     return host == "127.0.0.1" || host == "localhost" || host == "[::1]";
 }
 
+/// The name in a URL, in lower case as in certificates, without port and brackets.
+std::string hostOf(std::string_view url) {
+    url = url.substr(url.find("://") + 3);
+    url = url.substr(0, url.find_first_of("/?#"));
+    if (url.starts_with('['))
+        url = url.substr(1, url.find(']') - 1);
+    else
+        url = url.substr(0, url.rfind(':'));
+    std::string host{url};
+    std::ranges::transform(host, host.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+    return host;
+}
+
 }  // namespace
 
 struct Session::Impl : std::enable_shared_from_this<Impl> {
@@ -285,6 +298,7 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
         shownCertificate = trusted && wanted != key ? std::string{kPublicCertificate} : key;
         identity.key = key;
+        seen = SeenServer{key, trusted ? hostOf(config.url) : std::string{}};
         return true;
     }
 
@@ -312,7 +326,8 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
         }
     }
 
-    void hello(const std::string& nonce, const std::string& serverId) {
+    /// `bound`: the server wants to know which certificate we see.
+    void hello(const std::string& nonce, const std::string& serverId, bool bound) {
         json data{{"nickname", config.nickname}};
         if (config.account) {
             data["account_password"] = config.password;
@@ -320,8 +335,15 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
             if (!config.password.empty())
                 data["password"] = config.password;
             if (config.profile) {
-                const auto login = signLogin(*config.profile, nonce, serverId);
+                std::optional<SeenServer> server;
+                if (bound) {
+                    const std::lock_guard lock{listenerMutex};
+                    server = seen;
+                }
+                const auto login = signLogin(*config.profile, nonce, serverId, server);
                 data["identity"] = {{"public_key", login.publicKey}, {"signature", login.signature}};
+                if (server)
+                    data["identity"]["server"] = {{"key", server->key}, {"host", server->host}};
             }
         }
         // Then those sharing may send it, if everyone watching can show it.
@@ -355,9 +377,12 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
 
     void handle(const std::string& type, const json& data) {
         if (type == "challenge") {
+            // One login per connection: more would only serve somebody who collects them.
+            if (std::exchange(challenged, true))
+                return;
             const std::string id = data.at("server_id");
             if (checkServer(id))
-                hello(data.at("nonce"), id);
+                hello(data.at("nonce"), id, data.value("bound", false));
             else
                 finish(CloseReason::Untrusted, {});
         } else if (type == "welcome") {
@@ -804,6 +829,9 @@ struct Session::Impl : std::enable_shared_from_this<Impl> {
     /// What to trust next time, once the certificate was accepted.
     std::string shownCertificate;
     Identity identity;
+    /// For the login; empty on ws://, where there is no certificate.
+    std::optional<SeenServer> seen;
+    bool challenged = false;  // Only on the thread of the WebSocket.
 
     std::atomic<std::uint32_t> lastWhisper{0};
 
