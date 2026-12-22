@@ -3,6 +3,25 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.26
+
+Announcements and the server password need the new server. Everything else is in the client. Old and
+new versions still work together.
+
+- **Messages with several lines:** Shift+Enter begins a new line, and pasted text keeps its lines.
+  The box grows with what you write.
+- **Paste pictures and files:** Ctrl+V in the chat sends a screenshot, or files copied in the
+  Explorer. OpenSpeak asks before anything is sent.
+- **Change what you share:** “Change…” next to “Stop sharing” switches to another screen or window,
+  or changes the quality or the sound. Whoever watches keeps watching.
+- **Announcements:** Those who may change the settings of the server can write to everybody at once,
+  whatever channel they are in, on the page “Server” of the web interface. Clients from before
+  this version show the name of the server as the sender.
+- **Change the server password:** The page “Server” can now set, change and remove the password that
+  guests need, without a restart. From then on, `--password` and `OPENSPEAK_PASSWORD` do not count
+  any more. Whoever is connected stays.
+- **Nothing cut off:** Buttons, tabs and hints now fit in narrow windows and with large text.
+
 ## 0.1.25
 
 Only the client changes; servers stay as they are.

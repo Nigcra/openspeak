@@ -24,6 +24,8 @@ The order puts technical risk first. Each step should leave something usable.
    - a backup of the server every day, and the findings of a review of the whole program (done, 0.1.24)
    - an icon in the notification area, logins remembered for every server, notifications and a
      microphone test (done, 0.1.25)
+   - messages with several lines, pasted pictures, changing the shared screen, announcements and the
+     server password in the web interface (done, 0.1.26)
    - screen sharing with people in the same channel (done)
    - AFK detection: shown to others, moves to an AFK channel and back (done)
    - file transfer directly between clients, with the server as encrypted relay (done)
