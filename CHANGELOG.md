@@ -3,6 +3,20 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.31
+
+Safer logins. Old and new versions still work together, but only with both client and server up to
+date are you protected. Everybody should update, servers first of all.
+
+- **Logins:** Your profile now also signs which server it sees. Until now, somebody who runs a server
+  that you visit could have logged in to another server as you, with your rights there.
+- **Several computers:** Once you have logged in to a server with this version, it no longer accepts
+  your profile from an older one. If you use the same profile on several computers, update all of them.
+- **For those who run a server:** Older clients still get in otherwise; `--refuse-old-logins` turns them
+  all away. Behind a proxy that encrypts, name the address that people connect to with
+  `--public-host voice.example.org`, or the server cannot check logins. The database gets a new column:
+  going back to an older version needs a backup from before the update.
+
 ## 0.1.30
 
 Picture, sound and connections cope better with trouble. Old and new versions still work together.
