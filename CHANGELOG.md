@@ -3,6 +3,31 @@
 Every version has a few lines here, in English, for everybody who uses OpenSpeak. The client
 shows the part about its new version under “What is new?”.
 
+## 0.1.27
+
+Many small repairs, in the client, the server, the web interface and the bots. Old and new versions
+still work together.
+
+- **Files:** Downloads no longer hang at “connecting…”, and can be cancelled then. A file counts as
+  sent only once it has arrived. Large folders are read in the background, and hidden files in them
+  such as `.gitignore` keep their names.
+- **Channels:** After a lost connection you come back to the channel you were in, also if you were
+  away or had been refused another one.
+- **Priority:** Somebody you have muted for yourself no longer turns the others down.
+- **Your profile:** OpenSpeak says so if it cannot save your profile, and keeps one that it cannot
+  read instead of replacing it.
+- **Screens and webcams:** The volume slider stays while you move it. The large webcam changes only
+  after a short break, and a double click no longer pins it. If the sound of your screen stops, you
+  are told.
+- **Updates:** When a newer version appears during a download, that one is fetched instead.
+- **Server:** Renewed certificate files are used within a minute, without a restart. A code from
+  the authenticator app works only once, also the one that set it up. A profile that is handed over
+  is disconnected at once, and deleting a banned account also needs the right to ban.
+- **Web interface:** Banning asks for the reason and how long, more messages are in German, and those
+  who may manage a single channel now see the page for it.
+- **Bots:** Music from the web goes on where it was after a pause, web radio starts cleanly, and
+  bots keep listening while a command runs. They also end cleanly with songs waiting.
+
 ## 0.1.26
 
 Announcements and the server password need the new server. Everything else is in the client. Old and
